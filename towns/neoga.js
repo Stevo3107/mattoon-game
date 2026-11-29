@@ -356,7 +356,11 @@ function newCar(dest, via) { // an interchange car for a Neoga customer (via 'IC
   const id = 'ng' + (S.nid++); let v;
   if (dest === 'NG OIL') { const road = ['GATX', 'ACFX', 'UTLX'][Math.floor(R() * 3)], art = TANK_ART[road]; v = { id, type: 'tank', art, road, num: numOf(art) || String(10000 + Math.floor(R() * 89999)), load: { c: 'Heating oil (No. 2)', t: 50 } }; }
   else if (dest === 'NG COAL') { // Danny's AAR twin hoppers (37 ft over couplers): N&W mostly via the N&W interchange, IC / NYC (unrepainted PC-era) mostly via the IC
-    const x = R(), road = via === 'NW' ? (x < 0.7 ? 'N&W' : x < 0.82 ? 'NS' : x < 0.91 ? 'IC' : 'NYC') : (x < 0.55 ? 'IC' : x < 0.85 ? 'NYC' : x < 0.95 ? 'N&W' : 'NS'), k = HOP_K[road];
+    const x = R(), noNs = !!(NII.TEST && /(?:^|[?&])art=3d(?:&|$)/.test(location.search)); // Nov 28 (Stephen): in the ?art=3d test game, leave NS twins out and put their share on N&W / IC / NYC
+    const road = via === 'NW'
+      ? (noNs ? (x < 70 / 88 ? 'N&W' : x < 79 / 88 ? 'IC' : 'NYC') : (x < 0.7 ? 'N&W' : x < 0.82 ? 'NS' : x < 0.91 ? 'IC' : 'NYC'))
+      : (noNs ? (x < 55 / 95 ? 'IC' : x < 85 / 95 ? 'NYC' : 'N&W') : (x < 0.55 ? 'IC' : x < 0.85 ? 'NYC' : x < 0.95 ? 'N&W' : 'NS'));
+    const k = HOP_K[road];
     v = { id, type: 'hopper', coal: true, art: 'coal_hopper40_' + k, L: 37, road, num: String(road === 'NS' ? 9100 + Math.floor(R() * 100) : road === 'N&W' ? 30000 + Math.floor(R() * 9999) : road === 'IC' ? 70000 + Math.floor(R() * 9999) : 860000 + Math.floor(R() * 9999)), load: { c: 'Coal (stoker)', t: 50 } }; fixLoad(v); v.lv = ['', '-b', '-d'][Math.floor(R() * 3)]; }
   else { const roads = via === 'NW' ? ['N&W', 'N&W', 'PC'] : ['IC', 'IC', 'CNW', 'GTW'], road = roads[Math.floor(R() * roads.length)], arts = BOX_ART[road], art = arts[Math.floor(R() * arts.length)];
     v = { id, type: art.startsWith('boxcar50') ? 'boxcar50' : 'boxcar40', art, road: art.startsWith('boxcar50') ? (NUMSP[art] && NUMSP[art].road) || road : road, num: numOf(art) || String(Math.floor(R() * 89999) + 10000) };
