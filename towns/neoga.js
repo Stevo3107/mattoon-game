@@ -196,7 +196,7 @@ function sCurve(x0, y0, sx, off, R, tail) { // turnout + reverse curve to a para
 function arc(cx, cy, R, a0, a1, n) { const p = []; for (let i = 0; i <= n; i++) { const a = a0 + (a1 - a0) * i / n; p.push([cx + R * Math.cos(a), cy + R * Math.sin(a)]); } return p; }
 // Nov 17 (Stephen, Map Men room): N&W Interchange lengthened to ~15 fifty-foot cars. S2 moved west from 1,280 to 600 (just past the house-track switch, which is
 // on the town side); a #10 lead (780 ft, as the run-around) eases 14 ft onto the farm side, straight to 1,280, then the old 320 ft curve toward the N&W ending at a
-// bumper 18 ft short of the N&W centre line (no connection: the locked switch NWL is gone). Cars stay 13 ft clear of the N&W (nwiClear) and clear of our main (NWI_FOUL).
+// N&W Interchange meets the N&W main at locked switch NWL (lined for the N&W; no N&W key). Cars stay 13 ft clear of the N&W (nwiClear) and clear of our main (NWI_FOUL).
 const NWI_C = 1280, NWI_OFF = -14, NWI_BUMP = 18, SW_WW_OLD = 1280;
 const SW_H = 500, SW_WW = 600, SW_WE = 1960, SW_F = 2150, RW = 320, RE = 360, FUEL_OFF = 150, HOUSE_OFF = 60;
 const houseLead = sCurve(SW_H, 0, 1, HOUSE_OFF, 400, 0), HX0 = houseLead[houseLead.length - 1][0];
@@ -210,7 +210,7 @@ const T = { // tracks: polylines; cls main/other for speed
   M1: { p: [[XN, 0], [SW_H, 0]], cls: 'main', name: 'Main' }, M2: { p: [[SW_H, 0], [SW_WW, 0]], cls: 'main', name: 'Main' },
   M3: { p: [[SW_WW, 0], [RA_N, 0]], cls: 'main', name: 'Main (diamond)' }, M4: { p: [[RA_N, 0], [SW_F, 0]], cls: 'main', name: 'Main' }, M5: { p: [[SW_F, 0], [RA_S, 0]], cls: 'main', name: 'Main' }, M6: { p: [[RA_S, 0], [XS, 0]], cls: 'main', name: 'Main' },
   HT: { p: houseLead.concat([[HX0 + 300, HOUSE_OFF]]), cls: 'other', name: 'House track' },
-  NWI: { p: sCurve(SW_WW, 0, 1, NWI_OFF, 780, 0).concat(arc(NWI_C, NWI_OFF - RW, RW, Math.PI / 2, Math.acos((RW - NWI_BUMP) / RW), 22)), cls: 'other', name: 'N&W Interchange' }, // Nov 17: #10 lead, straight, 320 ft curve, bumper
+  NWI: { p: sCurve(SW_WW, 0, 1, NWI_OFF, 780, 0).concat(arc(NWI_C, NWI_OFF - RW, RW, Math.PI / 2, 0, 24)), cls: 'other', name: 'N&W Interchange' }, // #10 lead, straight, 320 ft curve, tangent onto the N&W at locked NWL (Nov 28: NWL restored; Nov 17 bumper short of the N&W removed)
   RA: { p: raLead.concat(raTail), cls: 'other', name: 'Run-around' },
   FL: { p: fuelLead.concat([[FX0 + FD.railEnd, FUEL_OFF]]), cls: 'other', name: 'Miller & Sons Fuel spur', dirt: true },
 };
@@ -223,8 +223,9 @@ const SWITCHES = { // stem/N/R are track ends; high stands with lamp on the main
   S5: { at: [RA_S, 0], stem: ['M6', 'a'], N: ['M5', 'b'], R: ['RA', 'b'], high: true, side: -1, name: 'Run-around south' },
 };
 const JOINS = [];
-const ENDS = { 'M1a': 'north', 'M6b': 'south', 'HTb': 'bumper', 'FLb': 'stop', 'NWIb': 'bumper' };
-// Nov 17: NWL (the locked N&W connection) removed; the N&W Interchange ends at a bumper.
+const ENDS = { 'M1a': 'north', 'M6b': 'south', 'HTb': 'bumper', 'FLb': 'stop', 'NWIb': 'locked' };
+const NWL = { at: [NWX, NWI_OFF - RW], name: 'N&W connection (locked)' }; // never thrown: the interchange can't reach the N&W main
+// Nov 28 (Stephen): NWL restored (removed Nov 17 when the interchange ended at a bumper).
 const LOCK_MSG = 'This switch is locked. You do not have an N&W key';
 const NODE = {}; // "M1b" -> { sw, role } | { join: [t,e] } | { end }
 for (const [k, s] of Object.entries(SWITCHES)) for (const r of ['stem', 'N', 'R']) NODE[s[r][0] + s[r][1]] = { sw: k, role: r };
@@ -289,9 +290,8 @@ const liveCut = () => { // Nov 13: no fallback — drive and tap do nothing unti
   return null;
 };
 function pathPt(c, s) { let acc = 0; for (const g of c.path) { const l = Math.abs(g.d1 - g.d0); if (s <= acc + l + 1e-6) return { t: g.t, d: g.d0 + g.dir * (s - acc) }; acc += l; } const g = c.path[c.path.length - 1]; return { t: g.t, d: g.d1 }; }
-function extendHead(c, s) { let done = 0; while (s - done > 1e-6) { const g = c.path[c.path.length - 1], tr = T[g.t], room = g.dir > 0 ? (g.t === 'NWI' && typeof NWI_CLR === 'number' ? Math.max(0, NWI_CLR - g.d1) : tr.len - g.d1) : g.d1, step = Math.min(room, s - done);
+function extendHead(c, s) { let done = 0; while (s - done > 1e-6) { const g = c.path[c.path.length - 1], tr = T[g.t], room = g.dir > 0 ? tr.len - g.d1 : g.d1, step = Math.min(room, s - done);
     g.d1 += g.dir * step; done += step; if (s - done <= 1e-6) break;
-    if (g.t === 'NWI' && g.dir > 0 && typeof NWI_CLR === 'number') return { moved: done, stop: 'clear' };
     const n = nextFrom(g.t, g.dir > 0 ? 'b' : 'a'); if (n.stop) return { moved: done, stop: n.stop, sw: n.sw };
     c.path.push({ t: n.t, dir: n.e === 'a' ? 1 : -1, d0: n.e === 'a' ? 0 : T[n.t].len, d1: n.e === 'a' ? 0 : T[n.t].len }); }
   return { moved: done }; }
@@ -356,11 +356,7 @@ function newCar(dest, via) { // an interchange car for a Neoga customer (via 'IC
   const id = 'ng' + (S.nid++); let v;
   if (dest === 'NG OIL') { const road = ['GATX', 'ACFX', 'UTLX'][Math.floor(R() * 3)], art = TANK_ART[road]; v = { id, type: 'tank', art, road, num: numOf(art) || String(10000 + Math.floor(R() * 89999)), load: { c: 'Heating oil (No. 2)', t: 50 } }; }
   else if (dest === 'NG COAL') { // Danny's AAR twin hoppers (37 ft over couplers): N&W mostly via the N&W interchange, IC / NYC (unrepainted PC-era) mostly via the IC
-    const x = R(), noNs = !!(NII.TEST && /(?:^|[?&])art=3d(?:&|$)/.test(location.search)); // Nov 28 (Stephen): in the ?art=3d test game, leave NS twins out and put their share on N&W / IC / NYC
-    const road = via === 'NW'
-      ? (noNs ? (x < 70 / 88 ? 'N&W' : x < 79 / 88 ? 'IC' : 'NYC') : (x < 0.7 ? 'N&W' : x < 0.82 ? 'NS' : x < 0.91 ? 'IC' : 'NYC'))
-      : (noNs ? (x < 55 / 95 ? 'IC' : x < 85 / 95 ? 'NYC' : 'N&W') : (x < 0.55 ? 'IC' : x < 0.85 ? 'NYC' : x < 0.95 ? 'N&W' : 'NS'));
-    const k = HOP_K[road];
+    const x = R(), road = via === 'NW' ? (x < 0.7 ? 'N&W' : x < 0.82 ? 'NS' : x < 0.91 ? 'IC' : 'NYC') : (x < 0.55 ? 'IC' : x < 0.85 ? 'NYC' : x < 0.95 ? 'N&W' : 'NS'), k = HOP_K[road];
     v = { id, type: 'hopper', coal: true, art: 'coal_hopper40_' + k, L: 37, road, num: String(road === 'NS' ? 9100 + Math.floor(R() * 100) : road === 'N&W' ? 30000 + Math.floor(R() * 9999) : road === 'IC' ? 70000 + Math.floor(R() * 9999) : 860000 + Math.floor(R() * 9999)), load: { c: 'Coal (stoker)', t: 50 } }; fixLoad(v); v.lv = ['', '-b', '-d'][Math.floor(R() * 3)]; }
   else { const roads = via === 'NW' ? ['N&W', 'N&W', 'PC'] : ['IC', 'IC', 'CNW', 'GTW'], road = roads[Math.floor(R() * roads.length)], arts = BOX_ART[road], art = arts[Math.floor(R() * arts.length)];
     v = { id, type: art.startsWith('boxcar50') ? 'boxcar50' : 'boxcar40', art, road: art.startsWith('boxcar50') ? (NUMSP[art] && NUMSP[art].road) || road : road, num: numOf(art) || String(Math.floor(R() * 89999) + 10000) };
@@ -938,6 +934,7 @@ function turns() { if (TURNS) return TURNS; TURNS = [];
     const pa = N(qF), pb = R(qF), side = ((pb[0] - pa[0]) * -Math.sin(pa[2]) + (pb[1] - pa[1]) * Math.cos(pa[2])) >= 0 ? 1 : -1; // which side of N the R leg goes
     const pr2 = R(qF), side2 = ((pa[0] - pr2[0]) * -Math.sin(pr2[2]) + (pa[1] - pr2[1]) * Math.cos(pr2[2])) >= 0 ? 1 : -1; TURNS.push({ k, N, R, qT, qF, inN: side, inR: side2, lined }); };
   for (const [k, s] of Object.entries(SWITCHES)) add(k, legOf(s.N[0], s.N[1]), legOf(s.R[0], s.R[1]), () => S.sw[k]);
+  add('NWL', q => [NWX, NWI_OFF - RW - q, -Math.PI / 2], legOf('NWI', 'b'), () => 'N'); // locked N&W switch, lined for the N&W
   return TURNS; }
 const railStroke = (pts, w = 1) => { g.beginPath(); pts.forEach((p, i) => i ? g.lineTo(p[0], p[1]) : g.moveTo(p[0], p[1])); g.strokeStyle = '#3b3a3a'; g.lineWidth = Math.max(1.1 * w, 0.42 * cam.z * w); g.stroke(); g.strokeStyle = '#b8b6b0'; g.lineWidth = Math.max(0.6 * w, 0.16 * cam.z * w); g.stroke(); };
 const polyS = (pts, col) => { g.fillStyle = col; g.beginPath(); pts.forEach((p, i) => i ? g.lineTo(p[0], p[1]) : g.moveTo(p[0], p[1])); g.closePath(); g.fill(); };
@@ -1240,7 +1237,10 @@ function draw0() { if (!resize()) { if (g.reset) g.reset(); else { g.setTransfor
     cam.z = Math.max(cam.z, H / ((NG_YB - NG_YT) * K)); const hh = H / 2 / (cam.z * K), lo = NG_YT + hh, hi = NG_YB - hh; cam.y = lo > hi ? (lo + hi) / 2 : Math.max(lo, Math.min(hi, cam.y)); } // Nov 1: never more than ~100 ft past either travel edge; max zoom-out limited to fit
   drawGround(); drawFuelGround(); drawRails(); if (spotsOn) drawSpotMarks(); drawBlueFlags();
   // bumper / wheel stop
-  for (const [t, d] of [['HT', T.HT.len], ['NWI', T.NWI.len], ['FL', T.FL.len - (FD.railEnd - FD.wheelStop)]]) { const [x, y] = ptAt(t, d); g.fillStyle = '#7a4a2a'; g.fillRect(sx(x) - 1.5 * cam.z, sy(y - 4), 3 * cam.z, 8 * cam.z * K + hz(2)); }
+  for (const [t, d] of [['HT', T.HT.len], ['FL', T.FL.len - (FD.railEnd - FD.wheelStop)]]) { const [x, y] = ptAt(t, d); g.fillStyle = '#7a4a2a'; g.fillRect(sx(x) - 1.5 * cam.z, sy(y - 4), 3 * cam.z, 8 * cam.z * K + hz(2)); }
+  { const [x, y] = [NWL.at[0] + 8, NWL.at[1] - 12], h = 7.1, i = img(BA('switch-stand-high-locked@2x') || BA('switch-stand-high-normal@2x')); // locked N&W stand (high: no low locked art)
+    if (ok(i)) { const w = i.naturalWidth / i.naturalHeight * h; g.drawImage(i, sx(x) - w / 2 * cam.z, sy(y) - hz(h), w * cam.z, hz(h)); } else { g.fillStyle = '#2fa34f'; g.fillRect(sx(x) - 1.5 * cam.z, sy(y) - hz(h), 3 * cam.z, hz(1.5)); }
+    HIT.stands.push({ k: 'NWL', lock: true, x: sx(x), y: sy(y) - hz(h / 2), r: Math.max(14, 3 * cam.z) }); }
   const items = []; // depth-sorted scenery + cars
   items.push({ y: ELEV.y, f: drawElevator }); items.push({ y: POLE_Y, f: drawPoles }); for (const [n, x, y] of TOWN_ART) { if (SCENERY_ON && SCN().skipTrackside(x)) continue; items.push({ y, f: () => drawArt(n, x, y) || tree(x, y, 1) }); }
   items.push({ y: -26, f: drawTower }); if (!SCENERY_ON) items.push({ y: HOUSE_OFF - 13.5, f: drawFreightHouse }); items.push({ y: FUEL_OFF - 14, f: drawFuel }); items.push({ y: STREET_Y - 3, f: drawFuelSign });
@@ -1292,13 +1292,14 @@ const r1 = v => Math.round(v * 10) / 10, flat = pts => pts.flatMap(p => [r1(p[0]
 function mapSnap() { const tracks = Object.values(T).map(t => flat(t.p)), lined = [];
   for (const [k, sw] of Object.entries(SWITCHES)) { const [t, e] = sw[S.sw[k]] || [], tr = T[t]; if (!tr) continue; const L = Math.min(40, tr.len * 0.45), pts = []; for (let i = 0; i <= 6; i++) { const d = e === 'a' ? L * i / 6 : tr.len - L * i / 6; pts.push(ptAt(t, d)); } lined.push(flat(pts)); }
   const cars = []; for (const c of S.cuts) for (const q of vehPos(c)) cars.push({ p: flat([ptAt(q.p0.t, q.p0.d), ptAt(q.pm.t, q.pm.d), ptAt(q.p1.t, q.p1.d)]), c: NCOL[q.v.type] || '#555' });
-  const names = Object.values(T).map(t => t.name), sws = Object.values(SWITCHES).map(w => [w.at[0], w.at[1]]);
+  const names = Object.values(T).map(t => t.name), sws = Object.values(SWITCHES).map(w => [w.at[0], w.at[1]]).concat([NWL.at]);
   return { t: Date.now(), fy: 0, ky: 1, names, sws, box: [XN - 20, -420, XS + 20, FUEL_OFF + 60], tracks, other: [[NWX, -400, NWX, 400], [XN - 20, 0, XN, 0], [XS, 0, XS + 20, 0]], lined, cars,
-    bump: [ptAt('HT', T.HT.len), ptAt('FL', T.FL.len), ptAt('NWI', T.NWI.len)].map(p => [r1(p[0]), r1(p[1])]), blds: [[FH.doorX - 20, HOUSE_OFF + 8, FH.doorX + 20, HOUSE_OFF + 28], [FX0 + 60, FUEL_OFF + 8, FX0 + 160, FUEL_OFF + 34]],
+    bump: [ptAt('HT', T.HT.len), ptAt('FL', T.FL.len)].map(p => [r1(p[0]), r1(p[1])]), blds: [[FH.doorX - 20, HOUSE_OFF + 8, FH.doorX + 20, HOUSE_OFF + 28], [FX0 + 60, FUEL_OFF + 8, FX0 + 160, FUEL_OFF + 34]],
     labels: [['◀ N to Mattoon', XN + 10, -24, 0, 'left'], ['S to Effingham ▶', XS - 10, -24, 0, 'right'], ['House track', HX0 + 200, HOUSE_OFF - 16, 1], ['Miller & Sons Fuel', FX0 + 110, FUEL_OFF + 48, 1], ['N&W Interchange', 1000, -44, 1], ['Run-around', 2500, -30, 1], ['N&W (Clover Leaf)', NWX + 12, -380, 0, 'left'], ['Neoga tower', NWX + 12, -30, 0, 'left']] }; }
 function mapLiveTap(m, X, Y) { if (VISIT) { for (const sw of Object.values(SWITCHES)) { const [a, b] = m.w2s(sw.at[0], sw.at[1]); if (Math.hypot(a - X, b - Y) < 22) { toast(NII.visitNote(), 'bad'); return; } }
     let bt = null; for (const t of Object.keys(T)) for (let d = 0; d <= T[t].len; d += 3) { const p = ptAt(t, d), [a, b] = m.w2s(p[0], p[1]), e = Math.hypot(a - X, b - Y); if (e < 26 && (!bt || e < bt.e)) bt = { t, d, e, p }; }
     if (bt) NII.crossFromVisit({ to: 'neoga', x: bt.p[0], y: bt.p[1], label: T[bt.t].name, name: 'Neoga' }); return; } // own tab: tap a switch to throw it, tap a track to run the engine there
+  { const [a, b] = m.w2s(NWL.at[0], NWL.at[1]); if (Math.hypot(a - X, b - Y) < 22) { toast(LOCK_MSG, 'bad'); SH.sfx('tick'); return; } }
   let bs = null; for (const [k, sw] of Object.entries(SWITCHES)) { const [a, b] = m.w2s(sw.at[0], sw.at[1]), e = Math.hypot(a - X, b - Y); if (e < 22 && (!bs || e < bs.e)) bs = { k, e }; }
   if (bs) { const k = bs.k, s = SWITCHES[k], ends = [s.stem, s.N, s.R], at = (t, e) => e === 'a' ? 0 : T[t].len;
     throwSw(k, X, Y); NII.mapTabs.repaint(); return; }
