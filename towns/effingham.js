@@ -2013,7 +2013,7 @@ function startWorkN(v, sp) { if (typeof v.work === 'number') v.work = { until: E
 function releaseDue() { for (const q of standingCars()) { const v = q.v; if (!v.work || !DEST[v.dest]) continue; if (typeof v.work === 'number') { const sp = carAtSpot(v, q.pm); if (sp) startWorkN(v, sp); else continue; }
     if (!SH.ngRelease(v, E.time)) continue; const via = v.outVia;
     if (SH.isNii && SH.isNii(v) && v.loaded) { book('earn', ECON.NII_LOADED); IND(v.from, 'inc', ECON.NII_LOADED); }
-    const tag = !v.loaded && SH.isNii && SH.isNii(v) ? 'the yard (company empty)' : via === 'PC' ? 'PC (leave it on the PC Interchange)' : via === 'NW' ? 'N&W (take it to Neoga)' : via ? 'ICG (take it to Mattoon)' : 'the yard';
+    const tag = !v.loaded && SH.isNii && SH.isNii(v) ? 'yard or wherever you want (company empty, no destination)' : via === 'PC' ? 'PC (leave it on the PC Interchange)' : via === 'NW' ? 'N&W (take it to Neoga)' : via ? 'ICG (take it to Mattoon)' : 'the yard';
     toast(`${roadOf(v)} ${v.num} is ready to pull: goes out by the ${tag}${v.reassigned ? ', REROUTED' : ''}.`, 'good'); } }
 function advance(dt,operationalTime=true) { // game time passes in Effingham: car hire, work at the spots, demurrage
   if (dt <= 0) return; if(operationalTime)efAdvanceInterlock(dt);const t0 = E.time; E.time += dt; S.clockT = E.time; /* Nov 16: last time this town was run (catch-up) */ let hire = 0;
@@ -2079,20 +2079,39 @@ function setOutPCX(cars) { let hd = nwiClear() - 2; for (const o of S.cuts) if (
 function dropIC() { if (!S.pendIC || !S.pendIC.length) return; const n = S.pendIC.length;
   if (setOutPCX(S.pendIC.slice())) { S.pendIC = []; note(`The PC left ${n} car${n > 1 ? 's' : ''} on the PC Interchange.`); } // Nov 17 (Stephen): Effingham has no ICG interchange, only the PC's (short message)
   else note(`${n} ICG car${n > 1 ? 's' : ''} for Effingham wait with the PC: the PC Interchange is full.`); }
-function jobs() { const L = [], cars = standingCars(); for (const q of cars) { const v = q.v; if (isLoco(v) || v.type === 'caboose') continue; const w = `${roadOf(v)} ${v.num}`;
-    if (DEST[v.dest] && ngHeld(v, cars)) {
-      if (isSodaAsh(v)) L.push({ done: false, car: v, hold: true, text: `${w} (Soda Ash): HOLD -- the rear soda-ash spot is busy. Store it in the yard or leave it on the Midstate lead until the rack is free.` });
-      else if (isLime(v)) L.push({ done: false, car: v, hold: true, text: `${w} (Ground Limestone): HOLD -- both limestone spots are busy. Store it in the yard or leave it on the Midstate lead until a GLC spot is free.` });
-      continue; // HOLD: no spot job until a spot opens (Mattoon's CIC rule)
-    }
-    if (DEST[v.dest]) { const sp = carAtSpot(v, q.pm), glassWhat = v.dest==='EF GLASS' ? ({ GSC: 'the Midstate Glass sand track (GSC)', GLC: 'the Midstate Glass limestone track (GLC)', GAC: 'the Midstate Glass soda ash track (GAC, rear)', GW: 'the Midstate Glass warehouse (GW)' }[v.spotT] || 'Midstate Glass Container Co.') : null, burgessWhat = v.dest==='EF BURGESS' ? ({ B1: 'the Burgess lumber track (B1, bottom)', B2: 'the Burgess building-materials track (B2, top)' }[v.spotT] || 'Burgess Building Supply') : null, what = v.dest === 'EF HOUSE' ? 'the freight house door or team spot' : v.dest === 'EF GRAIN' ? 'Illini Grain single loading track' : v.dest==='EF PROPANE' ? 'the LPG rack' : (glassWhat || burgessWhat || DEST[v.dest].name);
-      L.push({ done: !!sp && !q.live, car: v, text: `${w} (${v.loaded ? v.load.c : 'empty'}): spot at ${what}${sp && v.work && v.work.until ? ` - spotted, done about ${clockWhen(v.work.until)}` : ''}` }); }
-    else if (v.dest === 'PC-INT') L.push({ done: !q.live && onWyeInterchange(q.c), car: v, text: `${w}: to the PC - leave it on the PC Interchange${v.reassigned ? ' (rerouted)' : ''}` });
-    else if (v.dest === 'NW-INT') L.push({ car: v, text: `${w}: to the N&W - take it to Neoga${v.reassigned ? ' (rerouted)' : ''}` });
-    else if (/^Y[1-4]$/.test(v.dest || '') || v.idle) L.push({ car: v, text: `${w}: company empty - hold in the yard` });
-    else if (v.dest === 'IC-INT') L.push({ car: v, text: `${w}: to the ICG - take it to Mattoon${v.reassigned ? ' (rerouted)' : ''}${!q.live && onWyeInterchange(q.c) && q.c.veh.some(o => o.dest === 'PC-INT') ? ` - WARNING: coupled to PC cars, the PC will take it ($${SH.PC_WRONG_FEE} fee)` : ''}` });
-    else if (v.mattoonN) L.push({ car: v, text: `${w} (${v.loaded ? v.load.c : 'empty'}): for ${v.dest} in Mattoon - came off the PC, take it to Mattoon` }); }
+function efCustKey(d) { return d === 'EF HOUSE' ? 'HOUSE' : d === 'EF GRAIN' ? 'GRAIN' : d === 'EF BURGESS' ? 'BURGESS' : d === 'EF SCRAP' ? 'SCRAP' : d === 'EF PROPANE' ? 'PROPANE' : d === 'EF GLASS' ? 'GLASS' : null; }
+function efOnGrain(q) { return !!(!q.live && q.pm && ['GLW', 'GLD', 'GLE'].includes(q.pm.t)); } // Illini Grain: any car left on the loading track, not only the active spout (same class as Prairie Grain)
+function efPlacedCust(q) { const K = efCustKey(q.v.dest); if (K === 'GRAIN') return efOnGrain(q); return !!(carAtSpot(q.v, q.pm) && !q.live); }
+function jobs() { // Dec 2 (mw59ef152, Stephen): one line per customer that needs a switch, plus the interchange. Illini Grain counts every car on the loading track.
+  const L = [], cars = standingCars(), today = dayNo();
+  const groups = { HOUSE: { name: 'Effingham Freight House', dests: ['EF HOUSE'] }, GRAIN: { name: 'Illini Grain Corp', dests: ['EF GRAIN'] }, BURGESS: { name: 'Burgess Building Supply', dests: ['EF BURGESS'] }, SCRAP: { name: 'Effingham Iron & Metal', dests: ['EF SCRAP'] }, PROPANE: { name: 'Crossroads Propane', dests: ['EF PROPANE'] }, GLASS: { name: 'Midstate Glass Container Co.', dests: ['EF GLASS'] } };
+  for (const [K, g] of Object.entries(groups)) {
+    const held = cars.filter(q => !isLoco(q.v) && q.v.type !== 'caboose' && g.dests.includes(q.v.dest) && ngHeld(q.v, cars));
+    const toSet = cars.filter(q => !isLoco(q.v) && q.v.type !== 'caboose' && g.dests.includes(q.v.dest) && !ngHeld(q.v, cars) && !efPlacedCust(q));
+    const at = cars.filter(q => !isLoco(q.v) && g.dests.includes(q.v.dest) && efPlacedCust(q));
+    const switched = (S.switched && S.switched[K]) === today;
+    if (!toSet.length && !at.length && !held.length && !switched) continue;
+    const done = !toSet.length && !held.length, parts = [];
+    if (toSet.length) parts.push(`set out ${toSet.length} car${toSet.length > 1 ? 's' : ''}`);
+    if (held.length) parts.push(`${held.length} on HOLD`);
+    L.push({ done, car: (toSet[0] || at[0] || held[0] || {}).v, key: K, text: done ? `${g.name}: switched` : `${g.name}: ${parts.join(', ') || 'needs a switch'}` }); }
+  const ix = { 'PC-INT': { name: 'PC Interchange', here: q => !q.live && onWyeInterchange(q.c), away: 'leave on the PC Interchange' }, 'NW-INT': { name: 'N&W Interchange (Neoga)', here: () => false, away: 'take to Neoga' }, 'IC-INT': { name: 'ICG Interchange (Mattoon)', here: () => false, away: 'take to Mattoon' } };
+  for (const [d, g] of Object.entries(ix)) { const want = cars.filter(q => !isLoco(q.v) && q.v.type !== 'caboose' && q.v.dest === d); if (!want.length) continue;
+    const left = want.filter(q => !g.here(q)); L.push({ done: !left.length, car: (left[0] || want[0]).v, text: !left.length ? `${g.name}: ready` : `${g.name}: ${left.length} car${left.length > 1 ? 's' : ''} to ${g.away}` }); }
+  const mt = cars.filter(q => q.v.mattoonN && q.v.dest !== 'IC-INT' && !isLoco(q.v) && q.v.type !== 'caboose'); if (mt.length) L.push({ done: false, car: mt[0].v, text: `To Mattoon: ${mt.length} car${mt.length > 1 ? 's' : ''} that came off the PC` });
   return L; }
+function paySpotOnLeaveE(K) { // Dec 2 (mw59ef152): +2 per car left on this customer's tracks (Illini Grain: the whole loading track, not just the spout)
+  const today = dayNo(), SP = SH.SPOT_REP || { SPOT: 2, HOT: 3 };
+  const dests = { HOUSE: ['EF HOUSE'], GRAIN: ['EF GRAIN'], BURGESS: ['EF BURGESS'], SCRAP: ['EF SCRAP'], PROPANE: ['EF PROPANE'], GLASS: ['EF GLASS'] }[K];
+  if (!dests) return;
+  const onCust = q => K === 'GRAIN' ? efOnGrain(q) : (typeof efBFCar === 'function' && BFN[K] && !q.live && efBFCar(K, q));
+  const cars = standingCars().filter(q => dests.includes(q.v.dest) && !q.live && onCust(q) && q.v.spotRepDay !== today);
+  if (!cars.length) return; let rp = 0; for (const q of cars) { rp += SP.SPOT + (q.v.hot && q.v.loaded ? SP.HOT : 0); q.v.spotRepDay = today; }
+  if (!rp) return; M.rep = (M.rep || 0) + rp; (S.switched || (S.switched = {}))[K] = today;
+  const nm = (BFN[K] && (BFN[K].short || BFN[K].name)) || dests[0];
+  const note = `${nm} switched: +${rp} rep`;
+  (S.bf || (S.bf = {})); (S.bf[K] || (S.bf[K] = {})).payNote = note;
+  toast(note, 'good'); if (SH.sfx) SH.sfx('cash'); save(); }
 // ================================================================= TOWER & SIGNALS (aspect logic only; drawing below)
 // Legacy S.tower is UI-only. No saved blanket NI&I permission is reused.
 function requestRoute(key,dir) { const ok=efRequestRoute(key,dir);efTowerTick();return ok; }
@@ -2164,7 +2183,7 @@ const cutInBFN = (K,c) => !!c && efRangesHit(c,BFN[K].ranges);
 function nearBFN(K,c) { return efBFNear(K,c); }
 const BFNX = SH.blueFlags({ defs: BFN, S: () => S.bf || (S.bf = {}), onTrack: K => cutInBFN(K, liveCut()), near: K => nearBFN(K, liveCut()),
   carsOn: K => standingCars().filter(q => !q.live && efBFCar(K,q)).map(q => q.v), day: () => dayNo(), time: () => E.time,
-  toast: (m, k) => toast(m, k), save: () => save(), seeded: n => seeded(n), sfx: n => SH.sfx(n), penalize: (f, r) => { book('fines', f, { note: 'Penalty' }); M.rep = Math.max(0, (M.rep || 0) - r); } });
+  toast: (m, k) => toast(m, k), save: () => save(), seeded: n => seeded(n), sfx: n => SH.sfx(n), penalize: (f, r) => { book('fines', f, { note: 'Penalty' }); M.rep = Math.max(0, (M.rep || 0) - r); }, onLeave: K => paySpotOnLeaveE(K) });
 // leading end's travel along its own track (+1: increasing d)
 function leadDir(c, sgn) { const g = sgn > 0 ? c.path[c.path.length - 1] : c.path[0]; return sgn > 0 ? g.dir : -g.dir; }
 // feet before the moving end runs past an UP flag going in (Infinity if none): on the flag's own track, or on the switch's stem heading in with it lined R
@@ -2182,8 +2201,8 @@ const TAG_NAME = { 'EF GRAIN': 'ILLINI GRAIN CORP', 'EF PROPANE': 'CROSSROADS PR
 const COAL_SIZES = ['Stoker coal', 'Nut coal', 'Egg coal', 'Pea coal', 'Lump coal']; // Nov 4 (Stephen): 1970s home-heating sizes, Illinois bituminous
 const coalSize = num => COAL_SIZES[(parseInt(String(num || 0).replace(/\D/g, ''), 10) || 0) % COAL_SIZES.length];
 function fixLoad(v) { const c = v && v.load && v.load.c; if (c === 'Coal (stoker)') v.load.c = coalSize(v.num); else if (c === 'Fuel oil (No. 2)') v.load.c = 'LPG'; return v; } // old saves: seeded by car number
-function carTag(v) { fixLoad(v); if (ngHeld(v)) { const sd = SH.SUBDIVS.NEO, d = DEST[v.dest]; return { code: (TAG_NAME[v.dest] || v.dest) + ' HOLD', load: SH.tagLoad(v), sub: 'NEO', subName: sd.name, color: sd.color, ink: sd.ink, name: d.name + ': held until one of its spots is free' }; }
-  const code = v.dest || (v.type === 'caboose' ? 'HOLD' : 'NII'), sub = DEST[code] ? 'NEO' : 'MAT', sd = SH.SUBDIVS[sub]; return { code: TAG_NAME[code] || code, load: SH.tagLoad(v), sub, subName: sd.name, color: sd.color, ink: sd.ink, name: DEST[code] ? DEST[code].name : code }; }
+function carTag(v) { fixLoad(v); const tagSty = c => (SH.tagColors && SH.tagColors(c)) || SH.SUBDIVS.MAT; if (SH.isIdleNiiEmpty && SH.isIdleNiiEmpty(v)) { const sd = SH.SUBDIVS.NEO || SH.SUBDIVS.MAT, sty = tagSty('EMPTY'); return { code: 'EMPTY', load: null, sub: sd === SH.SUBDIVS.EFF ? 'EFF' : 'NEO', subName: sd.name, color: sty.color, ink: sty.ink, name: 'Empty (no destination)' }; } if (ngHeld(v)) { const sd = SH.SUBDIVS.NEO, d = DEST[v.dest], sty = tagSty(v.dest); return { code: (TAG_NAME[v.dest] || v.dest) + ' HOLD', load: SH.tagLoad(v), sub: 'NEO', subName: sd.name, color: sty.color, ink: sty.ink, name: d.name + ': held until one of its spots is free' }; }
+  const code = v.dest || (v.type === 'caboose' ? 'HOLD' : 'NII'), sub = DEST[code] ? 'NEO' : 'MAT', sd = SH.SUBDIVS[sub], sty = tagSty(code); return { code: TAG_NAME[code] || code, load: SH.tagLoad(v), sub, subName: sd.name, color: sty.color, ink: sty.ink, name: DEST[code] ? DEST[code].name : code }; }
 function busyFor(k, cuts) { if(k==='S_YW'&&efJunctionOccupied(cuts))return true;const s = SWITCHES[k], ends = [s.stem, s.N, s.R], at = (t, e) => e === 'a' ? 0 : T[t].len;
   return cuts.some(c => c.path.some(g2 => ends.some(([t, e]) => g2.t === t && Math.min(g2.d0, g2.d1) - 12 <= at(t, e) && Math.max(g2.d0, g2.d1) + 12 >= at(t, e)))); }
 function swBusy(k) { return busyFor(k, S.cuts); }
@@ -4308,7 +4327,7 @@ function hud() { const c = liveCut(), l = locoV(c) || {}, has = !!(c && locoV(c)
   else if (mode === 'drive' && ctl.rev !== 0 && ctl.notch > 0 && ctl.brake > 0.3 && mph < 0.1) w = 'Brake is on. Release the independent brake to move.'; else if (S.crossWait) w = 'Request the route from the tower to continue.'; else if (l.fuel != null && l.fuel < FUEL_CAP * 0.08) w = 'Fuel is low. Head to the fuel rack at the engine house.'; $('warn').textContent = w;
   const L = jobs(), nd = L.filter(j => j.done).length, nx = L.find(j => !j.done); $('jobText').innerHTML = (nx ? '📋 ' + esc(nx.text) : L.length ? '✅ All Effingham cars worked' : ngOpen() ? '📋 No cars to work. End the day for new cars.' : '📋 Effingham customers open at 200 reputation');
   const eng = l && l.num ? ' · GP9 ' + l.num : '';
-  $('jobStatus').className = ''; $('jobStatus').textContent = `Effingham · Day ${dayNo()} · ${nd} of ${L.length} jobs done · tap for the list${eng}`; }
+  $('jobStatus').className = ''; $('jobStatus').textContent = `Effingham · Day ${dayNo()} · ${nd} of ${L.length} customers done · tap for the list${eng}`; }
 const clock = t => { const h = Math.floor(t % 86400 / 3600), m = Math.floor(t / 60) % 60; return `${((h + 11) % 12) + 1}:${String(m).padStart(2, '0')} ${h < 12 ? 'AM' : 'PM'}`; };
 // ================================================================= UI
 let toastT = 0; function toast(t, kind) { const b = $('toast'); if (!b) return; let d = b.children.length === 1 ? b.firstChild : null; // perf (Nov 1): the same message still showing is kept (timer restarted), not rebuilt every sim step
@@ -4372,7 +4391,7 @@ function crossArrive() { const x = E.cross; if (!x) return; const v0 = +E.crossV
   if ((S.mode || 'drive') !== 'tap') { const mb = document.querySelector('[data-mode="tap"]'); if (mb && mb.onclick) mb.onclick(); else S.mode = 'tap'; } // Nov 16 (Stephen): a run to a spot picked on the town tab arrives in Tap mode like Mattoon (it used to roll in under Drive, so taps and the tower requests didn't work)
   S.crossT = { t: best.t, d: best.d, label: x.label }; if (crossGo()) { carrySpeed(v0); toast(`Continuing to ${x.label}.`); } save(); }
 function save() { if (VISIT) return; try { NII.mapTabs.put('effingham', mapSnap()); } catch (e) { } try { NII.write(); } catch (e) { } }
-function showJobs() { const L = jobs(), held = standingCars().filter(q => ngHeld(q.v)).length; showModal(`<h2>Effingham jobs</h2>${held ? `<p style="font-size:13px">${held} car${held > 1 ? 's' : ''} on HOLD: the customer is full; spot ${held > 1 ? 'them' : 'it'} when a spot opens.</p>` : ''}<ul class="tasks">${L.map(j => `<li class="task${j.done ? ' done' : ''}" data-a="wb" data-id="${j.car.id}"><span class="tt">${esc(j.text)}</span></li>`).join('') || '<li class="task">No cars to work. End the day for new cars.</li>'}</ul>${ngOpen() ? '' : '<p style="font-size:13px"><b>Effingham\'s customers open at 200 reputation</b> (you have ' + (M.rep || 0) + '). Until then no cars come for them, but you can still run down and look around.</p>'}
+function showJobs() { const L = jobs(), held = standingCars().filter(q => ngHeld(q.v)).length; showModal(`<h2>Effingham jobs</h2>${held ? `<p style="font-size:13px">${held} car${held > 1 ? 's' : ''} on HOLD: the customer is full; spot ${held > 1 ? 'them' : 'it'} when a spot opens.</p>` : ''}<ul class="tasks">${L.map(j => `<li class="task${j.done ? ' done' : ''}" data-a="wb" data-id="${j.car ? j.car.id : ''}"><span class="tt">${esc(j.text)}</span></li>`).join('') || '<li class="task">No cars to work. End the day for new cars.</li>'}</ul>${ngOpen() ? '' : '<p style="font-size:13px"><b>Effingham\'s customers open at 200 reputation</b> (you have ' + (M.rep || 0) + '). Until then no cars come for them, but you can still run down and look around.</p>'}
   <p style="font-size:13px">Customers: <b>Illini Grain</b>, <b>Burgess Building Supply</b>, <b>Effingham Iron &amp; Metal</b>, <b>Crossroads Propane</b>, <b>Midstate Glass</b>, and the <b>freight house</b> (house track). Cars come by the road with the fewest handoffs from where they were shipped: PC (and most other roads) on the PC Interchange here, ICG cars by the ICG to Mattoon (bring them down), N&amp;W cars by the N&amp;W at Neoga. Leave PC cars on the PC Interchange. Outbound cars go the same way for where they are going; 1 in 5 takes the other route.</p>
   <div class="btns"><button data-a="close">Back</button></div>`); }
 function carModal(q) { const v = q.v, c = q.c, live = c.veh.some(isLoco), i = c.veh.indexOf(v), n = c.veh.length, mine = isLoco(v) && myEngineId() === v.id;
@@ -4927,7 +4946,7 @@ function frame(now) { const dt = Math.min(0.1, (now - last) / 1000); last = now;
   if (VISIT) { cam.follow = false; draw(); if (NII.mapTabs.sel === 'effingham' && (mapT += dt) > 0.4) { mapT = 0; NII.mapTabs.repaint(); } requestAnimationFrame(frame); return; } // looking around: draw only
   for(let i=0;i<k;i++){step(dt);efAdvanceInterlock(dt);}advance(dt*k,false); if ((bfT += dt * k) >= 5) { bfT = 0; if (ngOpen()) BFNX.tick(); } if ((csT += dt) > 0.5) { csT = 0; try { if (window.NII_CALLSHEET) NII_CALLSHEET.tick(); } catch (e) { } } towerTick(); crossTick(); draw(); if (NII.mapTabs.sel === 'effingham' && (mapT += dt) > 0.4) { mapT = 0; NII.mapTabs.repaint(); } saveT += dt; if (saveT > 5) { saveT = 0; save(); } requestAnimationFrame(frame); }
 try { NII_SHARED.setPlacePicker((v, c, r) => { const k = kindOf(v) || 'box'; if (c === 'Bottles in cartons') return r() < 1 / 7 ? wbPickStrict('box', c, r) : null; /* Nov 17: Music City (L&N) is one of seven bottle receivers; the brewers bill at the waybill */ return wbPickStrict(k, c, r) || wbPickStrict(({ ps2: 'hopper', cf: 'hopper', cf2: 'hopper' })[k] || 'none', c, r); }); } catch (e) { } // Nov 17: consignees for released loads (routing follows the far end)
-build(); nwiClear(); if (!VISIT) { try { let n = 0; for (const c of S.cuts) { const ix = (c.path || []).length && onWyeInterchange(c); for (const v of c.veh || []) if (!isLoco(v) && v.type !== 'caboose' && SH.repairRoute(v, 'effingham', ix)) n++; } if (n) console.log('route repair (effingham): ' + n + ' car(s)'); } catch (e) { console.warn('route repair', e); } /* Nov 17: old saves' released cars get today's routing */ try { efCatchUp(); } catch (e) { console.warn('catch-up', e); } if (S.day < 0) { S.day = dayNo() - 1; newDay(); } arrive(); newDay(); try { efTestSeed(); } catch (e) { } try { efHomePower(); } catch (e) { console.warn('home power', e); } releaseDue(); crossArrive(); { S.fix1103 = 1; const c = liveCut(); const n = c ? stripStrays(c) : 0; if (clampPCX() || n) save(); } /* Nov 3 (late): every load, not once */ NII.setOnLeave(save); setTimeout(() => { const x = NII.takeCross(); if (x && x.to !== 'effingham') crossStart(x); }, 300); }
+build(); nwiClear(); if (!VISIT) { try { let n = 0; for (const c of S.cuts) { const ix = (c.path || []).length && onWyeInterchange(c); for (const v of c.veh || []) if (!isLoco(v) && v.type !== 'caboose' && SH.repairRoute(v, 'effingham', ix)) n++; } if (n) console.log('route repair (effingham): ' + n + ' car(s)'); } catch (e) { console.warn('route repair', e); } /* Nov 17: old saves' released cars get today's routing */ try { efCatchUp(); } catch (e) { console.warn('catch-up', e); } try { if (SH.migrateNiiEmpties) SH.migrateNiiEmpties((S.cuts || []).flatMap(c => c.veh || [])); } catch (e) { } if (S.day < 0) { S.day = dayNo() - 1; newDay(); } arrive(); newDay(); try { efTestSeed(); } catch (e) { } try { efHomePower(); } catch (e) { console.warn('home power', e); } releaseDue(); crossArrive(); { S.fix1103 = 1; const c = liveCut(); const n = c ? stripStrays(c) : 0; if (clampPCX() || n) save(); } /* Nov 3 (late): every load, not once */ NII.setOnLeave(save); setTimeout(() => { const x = NII.takeCross(); if (x && x.to !== 'effingham') crossStart(x); }, 300); }
 else { if (S.day >= 0) { VQ = 1; try { newDay(); } catch (e) { } VQ = 0; } // Nov 5 (Stephen): look-around shows the day's new interchange cars (same day rules; this copy is never saved, the real set-out happens on arrival)
   cam.follow = false; const c0 = S.cuts[0]; cam.x = 1600; cam.y = 20; cam.z = 0.6; if (!S.cuts.length) toast('Effingham has no cars yet: they come in on your first trip here.'); }
 resize(); draw(); requestAnimationFrame(frame);
