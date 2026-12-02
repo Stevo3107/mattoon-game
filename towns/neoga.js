@@ -261,8 +261,8 @@ E.towns.neoga = S; if (!E.time) E.time = M.time || 7 * 3600;
 const dayNo = () => Math.floor(E.time / 86400) + 1;
 const seeded = s => () => { s = (s * 1664525 + 1013904223) >>> 0; return s / 4294967296; };
 let R = seeded((E.time | 0) ^ 0x5eed);
-const TYPE_L = { gp9: 56.17, boxcar: 55.96, caboose: 45.67, boxcarIC: 55.96, boxcar50: 55.96, boxcar40: 46.01, tank: 41.99, hopper: 60.54, hopper_cf: 54.5, hopper_ps2_4000: 50.24 };
-const vL = v => (/^coal_hopper40_/.test(v.art || '') ? 37 : v.L) || (C.ART[v.art || v.type] || {}).L || TYPE_L[v.type] || 50;
+const TYPE_L = { gp9: 56.17, boxcar: 55.96, caboose: 45.67, boxcarIC: 55.96, boxcar50: 55.96, boxcar40: 46.01, tank: 41.99, hopper: 62.8, hopper_cf: 54.74, hopper_ps2_4000: 53.3, hopper_ps2: 38.05, hopper_cf2: 39.72 };
+const vL = v => (/^coal_hopper40_/.test(v.art || '') ? 37.3 : v.L) || (C.ART[v.art || v.type] || {}).L || TYPE_L[v.type] || 50;
 const isLoco = v => v.type === 'gp9';
 const roadOf = v => v.road || ({ boxcarIC: 'IC', boxcar40: 'NII' })[v.type] || 'NII';
 const isLease = v => /X$/.test(roadOf(v));
@@ -357,7 +357,7 @@ function newCar(dest, via) { // an interchange car for a Neoga customer (via 'IC
   if (dest === 'NG OIL') { const road = ['GATX', 'ACFX', 'UTLX'][Math.floor(R() * 3)], art = TANK_ART[road]; v = { id, type: 'tank', art, road, num: numOf(art) || String(10000 + Math.floor(R() * 89999)), load: { c: 'Heating oil (No. 2)', t: 50 } }; }
   else if (dest === 'NG COAL') { // Danny's AAR twin hoppers (37 ft over couplers): N&W mostly via the N&W interchange, IC / NYC (unrepainted PC-era) mostly via the IC
     const x = R(), road = via === 'NW' ? (x < 0.7 ? 'N&W' : x < 0.82 ? 'NS' : x < 0.91 ? 'IC' : 'NYC') : (x < 0.55 ? 'IC' : x < 0.85 ? 'NYC' : x < 0.95 ? 'N&W' : 'NS'), k = HOP_K[road];
-    v = { id, type: 'hopper', coal: true, art: 'coal_hopper40_' + k, L: 37, road, num: String(road === 'NS' ? 9100 + Math.floor(R() * 100) : road === 'N&W' ? 30000 + Math.floor(R() * 9999) : road === 'IC' ? 70000 + Math.floor(R() * 9999) : 860000 + Math.floor(R() * 9999)), load: { c: 'Coal (stoker)', t: 50 } }; fixLoad(v); v.lv = ['', '-b', '-d'][Math.floor(R() * 3)]; }
+    v = { id, type: 'hopper', coal: true, art: 'coal_hopper40_' + k, L: 37.3, road, num: String(road === 'NS' ? 9100 + Math.floor(R() * 100) : road === 'N&W' ? 30000 + Math.floor(R() * 9999) : road === 'IC' ? 70000 + Math.floor(R() * 9999) : 860000 + Math.floor(R() * 9999)), load: { c: 'Coal (stoker)', t: 50 } }; fixLoad(v); v.lv = ['', '-b', '-d'][Math.floor(R() * 3)]; }
   else { const roads = via === 'NW' ? ['N&W', 'N&W', 'PC'] : ['IC', 'IC', 'CNW', 'GTW'], road = roads[Math.floor(R() * roads.length)], arts = BOX_ART[road], art = arts[Math.floor(R() * arts.length)];
     v = { id, type: art.startsWith('boxcar50') ? 'boxcar50' : 'boxcar40', art, road: art.startsWith('boxcar50') ? (NUMSP[art] && NUMSP[art].road) || road : road, num: numOf(art) || String(Math.floor(R() * 89999) + 10000) };
     if (R() < NII_SHARED.PS1.SHARE * (art.startsWith('boxcar50dd_') ? 1 : 0.5)) { const P = NII_SHARED.PS1.cars[Math.floor(R() * NII_SHARED.PS1.cars.length)], [lo, hi] = P[2]; v.type = 'boxcar50'; v.art = P[0]; v.road = P[1]; v.num = String(lo + Math.floor(R() * (hi - lo + 1))); } // Nov 4: PS-1 50 footers (shared table); any road can reach Neoga by either interchange
