@@ -1784,7 +1784,7 @@ const seeded = s => () => { s = (s * 1664525 + 1013904223) >>> 0; return s / 429
 let R = seeded((E.time | 0) ^ 0x5eed);
 
 const TYPE_L = { gp9: 56.17, boxcar: 55.96, caboose: 45.67, boxcarIC: 55.96, boxcar50: 55.96, boxcar40: 46.01, tank: 41.99, tank_lpg: 67, hopper: 62.8, hopper_ps2: 38.05, hopper_cf: 54.74, hopper_cf2: 39.72, hopper_ps2_4000: 53.3, gondola: 57 };
-const vL = v => (/^coal_hopper40_/.test(v.art || '') ? 37.3 : v.L) || (C.ART[v.art || v.type] || {}).L || TYPE_L[v.type] || 50;
+const vL = v => (SH.carLen && SH.carLen(v)) || (/^coal_hopper40_/.test(v.art || '') ? 37.3 : v.L) || (C.ART[v.art || v.type] || {}).L || TYPE_L[v.type] || 50;
 const isLoco = v => v.type === 'gp9';
 const roadOf = v => v.road || ({ boxcarIC: 'IC', boxcar40: 'NII' })[v.type] || 'NII';
 const isLease = v => /X$/.test(roadOf(v));
@@ -4514,6 +4514,23 @@ if (!VISIT && S && S.cuts && !S.gapFix131) { try { let n = 0; for (const t of YA
     let grp = []; const flush = () => { if (grp.length > 1) { const k = S.cuts.length; efPackGroup(t, grp.map(x => x.c)); if (S.cuts.length < k) n += grp.length; } grp = []; };
     for (const x of cs) { const p = grp[grp.length - 1]; if (p) { const g = x.lo - p.hi; if (!(g > 0.5 && g <= 14.5) || live.some(L => L.lo < x.lo && L.hi > p.hi)) flush(); } grp.push(x); } flush(); }
   S.gapFix131 = 1; if (n) console.log('crew gap repair (Effingham): ' + n + ' cuts coupled'); } catch (e) { console.warn('crew gap repair', e); } }
+function efRelayoutCuts() { // Dec 2 (mw59ef153): a cut whose stored path is longer or shorter than the cars' current lengths is laid out again from its high end.
+  let n = 0; for (const c of S.cuts.slice()) {
+    if (!c.path || !c.path.length || c.veh.some(isLoco)) continue;
+    c.veh.forEach(v => { if (SH.syncCarLen) SH.syncCarLen(v); });
+    const t = c.path[0].t; if (!T[t] || c.path.some(g => g.t !== t)) continue;
+    const ds = c.path.flatMap(g => [g.d0, g.d1]), lo = Math.min(...ds), hi = Math.max(...ds), L = cutLen(c);
+    if (Math.abs((hi - lo) - L) <= 1) continue;
+    const i = S.cuts.indexOf(c); if (i >= 0) S.cuts.splice(i, 1);
+    const nc = placeCut(c.veh, c.aT, t, hi, 1), nds = (nc.path || []).flatMap(g => [g.d0, g.d1]);
+    if (!nc.path || !nc.path.length || nc.path.some(g => g.t !== t) || Math.min(...nds) < 2 || Math.max(...nds) > T[t].len - 2 || S.cuts.some(o => segsOverlap(o, nc, 1.5))) S.cuts.splice(Math.max(0, i), 0, c);
+    else { S.cuts.push(nc); n++; }
+  } return n; }
+if (!VISIT && S && S.cuts) { try { S.cuts.forEach(c => (c.veh || []).forEach(v => { if (SH.syncCarLen) SH.syncCarLen(v); })); const nLay = efRelayoutCuts(); let n = nLay; if (!S.gapFix153) { for (const t of YARD_TS) { if (!T[t]) continue; const live = efLiveIntervals(t);
+    const cs = S.cuts.filter(c => efCanCoupleCut(c, t)).map(c => { const ds = c.path.flatMap(g => [g.d0, g.d1]); return { c, lo: Math.min(...ds), hi: Math.max(...ds) }; }).sort((a, b) => a.lo - b.lo);
+    let grp = []; const flush = () => { if (grp.length > 1) { const k = S.cuts.length; efPackGroup(t, grp.map(x => x.c)); if (S.cuts.length < k) n += grp.length; } grp = []; };
+    for (const x of cs) { const p = grp[grp.length - 1]; if (p) { const g = x.lo - p.hi; if (!(g > 8 && g <= 40) || live.some(L => L.lo < x.lo && L.hi > p.hi)) flush(); } grp.push(x); } flush(); }
+  S.gapFix153 = 1; } if (n) console.log('crew gap repair (Effingham): ' + n + ' cuts coupled or relaid'); } catch (e) { console.warn('effingham gap repair 153', e); } }
 function efCrewPackTrack(t) { return !!(t && (YARD_TS.includes(t) || GLASS_LEAD.includes(t) || t === 'PCX' || (typeof EF_IX_TS !== 'undefined' && EF_IX_TS.includes(t)))); }
 // Nov 17 (Stephen: crews split their cars over several tracks when they'd definitely fit on one). Each car still takes the first packed place in
 // track order, but the first track that takes the WHOLE block goes to the front of the order, so the block stays together whenever it fits.

@@ -262,7 +262,7 @@ const dayNo = () => Math.floor(E.time / 86400) + 1;
 const seeded = s => () => { s = (s * 1664525 + 1013904223) >>> 0; return s / 4294967296; };
 let R = seeded((E.time | 0) ^ 0x5eed);
 const TYPE_L = { gp9: 56.17, boxcar: 55.96, caboose: 45.67, boxcarIC: 55.96, boxcar50: 55.96, boxcar40: 46.01, tank: 41.99, hopper: 62.8, hopper_cf: 54.74, hopper_ps2_4000: 53.3, hopper_ps2: 38.05, hopper_cf2: 39.72 };
-const vL = v => (/^coal_hopper40_/.test(v.art || '') ? 37.3 : v.L) || (C.ART[v.art || v.type] || {}).L || TYPE_L[v.type] || 50;
+const vL = v => (SH.carLen && SH.carLen(v)) || (/^coal_hopper40_/.test(v.art || '') ? 37.3 : v.L) || (C.ART[v.art || v.type] || {}).L || TYPE_L[v.type] || 50;
 const isLoco = v => v.type === 'gp9';
 const roadOf = v => v.road || ({ boxcarIC: 'IC', boxcar40: 'NII' })[v.type] || 'NII';
 const isLease = v => /X$/.test(roadOf(v));
@@ -1530,7 +1530,7 @@ function ngPackCuts(t, group) { if (!group || group.length < 2) return false; co
   if (!nc.path || !nc.path.length || nc.path.some(g => g.t !== t) || Math.min(...ds) < 2 || Math.max(...ds) > T[t].len - 2 || S.cuts.some(o => segsOverlap(o, nc, 1.5))) { S.cuts.push(...saved); return false; }
   S.cuts.push(nc); return true; }
 function ngPlaceCars(t, vs, o) { o = o || {}; vs = (vs || []).filter(Boolean); const placed = [], left = []; if (!T[t]) return { placed, left: vs.slice() }; const snap = S.cuts.slice(), ec = ngEndClr(t), maxHead = T[t].len - ec[1];
-  for (const v of vs) { const L = vL(v), held = !!v.efHold, minHead = L + Math.max(o.clear || 6, ec[0]), occ = ngOccOnTrack(t), pad = x => ngJoinable(x.c, t, held) ? 0 : 2;
+  for (const v of vs) { if (SH.syncCarLen) SH.syncCarLen(v); const L = vL(v), held = !!v.efHold, minHead = L + Math.max(o.clear || 6, ec[0]), occ = ngOccOnTrack(t), pad = x => ngJoinable(x.c, t, held) ? 0 : 2;
     const cands = [maxHead].concat(occ.map(x => x.lo - pad(x))).sort((a, b) => b - a); let d = null;
     for (const h of cands) { if (h > maxHead + 1e-9 || h < minHead - 1e-9) continue; if (occ.some(x => { const p = pad(x); return !(h + p <= x.lo + 1e-6 || x.hi + p <= h - L + 1e-6); })) continue; d = h; break; }
     if (d == null) { left.push(v); continue; }
@@ -1541,14 +1541,26 @@ function ngPlaceCars(t, vs, o) { o = o || {}; vs = (vs || []).filter(Boolean); c
   if (o.whole && left.length) { S.cuts.length = 0; S.cuts.push(...snap); return { placed: [], left: vs.slice() }; }
   return { placed, left }; }
 // couple neighbouring cuts on t: first = the one-time repair (0.5-14.5 ft gaps; touching cuts you uncoupled stay apart); must = cars set while Neoga was not loaded (touching too)
-function ngCoupleClusters(t, first, must) { let n = 0; for (const held of [false, true]) {
+function ngCoupleClusters(t, first, must, maxG, minG) { maxG = maxG == null ? 14.5 : maxG; minG = minG == null ? 0.5 : minG; let n = 0; for (const held of [false, true]) {
   const cs = S.cuts.filter(c => ngJoinable(c, t, held)).map(c => ({ c, r: ngRange(c) })).sort((a, b) => a.r[0] - b.r[0]);
   const others = S.cuts.filter(c => !cs.some(x => x.c === c)).flatMap(c => c.path.filter(g => g.t === t).map(g => [Math.min(g.d0, g.d1), Math.max(g.d0, g.d1)]));
   let grp = []; const flush = () => { if (grp.length > 1 && ngPackCuts(t, grp.map(x => x.c))) n += grp.length; grp = []; };
   for (const x of cs) { const p = grp[grp.length - 1]; if (p) { const g = x.r[0] - p.r[1], mine = x.c.veh.some(v => must.has(v.id)) || p.c.veh.some(v => must.has(v.id));
-      if (!(((first && g > 0.5) || (mine && g >= -0.5)) && g <= 14.5 && !others.some(o => o[1] > p.r[1] && o[0] < x.r[0]))) flush(); } grp.push(x); }
+      if (!(((first && g > minG) || (mine && g >= -0.5)) && g <= maxG && !others.some(o => o[1] > p.r[1] && o[0] < x.r[0]))) flush(); } grp.push(x); }
   flush(); } return n; }
-if (!VISIT && S && S.cuts) { try { const must = new Set(S.ngPack || []), first = !S.gapFix131; if (first || must.size) { let n = 0; for (const t of ['NWI', 'RA']) if (T[t]) n += ngCoupleClusters(t, first, must); S.gapFix131 = 1; delete S.ngPack; if (n) console.log('crew gap repair (Neoga): ' + n + ' cuts coupled'); } } catch (e) { console.warn('neoga gap repair', e); } }
+function ngRelayoutCuts() { // Dec 2 (mw59ef153): a cut whose stored path is longer or shorter than the cars' current lengths is laid out again from its high end (fixes stacks and leftover slots from stale L).
+  let n = 0; for (const c of S.cuts.slice()) {
+    if (!c.path || !c.path.length || c.veh.some(isLoco)) continue;
+    c.veh.forEach(v => { if (SH.syncCarLen) SH.syncCarLen(v); });
+    const t = c.path[0].t; if (!T[t] || c.path.some(g => g.t !== t)) continue;
+    const ds = c.path.flatMap(g => [g.d0, g.d1]), lo = Math.min(...ds), hi = Math.max(...ds), L = cutLen(c);
+    if (Math.abs((hi - lo) - L) <= 1) continue;
+    const i = S.cuts.indexOf(c); if (i >= 0) S.cuts.splice(i, 1);
+    const nc = placeCut(c.veh, c.aT, t, hi, 1), nds = (nc.path || []).flatMap(g => [g.d0, g.d1]);
+    if (!nc.path || !nc.path.length || nc.path.some(g => g.t !== t) || Math.min(...nds) < 2 || Math.max(...nds) > T[t].len - 2 || S.cuts.some(o => segsOverlap(o, nc, 1.5))) S.cuts.splice(Math.max(0, i), 0, c);
+    else { S.cuts.push(nc); n++; }
+  } return n; }
+if (!VISIT && S && S.cuts) { try { S.cuts.forEach(c => (c.veh || []).forEach(v => { if (SH.syncCarLen) SH.syncCarLen(v); })); const nLay = ngRelayoutCuts(); const must = new Set(S.ngPack || []), first = !S.gapFix131, wide = !S.gapFix153; let n = nLay; if (first || must.size) { for (const t of ['NWI', 'RA']) if (T[t]) n += ngCoupleClusters(t, first, must, must.size ? 40 : 14.5); S.gapFix131 = 1; delete S.ngPack; } if (wide) { for (const t of ['NWI', 'RA']) if (T[t]) n += ngCoupleClusters(t, true, new Set(), 40, 8); S.gapFix153 = 1; } if (n) console.log('crew gap repair (Neoga): ' + n + ' cuts coupled or relaid'); } catch (e) { console.warn('neoga gap repair', e); } }
 // Nov 18 one-time repair (mw59ef132): cars crews already left on the runaround's S-curves, fouling the main, are shoved back inside the fouling points. Each standing cut
 // keeps its cars, order and couplings and moves only as far as it must (south end first); cuts with an engine are not touched. If they cannot all fit between the
 // fouling points nothing is moved (no cut is pushed onto the north curve to clear the south) and the fouling cuts are counted in 'stuck'.
