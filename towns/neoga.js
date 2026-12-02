@@ -1173,7 +1173,7 @@ const SKH = {
     return { pa, pb, far, Pl: far ? pb : pa, Pr: far ? pa : pb, k: (pa[2] + pb[2]) / 2, depth: (xa[1] + xb[1]) / 2, mid: [(xa[0] + xb[0]) / 2, (xa[1] + xb[1]) / 2] }; } };
 const SK = window.NII_SOLID_KIT ? window.NII_SOLID_KIT(SKH) : null;
 if (SK) for (const n of HOP_PARTS) { const src = BA(n + '@2x'); if (src && !SK.IMG[n]) { SK.IMG[n] = new Image(); SK.IMG[n].src = src; } } // twin hopper ends + roofs (town art, not core)
-function drawSolidVeh(q, c) { if (!SK || !c) return false; const v = q.v, a = C.ART[v.art || v.type]; if (!a || !a.solid) return false;
+function drawSolidVeh(q, c) { if (!SK || !c) return false; const v = q.v, a = C.ART[v.art || v.type]; if ((!a || !a.solid) && !(window.NII_F3D && NII_F3D.setOf && NII_F3D.setOf(v))) return false; // Dec 2 (mw59ef151): 3D-only cars (EJ&E 3504, AAR twins, gon loads) have no 2D ART.solid; still call SK.draw so F3D can paint them
   const w = Object.create(v), s0 = c.veh.slice(0, q.i).reduce((t, u) => t + vL(u), 0); w.L = q.L; w.r = { s: c, d: s0 }; w.f = { s: c, d: s0 + q.L }; w.aFront = !q.aT;
   SK.setDPR(DPR); SK.HIT.vehs.length = 0; if (!SK.draw(g, w, 1)) return false; const h = SK.HIT.vehs[0]; g.setTransform(DPR, 0, 0, DPR, 0, 0);
   if (h) HIT.cars.push({ q, x0: h.x0, x1: h.x1, y0: h.y0, y1: h.y1 }); return true; }

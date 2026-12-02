@@ -1783,8 +1783,8 @@ const dayNo = () => Math.floor(E.time / 86400) + 1;
 const seeded = s => () => { s = (s * 1664525 + 1013904223) >>> 0; return s / 4294967296; };
 let R = seeded((E.time | 0) ^ 0x5eed);
 
-const TYPE_L = { gp9: 56.17, boxcar: 55.96, caboose: 45.67, boxcarIC: 55.96, boxcar50: 55.96, boxcar40: 46.01, tank: 41.99, tank_lpg: 67, hopper: 60.54, hopper_ps2: 35, hopper_cf: 54.5, hopper_cf2: 40.3, hopper_ps2_4000: 50.24, gondola: 57 };
-const vL = v => (/^coal_hopper40_/.test(v.art || '') ? 37 : v.L) || (C.ART[v.art || v.type] || {}).L || TYPE_L[v.type] || 50;
+const TYPE_L = { gp9: 56.17, boxcar: 55.96, caboose: 45.67, boxcarIC: 55.96, boxcar50: 55.96, boxcar40: 46.01, tank: 41.99, tank_lpg: 67, hopper: 62.8, hopper_ps2: 38.05, hopper_cf: 54.74, hopper_cf2: 39.72, hopper_ps2_4000: 53.3, gondola: 57 };
+const vL = v => (/^coal_hopper40_/.test(v.art || '') ? 37.3 : v.L) || (C.ART[v.art || v.type] || {}).L || TYPE_L[v.type] || 50;
 const isLoco = v => v.type === 'gp9';
 const roadOf = v => v.road || ({ boxcarIC: 'IC', boxcar40: 'NII' })[v.type] || 'NII';
 const isLease = v => /X$/.test(roadOf(v));
@@ -1856,11 +1856,11 @@ function newCar(dest, via, o) { // an interchange car for a Effingham customer (
   }
   else if (dest === 'EF GRAIN' && o.beam && SH.beamFleet && SH.beamFleet().length) { // Nov 17: Beam block: L&N 4600 / Monon PS-2 4000 covered hoppers, empty in for corn
     const fl = SH.beamFleet(), f = o.beamCar || fl[Math.floor(R() * fl.length)], t = f.ldlmt ? Math.min(100, Math.floor(f.ldlmt / 2000)) : (f.L > 50 ? 100 : 70);
-    v = { id, type: f.type, art: f.art, road: SH.normRoad(f.road), L: f.L || TYPE_L[f.type] || 60.54, num: f.painted || String(4600 + Math.floor(R() * 99)), forLoad: { c: 'Corn', t }, beam: o.beam };
+    v = { id, type: f.type, art: f.art, road: SH.normRoad(f.road), L: f.L || TYPE_L[f.type] || 62.8, num: f.painted || String(4600 + Math.floor(R() * 99)), forLoad: { c: 'Corn', t }, beam: o.beam };
   }
   else if (dest === 'EF GRAIN') {
     // Nov 11: mostly the existing PS-4750s; about 20% are the five grain-capable Center Flows. Never PS-2s, never UP/SP.
-    const pick = (NII_SHARED.pickGrainCar && NII_SHARED.pickGrainCar(R)) || (R()<0.75 ? {art:'hopper_ic',road:'IC',type:'hopper',L:60.54} : {art:'hopper_itc',road:'ITC',type:'hopper',L:60.54});
+    const pick = (NII_SHARED.pickGrainCar && NII_SHARED.pickGrainCar(R)) || (R()<0.75 ? {art:'hopper_ic',road:'IC',type:'hopper',L:62.8} : {art:'hopper_itc',road:'ITC',type:'hopper',L:62.8});
     const t = (pick.art && NII_SHARED.VIEW_CARS[pick.art] && NII_SHARED.VIEW_CARS[pick.art].ldlmt) ? Math.floor(NII_SHARED.VIEW_CARS[pick.art].ldlmt / 2000) : (pick.L > 50 ? 100 : 70);
     v={id,type:pick.type,art:pick.art,road:pick.road,L:pick.L,num:pick.painted||numOf(pick.art)||String(765000+Math.floor(R()*999)),forLoad:{c:'Grain',t:t}};
   }
@@ -2939,7 +2939,7 @@ const SKH = {
     return { pa, pb, far, Pl: far ? pb : pa, Pr: far ? pa : pb, k: (pa[2] + pb[2]) / 2, depth: (xa[1] + xb[1]) / 2, mid: [(xa[0] + xb[0]) / 2, (xa[1] + xb[1]) / 2] }; } };
 const SK = window.NII_SOLID_KIT ? window.NII_SOLID_KIT(SKH) : null;
 if (SK) for (const n of HOP_PARTS) { const src = BA(n + '@2x'); if (src && !SK.IMG[n]) { SK.IMG[n] = new Image(); SK.IMG[n].src = src; } } // twin hopper ends + roofs (town art, not core)
-function drawSolidVeh(q, c) { if (!SK || !c) return false; const v = q.v, a = C.ART[v.art || v.type]; if (!a || !a.solid) return false;
+function drawSolidVeh(q, c) { if (!SK || !c) return false; const v = q.v, a = C.ART[v.art || v.type]; if ((!a || !a.solid) && !(window.NII_F3D && NII_F3D.setOf && NII_F3D.setOf(v))) return false; // Dec 2 (mw59ef151): 3D-only cars (EJ&E 3504, AAR twins, gon loads) have no 2D ART.solid; still call SK.draw so F3D can paint them
   const w = Object.create(v), s0 = c.veh.slice(0, q.i).reduce((t, u) => t + vL(u), 0); w.L = q.L; w.r = { s: c, d: s0 }; w.f = { s: c, d: s0 + q.L }; w.aFront = !q.aT;
   SK.setDPR(DPR); SK.HIT.vehs.length = 0; if (!SK.draw(g, w, 1)) return false; const h = SK.HIT.vehs[0]; g.setTransform(DPR, 0, 0, DPR, 0, 0);
   if (h) HIT.cars.push({ q, x0: h.x0, x1: h.x1, y0: h.y0, y1: h.y1 }); return true; }
