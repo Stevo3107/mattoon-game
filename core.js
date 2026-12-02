@@ -1122,7 +1122,18 @@ window.NII_SHARED = (() => {
   // Dec 2 (mw59ef150, Stephen: Danny rebuilt every 3D hopper to chart length, shared coupler reach 1.40 ft). Per-picture length over the couplers for new cars. Cars already in a save keep their stored length.
   // EJ&E 3504 is a PS-2CD 4740 under Center Flow rules, so it keeps its own 62.63 ft (not the CF 54.74).
   const ART_L = { hopper_ps2_4740_eje_3504: 62.63, hopper_ps2_4000_mon_44015: 53.3, hopper_ps2_4000_wab_32010: 53.3, hopper_ps2_4000_nw_290523: 53.3, hopper_ps2_4000_nkp_90505: 53.3, hopper_ic: 62.8, hopper_itc: 62.8, hopper_cf_ln_241450: 54.74, hopper_cf_ln_241612: 54.74, hopper_cf_kcs_300067: 54.74, hopper_cf_acy_470: 54.74, hopper_cf_pc_888242: 54.74, hopper_cf_acfx_46095: 54.74, hopper_cf_up_21457: 54.74, hopper_cf_sp_496076: 54.74, hopper_cf_prr_259866: 54.74, hopper_cf_prr_260806: 54.74, hopper_cf2_bn_435755: 39.72, hopper_cf2_gn_173923: 39.72, hopper_ps2_pc_74204: 38.05, hopper_ps2_pc_74214: 38.05, hopper_ps2_ic_55038: 38.05, coal_hopper40_nw: 37.3, coal_hopper40_ic: 37.3, coal_hopper40_nyc: 37.3, coal_hopper40_ns: 37.3 };
-  return { ART_L, tagShow, tagColors, CUST, repairRoute, ROUTE_DIRECT, ROAD_ROUTE, normRoad, TOWN_IX, setPlacePicker, ownerRoad, farRoadOf, routeMain, routeAlt, pickRoute, routeRelease, nwPickup, nwMsg, NW_REP_CUT, NW_WRONG_FEE, numSeries, carRoad, usedNums, freeNum, PS1, NG, ngRng, ngRelease, ngRoll, ngAway, CABOOSE_RULE, cabOK, CABOOSE_TOAST, hopperArt, BLUE_FLAG, SPOT_REP, HOUSE_DOOR_FLAGS, blueFlags, wbCard, wbStamp, STOP_DEC, AP_MOVES, AP, PLAN, apVdes, apAccel, PICK, standHitR, audioOn, sfx, SUBDIVS, drawTags, tagLoad, ECON, STORAGE_DAY, PHY, FUEL_CAP, TRUCK_GAL, TRUCK_COST, isLease, switchFee, hireRate, demurrage, crewFuel, driveStep, consume, fuelGph, RESTART_HTML, VIEW_CARS, LPG_ART, GON_ART, PS2_ART, CF_ART, CF_GRAIN_ART, PS2K_GRAIN_ART, PS2K_GRAIN_SHARE, beamFree, LIME_ART, CF_GRAIN_SHARE, OWNER_VIA, ownerVia, biasVia, isNii, openVias, openTowns, viaToDest, destToVia, townOfCustomer, townOfIx, haulMiles, HAUL_MILES, freightPay, roadToVia, pickNiiOutbound, flipVia, emptyNiiDest, parkNiiEmpty, migrateNiiEmpties, stampRelease, niiGoAway, niiKind, niiKindFits, NII_REQ_CUST, niiEligibleCustomers, niiPickOutLoad, isIdleNiiEmpty, collectIdleNii, assignNiiRequest, runNiiRequests, isPropaneDest, isIfsDest, isLpgTank, isOtherTank, carDestOk, pickViewCar, isScrapDest, isGon, isGlassDest, isGrainDest, isPs2, isCf, isCf2, cfGrainOk, GLASS_MOVES, pickGlassMove, pickGrainCar, SAND_ART, ACF_2BAY_ART, SODA_OUTSTANDING_CAP, isSodaAshCar, sodaOutstandingCount, LIME_OUTSTANDING_CAP, isLimeCar, limeOutstandingCount, BURGESS_LUMBER, BURGESS_MATERIALS, BURGESS_SHIPPER_GAP, pickBurgessMove, stencilOf, stencilTareT, stencilCapT, applyStencil, clampLoadToStencil, GLASS_SHIPPERS, SODA_GREEN_RIVER, SODA_SP, SODA_OTHER, BOTTLE_CONSIGNEES, pickGlassShipper, pickBottleConsignee, EF_WEEK, efWeekPlan, efSeason, BEAM, beamFleet, blockTogether, isBeamArt, isBeamMeta, scrapKindOf, scrapLoadOf, scrapOverlayKey, withScrapLoad, prefetchScrapLoads, armScrapGon, prepareScrapGons, efRoll, EF };
+  // Dec 2 (mw59ef153, Stephen: N&W interchange and CIC HOLD cuts drawn apart / stacked). One coupler-to-coupler length for set-outs and drawing.
+  // Coal hoppers are 37.3 ft even if a save stored the generic hopper type length (62.8). Chart lengths in ART_L win over a stale stored L.
+  function carLen(v) {
+    if (!v) return 50;
+    const art = v.art || v.type || '';
+    if (/^coal_hopper40_/.test(art)) return 37.3;
+    if (ART_L[art] > 0) return ART_L[art];
+    try { const A = (typeof window !== 'undefined' && window.NII_CORE && window.NII_CORE.ART) || {}; if (A[art] && A[art].L > 0) return A[art].L; } catch (e) { }
+    const L = +v.L; return (L > 0 && Number.isFinite(L)) ? L : 50;
+  }
+  function syncCarLen(v) { if (!v) return false; const L = carLen(v); if (v.L === L) return false; v.L = L; return true; }
+  return { ART_L, carLen, syncCarLen, tagShow, tagColors, CUST, repairRoute, ROUTE_DIRECT, ROAD_ROUTE, normRoad, TOWN_IX, setPlacePicker, ownerRoad, farRoadOf, routeMain, routeAlt, pickRoute, routeRelease, nwPickup, nwMsg, NW_REP_CUT, NW_WRONG_FEE, numSeries, carRoad, usedNums, freeNum, PS1, NG, ngRng, ngRelease, ngRoll, ngAway, CABOOSE_RULE, cabOK, CABOOSE_TOAST, hopperArt, BLUE_FLAG, SPOT_REP, HOUSE_DOOR_FLAGS, blueFlags, wbCard, wbStamp, STOP_DEC, AP_MOVES, AP, PLAN, apVdes, apAccel, PICK, standHitR, audioOn, sfx, SUBDIVS, drawTags, tagLoad, ECON, STORAGE_DAY, PHY, FUEL_CAP, TRUCK_GAL, TRUCK_COST, isLease, switchFee, hireRate, demurrage, crewFuel, driveStep, consume, fuelGph, RESTART_HTML, VIEW_CARS, LPG_ART, GON_ART, PS2_ART, CF_ART, CF_GRAIN_ART, PS2K_GRAIN_ART, PS2K_GRAIN_SHARE, beamFree, LIME_ART, CF_GRAIN_SHARE, OWNER_VIA, ownerVia, biasVia, isNii, openVias, openTowns, viaToDest, destToVia, townOfCustomer, townOfIx, haulMiles, HAUL_MILES, freightPay, roadToVia, pickNiiOutbound, flipVia, emptyNiiDest, parkNiiEmpty, migrateNiiEmpties, stampRelease, niiGoAway, niiKind, niiKindFits, NII_REQ_CUST, niiEligibleCustomers, niiPickOutLoad, isIdleNiiEmpty, collectIdleNii, assignNiiRequest, runNiiRequests, isPropaneDest, isIfsDest, isLpgTank, isOtherTank, carDestOk, pickViewCar, isScrapDest, isGon, isGlassDest, isGrainDest, isPs2, isCf, isCf2, cfGrainOk, GLASS_MOVES, pickGlassMove, pickGrainCar, SAND_ART, ACF_2BAY_ART, SODA_OUTSTANDING_CAP, isSodaAshCar, sodaOutstandingCount, LIME_OUTSTANDING_CAP, isLimeCar, limeOutstandingCount, BURGESS_LUMBER, BURGESS_MATERIALS, BURGESS_SHIPPER_GAP, pickBurgessMove, stencilOf, stencilTareT, stencilCapT, applyStencil, clampLoadToStencil, GLASS_SHIPPERS, SODA_GREEN_RIVER, SODA_SP, SODA_OTHER, BOTTLE_CONSIGNEES, pickGlassShipper, pickBottleConsignee, EF_WEEK, efWeekPlan, efSeason, BEAM, beamFleet, blockTogether, isBeamArt, isBeamMeta, scrapKindOf, scrapLoadOf, scrapOverlayKey, withScrapLoad, prefetchScrapLoads, armScrapGon, prepareScrapGons, efRoll, EF };
 })();
 
 // Nov 25: finance ledger lives in src/ledger.js (NII_LEDGER). Hang it on NII_SHARED when the file has already loaded.
@@ -6349,7 +6360,7 @@ window.NII_CREW_ART = {"bill-kessler":{"portrait":"data:image/png;base64,iVBORw0
     const o = {};
     Object.keys(nv).forEach(function (k) { if (k !== 'f' && k !== 'r' && k !== 'cid' && k !== 'aFront') o[k] = nv[k]; });
     o.id = id;
-    if (o.L == null) { const A = (typeof NII_CORE !== 'undefined' && NII_CORE.ART) || {}, a = A[o.art || o.type]; if (a && a.L) o.L = a.L; else if (G.TYPES[o.type]) o.L = G.TYPES[o.type].L; } // Nov 18: picture length first (Neoga cars carry none)
+    try { if (typeof NII_SHARED !== 'undefined' && NII_SHARED.syncCarLen) NII_SHARED.syncCarLen(o); else if (o.L == null) { const A = (typeof NII_CORE !== 'undefined' && NII_CORE.ART) || {}, a = A[o.art || o.type]; if (a && a.L) o.L = a.L; else if (G.TYPES[o.type]) o.L = G.TYPES[o.type].L; } } catch (e) { if (o.L == null && G.TYPES[o.type]) o.L = G.TYPES[o.type].L; } // Dec 2 (mw59ef153): always the canonical length, even if a stale L was stored
     s.veh[id] = o;
     return id;
   }
@@ -6385,7 +6396,7 @@ window.NII_CREW_ART = {"bill-kessler":{"portrait":"data:image/png;base64,iVBORw0
     Object.keys(nv).forEach(function (k) { if (k !== 'f' && k !== 'r' && k !== 'cid' && k !== 'aFront') o[k] = nv[k]; });
     return o;
   }
-  function carLenOf(v) { const A = (typeof NII_CORE !== 'undefined' && NII_CORE.ART) || {}, a = v && A[v.art || v.type]; return (v && (v.L || (a && a.L) || (G.TYPES && G.TYPES[v.type] && G.TYPES[v.type].L))) || 50; } // Nov 18: a car with no stored length is as long as its picture
+  function carLenOf(v) { try { if (typeof NII_SHARED !== 'undefined' && NII_SHARED.carLen) return NII_SHARED.carLen(v); } catch (e) { } const A = (typeof NII_CORE !== 'undefined' && NII_CORE.ART) || {}, a = v && A[v.art || v.type]; return (v && (v.L || (a && a.L) || (G.TYPES && G.TYPES[v.type] && G.TYPES[v.type].L))) || 50; } // Dec 2 (mw59ef153): same coupler length as Neoga (coal hoppers 37.3, ART_L chart length)
   function nwiLen() {
     try { if (typeof window !== 'undefined' && window.__neoga && window.__neoga.T && window.__neoga.T.NWI) return window.__neoga.T.NWI.len; } catch (e) { }
     const ng = envTown('neoga');
@@ -6404,7 +6415,7 @@ window.NII_CREW_ART = {"bill-kessler":{"portrait":"data:image/png;base64,iVBORw0
   function dataPlaceNg(ng, t, len, clear, vehs, clearHi) { // Nov 18 (mw59ef132): clearHi = room kept at the far (d = len) end; the runaround's south end
     const placed = [], left = [], cuts = ng.cuts = ng.cuts || []; ng.ngPack = ng.ngPack || []; if (ng.nid == null) ng.nid = 1;
     (vehs || []).forEach(function (v) {
-      const L = carLenOf(v), held = !!v.efHold, maxHead = len - (clearHi || 6), minHead = L + clear;
+      const L = carLenOf(v); try { if (typeof NII_SHARED !== 'undefined' && NII_SHARED.syncCarLen) NII_SHARED.syncCarLen(v); } catch (e) { } if (v) v.L = L; const held = !!v.efHold, maxHead = len - (clearHi || 6), minHead = L + clear;
       const join = function (c) { return (c.path || []).length && c.path.every(function (g) { return g.t === t; }) && !(c.veh || []).some(function (x) { return x.type === 'gp9'; }) && (c.veh || []).every(function (x) { return !!x.efHold === held; }); };
       const occ = []; cuts.forEach(function (c) { const p = join(c) ? 0 : 2; (c.path || []).forEach(function (g) { if (g.t === t) occ.push({ lo: Math.min(g.d0, g.d1), hi: Math.max(g.d0, g.d1), p: p }); }); });
       const cands = [maxHead].concat(occ.map(function (o) { return o.lo - o.p; })).sort(function (a, b) { return b - a; });
@@ -8408,7 +8419,7 @@ function restart() {
 function addVeh(id, type, o) { const T = TYPES[type]; state.veh[id] = Object.assign({ id, type, L: (o && o.art && NII_SHARED.ART_L && NII_SHARED.ART_L[o.art]) || T.L, aFront: true }, o); const v = state.veh[id]; /* mw59ef149: per-picture length (resized 3D hoppers) */ if (NII_SHARED.applyStencil) NII_SHARED.applyStencil(v); if (v.load && NII_SHARED.clampLoadToStencil) v.load = NII_SHARED.clampLoadToStencil(v, v.load); if (v.wt === undefined) v.wt = (v.tare != null ? v.tare : T.tare) + (v.load ? v.load.t : 0); }
 function place(ids, front, aFronts) {
   const cid = 'c' + state.nextCid++; let p = { ...front };
-  ids.forEach((id, i) => { const v = V(id); v.f = { ...p }; v.r = retreat(p, v.L); v.aFront = aFronts[i]; v.cid = cid; p = { ...v.r }; });
+  ids.forEach((id, i) => { const v = V(id); if (NII_SHARED.syncCarLen) NII_SHARED.syncCarLen(v); v.f = { ...p }; v.r = retreat(p, v.L); v.aFront = aFronts[i]; v.cid = cid; p = { ...v.r }; });
   state.cons[cid] = { id: cid, veh: ids.slice(), v: 0 };
   return cid;
 }
@@ -9350,16 +9361,47 @@ function sendStraysHome() {
 }
 // Nov 18 (Stephen: 3 cars on top of each other after Neoga -> Mattoon): Neoga's own cars (boxcars, tanks) have no stored length (Neoga draws them at their art length),
 // so the arriving train was laid out with an undefined length and the cars piled up. Every car gets a real length (its picture's, else the type's) before it is placed.
-function fixLenM(v) { if (!v) return false; const L = +v.L; if (L > 0 && Number.isFinite(L)) return false; const a = ART && ART[artOf(v)]; v.L = (a && a.L) || (TYPES[v.type] && TYPES[v.type].L) || 50; return true; }
+function fixLenM(v) { if (!v) return false; if (NII_SHARED.syncCarLen) return NII_SHARED.syncCarLen(v); const L = +v.L; if (L > 0 && Number.isFinite(L)) return false; const a = ART && ART[artOf(v)]; v.L = (a && a.L) || (TYPES[v.type] && TYPES[v.type].L) || 50; return true; }
 // Nov 18 load repair: a consist whose stored car positions are broken (no length, a non-number position, or a car shorter/longer than itself, i.e. stacked) is laid out again
 // end to end from its first car (or, if that is broken too, where an arriving train stops). Consists that are fine are never moved.
+// Dec 2 (mw59ef153): also sync chart / coal-hopper lengths, pack gaps between cars already in the same consist, and once pack neighbouring yard cuts left 8-40 ft apart by a crew set-out.
 function repairStackedM() { let n = 0; const ok = p => !!(p && SEG[p.s] && Number.isFinite(p.d) && (p.dir === 1 || p.dir === -1));
   for (const v of Object.values(state.veh)) fixLenM(v);
   for (const c of Object.values(state.cons || {})) { const vs = (c.veh || []).map(id => state.veh[id]).filter(Boolean); if (!vs.length || vs.length !== c.veh.length) continue;
-    const bad = vs.some(v => { if (!ok(v.f) || !ok(v.r)) return true; const rr = retreat(v.f, v.L); return rr.s !== v.r.s || Math.abs(rr.d - v.r.d) > 1; }); if (!bad) continue;
+    const badCar = vs.some(v => { if (!ok(v.f) || !ok(v.r)) return true; const rr = retreat(v.f, v.L); return rr.s !== v.r.s || Math.abs(rr.d - v.r.d) > 1; });
+    let badGap = false; for (let i = 0; i < vs.length - 1; i++) { const a = vs[i], b = vs[i + 1]; if (!ok(a.r) || !ok(b.f) || a.r.s !== b.f.s || Math.abs(a.r.d - b.f.d) > 1) { badGap = true; break; } }
+    if (!badCar && !badGap) continue;
     const len = vs.reduce((a, v) => a + v.L, 0); let p = ok(vs[0].f) ? { ...vs[0].f } : { s: SI.MS2, d: Math.max(5, SEG[SI.MS2].len - 15 - len), dir: -1 };
     for (const v of vs) { v.f = { ...p }; v.r = retreat(p, v.L); v.cid = c.id; p = { ...v.r }; } n++; }
+  if (!state.gapFix153) { try { n += packYardGapsM(); } catch (e) { console.warn('mattoon gap repair', e); } state.gapFix153 = 1; }
   if (n) console.log('stacked-car repair (Mattoon): ' + n + ' consist(s) laid out again'); return n; }
+function packYardGapsM() { // neighbouring standing cuts on a yard / ICG track, 8-40 ft apart (crew length-mismatch or old 10-12 ft set-outs). Touching cuts the player uncoupled stay apart. Engines left alone.
+  let n = 0; const yard = new Set();
+  for (let i = 1; i <= (NY || 6); i++) { const k = SI['Y' + i]; if (k != null) yard.add(k); }
+  ['ICI', 'ICO', 'IC1', 'IC2'].forEach(name => { if (SI[name] != null) yard.add(SI[name]); });
+  const okPos = v => !!(v && v.f && v.r && SEG[v.f.s] && Number.isFinite(v.f.d));
+  const by = {};
+  for (const c of Object.values(state.cons || {})) {
+    const vs = (c.veh || []).map(id => state.veh[id]).filter(Boolean);
+    if (!vs.length || vs.some(v => v.type === 'gp9' || !okPos(v))) continue;
+    const s = vs[0].f.s; if (vs.some(v => v.f.s !== s || v.r.s !== s) || !yard.has(s)) continue;
+    const lo = Math.min(...vs.flatMap(v => [v.f.d, v.r.d])), hi = Math.max(...vs.flatMap(v => [v.f.d, v.r.d]));
+    (by[s] || (by[s] = [])).push({ c, vs, lo, hi });
+  }
+  for (const s of Object.keys(by)) {
+    const arr = by[s].sort((a, b) => a.lo - b.lo); let grp = [];
+    const flush = () => {
+      if (grp.length > 1) {
+        const ids = grp.flatMap(g => g.c.veh), aF = grp.flatMap(g => g.vs.map(v => v.f.d >= v.r.d ? v.aFront : !v.aFront)), head = Math.max(...grp.map(g => g.hi));
+        for (const g of grp) delete state.cons[g.c.id];
+        place(ids, { s: +s, d: head, dir: 1 }, aF); n++;
+      }
+      grp = [];
+    };
+    for (const x of arr) { const p = grp[grp.length - 1]; if (p && !(x.lo - p.hi > 8 && x.lo - p.hi <= 40)) flush(); grp.push(x); }
+    flush();
+  }
+  return n; }
 function trainHome() { // back from another town: the train comes in on the south end of the main, heading north
   const env = NII.env(); if (env.town !== 'mattoon' || !env.travel) return; // Nov 13: only a real train arrival (a Towns jump brings no train)
   if (!state.awayTrain && !(env.trainIn && env.trainIn.length)) return;
