@@ -1543,11 +1543,11 @@ window.NII_SHARED = (() => {
     TARGETS: {               // mw163: the tracks each town's Kick planner offers (data only; the planner is the same code everywhere)
       mattoon: ['Y1', 'Y2', 'Y3', 'Y4', 'Y5', 'Y6', 'ICI', 'ICO', 'ICK', 'ICT', 'ENG', 'CB'],
       neoga: ['NWI', 'RA'],
-      effingham: ['Y1', 'Y2', 'Y3', 'Y4', 'IX1', 'IX2', 'CB']
+      effingham: ['Y1', 'Y2', 'Y3', 'Y4', 'IX1', 'IX2', 'CB', 'YLW', 'YLF12', 'YLTAIL']
     },
     LABELS: {                // display names where the town's own track name is not the one to show (data only)
       mattoon: { Y1: 'Yard 1', Y2: 'Yard 2', Y3: 'Yard 3', Y4: 'Yard 4', Y5: 'Yard 5', Y6: 'Yard 6', ENG: 'Engine track', CB: 'Caboose track', HSE: 'House track', ICI: 'ICG Inbound', ICO: 'ICG Outbound', ICK: 'ICG track ICK', ICT: 'ICG track ICT', ICL: 'ICG lead' },
-      neoga: {}, effingham: {}
+      neoga: {}, effingham: { YLW: 'Runner', YLF12: 'Runner', YLTAIL: 'Runner' }
     },
     END_NAMES: { mattoon: ['north', 'south'], neoga: ['north', 'south'], effingham: ['left', 'right'] }, // names for the lower-x / higher-x end of the train in the planner
     NO_KICK: {               // customer spurs (and their leads) per town
@@ -1835,13 +1835,21 @@ window.NII_SHARED = (() => {
         ${KMSG ? `<p class="kmsg" style="color:#b3261e;font-size:13px"><b>${esc(KMSG)}</b></p>` : ''}
         ${c ? `<div class="kadd"><b>Add:</b>
           <select id="kCut" aria-label="Cars to kick">${opts.map(o => `<option value="${o.key}">${o.ids.length} car${o.ids.length === 1 ? '' : 's'} at the ${o.end}: ${o.ids.map(id => esc(carTxt(id))).join('; ')}</option>`).join('') || '<option value="">No cars left to kick</option>'}</select>
-          <select id="kTrk" aria-label="Track">${targets().map(n => `<option value="${n}">${esc(label(n))}${trackKickable(n, ad.town) ? '' : ' (shove)'}</option>`).join('')}</select>
+          <select id="kTrk" aria-label="Track">${[...new Map(targets().map(n => [label(n), n])).values()].map(n => `<option value="${n}">${esc(label(n))}${trackKickable(n, ad.town) ? '' : ' (shove)'}</option>`).join('')}</select>
           <select id="kMph" aria-label="Kick speed"><option value="auto" selected>Auto speed</option>${mphs.map(m => `<option value="${m}">${m.toFixed(1)} mph</option>`).join('')}</select>
           <button data-kk="add">Add kick</button></div>` : '<p>Pick your engine first.</p>'}
         <div class="btns"><button data-kk="run" ${P.kicks.length && !P.run ? '' : 'disabled'}>Run kicks</button><button class="alt" data-kk="clear" ${P.kicks.length && !P.run ? '' : 'disabled'}>Clear</button><button class="alt" data-kk="close">Close</button></div>`);
     }
     function add(key, track, mph) { // -> '' or the reason it was blocked. mph 'auto': aim to couple to standing cars at ~3 mph (ok-class), or stop near the far end if the track is empty. A cut that can't be kicked (loaded flat/gon/hazmat, customer/steep track) is added as a shove.
       const c = ad.engine(), o = cutOptions(c).find(x => x.key === key); if (!o) return 'Pick the cars to kick.';
+      // mw166: same-label kick targets (Runner segments) try each until a route exists
+      const _addTrack = track;
+      const _alts = [_addTrack].concat(targets().filter(n => n !== _addTrack && label(n) === label(_addTrack)));
+      if (_alts.length > 1 && add._depth !== 1) {
+        add._depth = 1; let first = '';
+        try { for (const t of _alts) { const msg = add(key, t, mph); if (!msg) return ''; if (!first) first = msg; } return first; }
+        finally { add._depth = 0; }
+      }
       const P = kp(), skip = P.kicks.flatMap(x => x.cut), virtual = []; previewAll(); for (const x of KPREV) if (x.r.ok && x.r.preview) virtual.push(...virt(x.r.preview));
       const ck = canKick(o.ids.map(ad.car)), tk = trackKickInfo(track, ad.town);
       const mustShove = (!ck.ok && (ck.code === 'flatgon' || ck.code === 'hazmat')) || (!tk.ok && (tk.code === 'customer' || tk.code === 'grade'));
@@ -2086,7 +2094,7 @@ window.NII_SHARED = (() => {
     return Object.assign({}, ui, { adapter: ad, pin: pinN, rollAll, meet, clearOf, leadOfCut, profile, route });
   }
   const KICK_API = { KICK, rollStep, predict, impactClass, impactScale, canKick, trackKickable, trackKickInfo, noKickTracks, rollDistance, emit: emitKick, isLoadedHazmat: kHazLoaded, isLoaded: kLoaded, flatOrGon: kFlatGon, version: 'mw59ef165' };
-  KICK_API.ui = kickUI; KICK_API.cutTown = cutTown; KICK_API.destLabel = destLabel; KICK_API.flatCar = isFlatCar; KICK_API.uiVersion = 'mw59ef165'; // mw165: dest labels; shove steps; hopper/flat fix
+  KICK_API.ui = kickUI; KICK_API.cutTown = cutTown; KICK_API.destLabel = destLabel; KICK_API.flatCar = isFlatCar; KICK_API.uiVersion = 'mw59ef166'; // mw165: dest labels; shove steps; hopper/flat fix
   return { kick: KICK_API, ART_L, carLen, syncCarLen, tagShow, tagColors, CUST, repairRoute, ROUTE_DIRECT, ROAD_ROUTE, normRoad, TOWN_IX, setPlacePicker, ownerRoad, farRoadOf, routeMain, routeAlt, pickRoute, routeRelease, nwPickup, nwMsg, NW_REP_CUT, NW_WRONG_FEE, numSeries, seriesOf, seriesKind, inSeries, seriesBlocks, healNumSeries, firstFreeNum, collectVehs, carRoad, usedNums, freeNum, PS1, NG, ngRng, ngRelease, ngRoll, ngAway, CABOOSE_RULE, cabOK, CABOOSE_TOAST, hopperArt, BLUE_FLAG, SPOT_REP, HOUSE_DOOR_FLAGS, blueFlags, wbCard, wbStamp, STOP_DEC, AP_MOVES, AP, PLAN, apVdes, apAccel, PICK, standHitR, audioOn, sfx, SUBDIVS, drawTags, tagLoad, liveLoad, liveLoadLine, workFrac, workKind, ECON, STORAGE_DAY, PHY, FUEL_CAP, TRUCK_GAL, TRUCK_COST, isLease, switchFee, hireRate, hireSpecOf, hireLine, demurrage, crewFuel, driveStep, consume, fuelGph, RESTART_HTML, VIEW_CARS, LPG_ART, GON_ART, PS2_ART, CF_ART, CF_GRAIN_ART, PS2K_GRAIN_ART, PS2K_GRAIN_SHARE, beamFree, LIME_ART, CF_GRAIN_SHARE, OWNER_VIA, ownerVia, biasVia, isNii, isCaboose, isLocoUnit, isRevenueFreight, cabooseMarks, cabooseTag, CABOOSE_TAG, markCaboose, healNonRevenue, openVias, openTowns, viaToDest, destToVia, townOfCustomer, townOfIx, haulMiles, HAUL_MILES, freightPay, roadToVia, pickNiiOutbound, flipVia, emptyNiiDest, parkNiiEmpty, migrateNiiEmpties, stampRelease, niiGoAway, niiKind, niiKindFits, NII_REQ_CUST, niiEligibleCustomers, niiPickOutLoad, isIdleNiiEmpty, collectIdleNii, assignNiiRequest, runNiiRequests, isPropaneDest, isIfsDest, isLpgTank, isOtherTank, carDestOk, pickViewCar, isScrapDest, isGon, isGlassDest, isGrainDest, isPs2, isCf, isCf2, cfGrainOk, GLASS_MOVES, pickGlassMove, pickGrainCar, SAND_ART, ACF_2BAY_ART, SODA_OUTSTANDING_CAP, isSodaAshCar, sodaOutstandingCount, LIME_OUTSTANDING_CAP, isLimeCar, limeOutstandingCount, BURGESS_LUMBER, BURGESS_MATERIALS, BURGESS_SHIPPER_GAP, pickBurgessMove, stencilOf, stencilTareT, stencilCapT, applyStencil, clampLoadToStencil, GLASS_SHIPPERS, SODA_GREEN_RIVER, SODA_SP, SODA_OTHER, BOTTLE_CONSIGNEES, pickGlassShipper, pickBottleConsignee, EF_WEEK, efWeekPlan, efSeason, BEAM, beamFleet, blockTogether, isBeamArt, isBeamMeta, scrapKindOf, scrapLoadOf, scrapOverlayKey, withScrapLoad, prefetchScrapLoads, armScrapGon, prepareScrapGons, efRoll, EF };
 })();
 
@@ -4556,7 +4564,7 @@ window.NII_CREW_ART = {"bill-kessler":{"portrait":"data:image/png;base64,iVBORw0
     town = town || (draft && draft.start) || hereTown();
     if (town === 'effingham') {
       try { if (G && G.yardTracks && hereTown() === town) { const t = G.yardTracks(); if (t && t.length) return t; } } catch (e) { } // Nov 16 fix: only this town's own tracks (a call written in Neoga for Effingham got Neoga's RA)
-      return ['Y1', 'Y2', 'Y3', 'Y4'];
+      return ['Y1', 'Y2', 'Y3', 'Y4', 'YLF12'];
     }
     if (town === 'neoga') {
       try { if (G && G.yardTracks && hereTown() === town) { const t = G.yardTracks(); if (t && t.length) return t; } } catch (e) { } // Nov 16 fix: only this town's own tracks (a call written in Neoga for Effingham got Neoga's RA)
@@ -4572,6 +4580,7 @@ window.NII_CREW_ART = {"bill-kessler":{"portrait":"data:image/png;base64,iVBORw0
     if (id === 'IC Inbound') return 'ICG Interchange 1'; // Nov 17 (Stephen): both ICG tracks are interchange tracks, no inbound / outbound split (display only; track ids stay for saves)
     if (id === 'IC Outbound') return 'ICG Interchange 2';
     if (id === 'IC-INT') return 'ICG interchange';
+    if (id === 'YLF12') return 'Runner';
     if (/^Y[1-4]$/.test(id || '')) return 'Yard ' + id.slice(1);
     const m = /^YARD (\d+)$/.exec(id || '');
     if (m) return 'Yard ' + m[1];
@@ -6948,7 +6957,7 @@ window.NII_CREW_ART = {"bill-kessler":{"portrait":"data:image/png;base64,iVBORw0
     rtTowns().forEach(function (town) {
       if (town === 'mattoon') { o.push(['mattoon|', 'Mattoon yard (roomiest track)']); rtTrackList('mattoon').forEach(function (t) { o.push(['mattoon|' + t.track, 'Mattoon ' + rtTrackName('mattoon', t.track)]); }); }
       if (town === 'neoga') { o.push(['neoga|RA', 'Neoga Runaround']); if (neogaNwOpen()) o.push(['neoga|NWI', 'Neoga N&W Interchange']); }
-      if (town === 'effingham') { o.push(['effingham|', 'Effingham yard (roomiest track)']); ['Y1', 'Y2', 'Y3', 'Y4'].forEach(function (t) { o.push(['effingham|' + t, 'Effingham ' + trackLabel(t)]); }); }
+      if (town === 'effingham') { o.push(['effingham|', 'Effingham yard (roomiest track)']); ['Y1', 'Y2', 'Y3', 'Y4', 'YLF12'].forEach(function (t) { o.push(['effingham|' + t, 'Effingham ' + trackLabel(t)]); }); }
     });
     return o;
   }
@@ -8398,7 +8407,7 @@ window.NII_CREW_ART = {"bill-kessler":{"portrait":"data:image/png;base64,iVBORw0
   function activeSims() { return (st().calls || []).filter(function (c) { return onDuty(c); }); }
   const EF_TRACKS = { 'EF HOUSE': ['HT'], 'EF GRAIN': ['GLD'], 'EF BURGESS': ['B1', 'B2'], 'EF SCRAP': ['IM'], 'EF PROPANE': ['PR'], 'EF GLASS': ['GS', 'GL', 'GA', 'GAC', 'GLC', 'GW'] };
   const NG_TRACKS = { 'NG HOUSE': ['HT'], 'NG COAL': ['FL'], 'NG OIL': ['FL'] }; // Nov 13: Neoga claims, same rules as the other towns
-  function efYard() { try { if (G && G.yardTracks && hereTown() === 'effingham') return G.yardTracks(); } catch (e) { } return ['Y1', 'Y2', 'Y3', 'Y4']; }
+  function efYard() { try { if (G && G.yardTracks && hereTown() === 'effingham') return G.yardTracks(); } catch (e) { } return ['Y1', 'Y2', 'Y3', 'Y4', 'YLF12']; }
   function efTracks(key) { try { if (G && G.tracksFor) { const t = G.tracksFor(key); if (t && t.length) return t; } } catch (e) { } return (EF_TRACKS[key] || []).slice(); }
   function applyCtx(p) { return p.town === 'effingham' ? 'effingham' : p.town === 'neoga' ? 'neoga' : 'mattoon'; }
   function placeOf(w, town) {
