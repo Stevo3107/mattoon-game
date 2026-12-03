@@ -9,7 +9,9 @@ window.NII_SHARED = (() => {
     CAR: 20, PER_TON: 0.60, HOT: 15, NH3: 10,          // earned once per car, when the connecting road picks it up
     PER_MILE: 1,                                      // extra $ per mile a loaded car travels on the NI&I (same for company and foreign cars)
     HOT_ODDS: 0.1,                                      // share of loaded inbound cars that come marked hot (rush)
-    HIRE_HR: 0.40, HIRE_BOX_WINTER: 0.25,               // car hire per foreign car per game hour on our line (+ boxcars Sep-Feb)
+    HIRE_HR: 0.40, HIRE_BOX_WINTER: 0.25,               // fallback $/h for unmatched foreign cars; + boxcars Sep-Feb
+    HIRE_BANDS: [[1954, 0.25], [1964, 0.35], [1969, 0.45], [Infinity, 0.55]], // built year ≤ first column: before 1955, 1955-64, 1965-69, 1970+
+    HIRE_OVER_TONS: 50, HIRE_PER_TON: 0.005,            // plus this much per game hour per ton of capacity over 50
     DEM_FREE_H: 48, DEM: [[4, 0.67], [6, 0.85], [Infinity, 1.25]], // demurrage: free hours, then $/h by chargeable day (Nov 2: first days $16/day)
     SWITCH: 12, SWITCH_LOAD: 3, SWITCH_TANK: 3,        // switching fee paid the day we spot a car at its door (+ load, + tank)
     NII_LOADED: 15,                                     // our own car loaded on line
@@ -22,7 +24,7 @@ window.NII_SHARED = (() => {
   const FUEL_CAP = 1600, TRUCK_GAL = 150, TRUCK_COST = 60;
   const isLease = road => /X$/.test(road || '');      // GATX, ACFX, UTLX: lease cars, never any demurrage
   const switchFee = v => ECON.SWITCH + (v.loaded ? ECON.SWITCH_LOAD : 0) + (v.type === 'tank' ? ECON.SWITCH_TANK : 0);
-  const hireRate = (v, winter) => ECON.HIRE_HR + (/^boxcar/.test(v.type) && winter ? ECON.HIRE_BOX_WINTER : 0);
+  // mw59ef159: hireRate / hireLine / hireSpecOf are defined after seriesOf (they use the art-key path).
   // hours past the free time, priced by chargeable day; weekdaysOnly: Mon-Fri customers skip Sat/Sun
   function demurrage(from, to, weekdaysOnly, free0) {
     let free = free0 != null ? free0 : ECON.DEM_FREE_H, ch = 0, amt = 0;
@@ -901,6 +903,110 @@ window.NII_SHARED = (() => {
     if (!kind || !road) return null;
     return SER[kind + ':' + road] || SER[kind + ':' + String(road).replace('C&NW', 'CNW')] || null;
   }
+  const HIRE_CARS = {
+    hopper_ic: { y: 1972, built: '8-72', capy: 200000, road: 'IC' },
+    hopper_itc: { y: 1973, built: '12-73', capy: 200000, road: 'ITC' },
+    tank_gatx: { y: 1949, built: '4-49', capy: 110000, road: 'GATX' },
+    tank_acfx: { y: 1953, built: '2-53', capy: 110000, road: 'ACFX' },
+    tank_utlx: { y: 1951, built: '1951', capy: 110000, road: 'UTLX' },
+    tank_natx_32022: { y: 1963, built: '8-63', capy: 165000, road: 'NATX' },
+    tank_natx_32136: { y: 1965, built: '5-65', capy: 160000, road: 'NATX' },
+    tank_sunx_74300: { y: 1965, built: '5-65', capy: 160000, road: 'SUNX' },
+    boxcar40_nii: { y: 1959, built: '5-59', capy: 100000, road: 'NII' },
+    boxcar40_pc: { y: 1959, built: '5-59', capy: 110000, road: 'PC' },
+    boxcar40_cnw: { y: 1959, built: '5-59', capy: 100000, road: 'CNW' },
+    boxcar40_nw: { y: 1959, built: '5-59', capy: 100000, road: 'N&W' },
+    boxcar40_gtw: { y: 1959, built: '5-59', capy: 100000, road: 'GTW' },
+    boxcar50dd_bn: { y: 1974, built: '6-74', capy: 110000, road: 'BN' },
+    boxcar50dd_np: { y: 1952, built: '3-52', capy: 110000, road: 'NP' },
+    boxcar50dd_npbrn: { y: 1959, built: '4-59', capy: 110000, road: 'NP' },
+    boxcar50dd_icg: { y: 1967, built: '1965-69', capy: 110000, road: 'ICG', est: true },
+    boxcar50plug_ssw: { y: 1962, built: '11-62', capy: 134000, road: 'SSW' },
+    boxcar50plug2_css: { y: 1964, built: '11-64', capy: 137000, road: 'CSS' },
+    boxcar50_up: { y: 1972, built: '8-72', capy: 154000, road: 'UP' },
+    boxcar50ps1_gmo: { y: 1969, built: '2-69', capy: 154000, road: 'GM&O' },
+    boxcar50ps1_mon: { y: 1966, built: '11-66', capy: 150000, road: 'MON' },
+    boxcar50ps1_rbox: { y: 1974, built: '10-74', capy: 154000, road: 'RBOX' },
+    boxcar50ps1_rdg: { y: 1973, built: '12-73', capy: 144000, road: 'RDG' },
+    boxcar50_nii: { y: 1974, built: '6-74', capy: 140000, road: 'NII' },
+    boxcar50_ic: { y: 1971, built: '3-71', capy: 140000, road: 'IC' },
+    hopper_ps2_pc_74204: { y: 1956, built: '1954-58', capy: 154000, road: 'PC' },
+    hopper_ps2_pc_74214: { y: 1956, built: '1954-58', capy: 154000, road: 'PC' },
+    hopper_ps2_ic_55038: { y: 1957, built: '7-57', capy: 140000, road: 'IC' },
+    hopper_cf2_bn_435755: { y: 1967, built: '11-67', capy: 205000, road: 'BN' },
+    hopper_cf2_gn_173923: { y: 1967, built: '12-66/2-67', capy: 200000, road: 'GN' },
+    hopper_cf_pc_888242: { y: 1966, built: '9-66', capy: 190000, road: 'PC' },
+    hopper_cf_acfx_46095: { y: 1965, built: '9-65', capy: 190000, road: 'ACFX' },
+    hopper_cf_up_21457: { y: 1966, built: '7-66', capy: 197000, road: 'UP' },
+    hopper_cf_sp_496076: { y: 1965, built: '1965', capy: 197000, road: 'SP' },
+    hopper_cf_prr_259866: { y: 1966, built: '9-66', capy: 200000, road: 'PRR' },
+    hopper_cf_prr_260806: { y: 1966, built: '9-66', capy: 200000, road: 'PRR' },
+    hopper_cf_kcs_300067: { y: 1973, built: '8-73', capy: 200000, road: 'KCS' },
+    hopper_cf_acy_470: { y: 1966, built: '5-66', capy: 197000, road: 'ACY' },
+    hopper_cf_ln_241450: { y: 1973, built: '3-73', capy: 190000, road: 'L&N' },
+    hopper_cf_ln_241612: { y: 1973, built: '3-73', capy: 199600, road: 'L&N' },
+    hopper_ps2_4000_mon_44015: { y: 1963, built: '10-63', capy: 190000, road: 'MON' },
+    hopper_ps2_4000_nkp_90505: { y: 1962, built: '3-62', capy: 140000, road: 'NKP' },
+    hopper_ps2_4000_nw_290523: { y: 1962, built: '3-62', capy: 154000, road: 'N&W' },
+    hopper_ps2_4000_wab_32010: { y: 1962, built: '3-62', capy: 140000, road: 'WAB' },
+    hopper_ps2_4740_eje_3504: { y: 1966, built: '4-66', capy: 177000, road: 'EJ&E' },
+    gondola_prr_387855: { y: 1966, built: '1966', capy: 200000, road: 'PRR' },
+    gondola_pc_576058: { y: 1968, built: '1968', capy: 195000, road: 'PC' },
+    coal_hopper40_ns: { y: 1957, built: '4-57', capy: 110000, road: 'NS' },
+    coal_hopper40_nyc: { y: 1949, built: '9-49', capy: 110000, road: 'NYC' },
+    coal_hopper40_ic: { y: 1949, built: '6-49', capy: 100000, road: 'IC' },
+    coal_hopper40_nw: { y: 1949, built: '6-49', capy: 100000, road: 'N&W' },
+    caboose_nii_855: { y: 1969, built: '1966-72', capy: null, road: 'NII' },
+    gp9: { y: 1958, built: '1954-63', capy: null, road: 'NII' }
+  };
+  function hireSpecOf(v) {
+    if (!v) return null;
+    const art = v.art || v.type || '';
+    if (art && HIRE_CARS[art]) return HIRE_CARS[art];
+    const kind = v.kind || seriesKind(v), road = carRoad(v);
+    if (!kind || !road) return null;
+    const hits = [];
+    for (const k of Object.keys(HIRE_CARS)) {
+      const s = HIRE_CARS[k];
+      if (s.road && carRoad({ road: s.road, art: k }) === road && seriesKind({ art: k, road: s.road }) === kind) hits.push(k);
+    }
+    return hits.length === 1 ? HIRE_CARS[hits[0]] : null;
+  }
+  function hireBandRate(year) {
+    if (year == null || !Number.isFinite(year)) return ECON.HIRE_HR;
+    const bands = ECON.HIRE_BANDS || [];
+    for (let i = 0; i < bands.length; i++) if (year <= bands[i][0]) return bands[i][1];
+    return ECON.HIRE_HR;
+  }
+  function hireRate(v, winter) { // mw59ef159: age band + capacity bump; unmatched foreign cars keep HIRE_HR
+    const spec = hireSpecOf(v);
+    let r;
+    if (spec && spec.y != null) {
+      r = hireBandRate(spec.y);
+      const capT = spec.capy != null ? spec.capy / 2000 : null;
+      const over = ECON.HIRE_OVER_TONS, per = ECON.HIRE_PER_TON;
+      if (capT != null && over != null && per && capT > over) r += (capT - over) * per;
+    } else {
+      r = ECON.HIRE_HR;
+    }
+    if (v && /^boxcar/.test(v.type) && winter) r += ECON.HIRE_BOX_WINTER;
+    return r;
+  }
+  function hireTonsLabel(capT) {
+    if (capT == null || !Number.isFinite(capT)) return null;
+    const t = Math.round(capT * 10) / 10;
+    return (Math.abs(t - Math.round(t)) < 1e-9) ? String(Math.round(t)) : String(t);
+  }
+  function hireLine(v, winter) {
+    if (!v || (typeof isNii === 'function' && isNii(v)) || (typeof isCaboose === 'function' && isCaboose(v)) || (typeof isLocoUnit === 'function' && isLocoUnit(v))) return '';
+    const r = hireRate(v, winter);
+    const parts = ['Car hire $' + (r * 24).toFixed(2) + '/day'];
+    const spec = hireSpecOf(v);
+    if (spec && spec.built) parts.push('built ' + spec.built);
+    const lab = hireTonsLabel(spec && spec.capy != null ? spec.capy / 2000 : null);
+    if (lab) parts.push(lab + 'T');
+    return parts.join(', ');
+  }
   function freeNum(range, road, painted, used, r) { road = normRoad(road); // Dec 2: multi-block ranges (GATX, EJ&E); painted number only when it is inside the series
     if (painted && inSeries(range, painted) && !used.has(road + ' ' + painted)) return String(painted);
     const blocks = seriesBlocks(range); const pool = [];
@@ -1342,7 +1448,7 @@ window.NII_SHARED = (() => {
     const L = +v.L; return (L > 0 && Number.isFinite(L)) ? L : 50;
   }
   function syncCarLen(v) { if (!v) return false; const L = carLen(v); if (v.L === L) return false; v.L = L; return true; }
-  return { ART_L, carLen, syncCarLen, tagShow, tagColors, CUST, repairRoute, ROUTE_DIRECT, ROAD_ROUTE, normRoad, TOWN_IX, setPlacePicker, ownerRoad, farRoadOf, routeMain, routeAlt, pickRoute, routeRelease, nwPickup, nwMsg, NW_REP_CUT, NW_WRONG_FEE, numSeries, seriesOf, seriesKind, inSeries, seriesBlocks, healNumSeries, firstFreeNum, collectVehs, carRoad, usedNums, freeNum, PS1, NG, ngRng, ngRelease, ngRoll, ngAway, CABOOSE_RULE, cabOK, CABOOSE_TOAST, hopperArt, BLUE_FLAG, SPOT_REP, HOUSE_DOOR_FLAGS, blueFlags, wbCard, wbStamp, STOP_DEC, AP_MOVES, AP, PLAN, apVdes, apAccel, PICK, standHitR, audioOn, sfx, SUBDIVS, drawTags, tagLoad, liveLoad, liveLoadLine, workFrac, workKind, ECON, STORAGE_DAY, PHY, FUEL_CAP, TRUCK_GAL, TRUCK_COST, isLease, switchFee, hireRate, demurrage, crewFuel, driveStep, consume, fuelGph, RESTART_HTML, VIEW_CARS, LPG_ART, GON_ART, PS2_ART, CF_ART, CF_GRAIN_ART, PS2K_GRAIN_ART, PS2K_GRAIN_SHARE, beamFree, LIME_ART, CF_GRAIN_SHARE, OWNER_VIA, ownerVia, biasVia, isNii, isCaboose, isLocoUnit, isRevenueFreight, cabooseMarks, cabooseTag, CABOOSE_TAG, markCaboose, healNonRevenue, openVias, openTowns, viaToDest, destToVia, townOfCustomer, townOfIx, haulMiles, HAUL_MILES, freightPay, roadToVia, pickNiiOutbound, flipVia, emptyNiiDest, parkNiiEmpty, migrateNiiEmpties, stampRelease, niiGoAway, niiKind, niiKindFits, NII_REQ_CUST, niiEligibleCustomers, niiPickOutLoad, isIdleNiiEmpty, collectIdleNii, assignNiiRequest, runNiiRequests, isPropaneDest, isIfsDest, isLpgTank, isOtherTank, carDestOk, pickViewCar, isScrapDest, isGon, isGlassDest, isGrainDest, isPs2, isCf, isCf2, cfGrainOk, GLASS_MOVES, pickGlassMove, pickGrainCar, SAND_ART, ACF_2BAY_ART, SODA_OUTSTANDING_CAP, isSodaAshCar, sodaOutstandingCount, LIME_OUTSTANDING_CAP, isLimeCar, limeOutstandingCount, BURGESS_LUMBER, BURGESS_MATERIALS, BURGESS_SHIPPER_GAP, pickBurgessMove, stencilOf, stencilTareT, stencilCapT, applyStencil, clampLoadToStencil, GLASS_SHIPPERS, SODA_GREEN_RIVER, SODA_SP, SODA_OTHER, BOTTLE_CONSIGNEES, pickGlassShipper, pickBottleConsignee, EF_WEEK, efWeekPlan, efSeason, BEAM, beamFleet, blockTogether, isBeamArt, isBeamMeta, scrapKindOf, scrapLoadOf, scrapOverlayKey, withScrapLoad, prefetchScrapLoads, armScrapGon, prepareScrapGons, efRoll, EF };
+  return { ART_L, carLen, syncCarLen, tagShow, tagColors, CUST, repairRoute, ROUTE_DIRECT, ROAD_ROUTE, normRoad, TOWN_IX, setPlacePicker, ownerRoad, farRoadOf, routeMain, routeAlt, pickRoute, routeRelease, nwPickup, nwMsg, NW_REP_CUT, NW_WRONG_FEE, numSeries, seriesOf, seriesKind, inSeries, seriesBlocks, healNumSeries, firstFreeNum, collectVehs, carRoad, usedNums, freeNum, PS1, NG, ngRng, ngRelease, ngRoll, ngAway, CABOOSE_RULE, cabOK, CABOOSE_TOAST, hopperArt, BLUE_FLAG, SPOT_REP, HOUSE_DOOR_FLAGS, blueFlags, wbCard, wbStamp, STOP_DEC, AP_MOVES, AP, PLAN, apVdes, apAccel, PICK, standHitR, audioOn, sfx, SUBDIVS, drawTags, tagLoad, liveLoad, liveLoadLine, workFrac, workKind, ECON, STORAGE_DAY, PHY, FUEL_CAP, TRUCK_GAL, TRUCK_COST, isLease, switchFee, hireRate, hireSpecOf, hireLine, demurrage, crewFuel, driveStep, consume, fuelGph, RESTART_HTML, VIEW_CARS, LPG_ART, GON_ART, PS2_ART, CF_ART, CF_GRAIN_ART, PS2K_GRAIN_ART, PS2K_GRAIN_SHARE, beamFree, LIME_ART, CF_GRAIN_SHARE, OWNER_VIA, ownerVia, biasVia, isNii, isCaboose, isLocoUnit, isRevenueFreight, cabooseMarks, cabooseTag, CABOOSE_TAG, markCaboose, healNonRevenue, openVias, openTowns, viaToDest, destToVia, townOfCustomer, townOfIx, haulMiles, HAUL_MILES, freightPay, roadToVia, pickNiiOutbound, flipVia, emptyNiiDest, parkNiiEmpty, migrateNiiEmpties, stampRelease, niiGoAway, niiKind, niiKindFits, NII_REQ_CUST, niiEligibleCustomers, niiPickOutLoad, isIdleNiiEmpty, collectIdleNii, assignNiiRequest, runNiiRequests, isPropaneDest, isIfsDest, isLpgTank, isOtherTank, carDestOk, pickViewCar, isScrapDest, isGon, isGlassDest, isGrainDest, isPs2, isCf, isCf2, cfGrainOk, GLASS_MOVES, pickGlassMove, pickGrainCar, SAND_ART, ACF_2BAY_ART, SODA_OUTSTANDING_CAP, isSodaAshCar, sodaOutstandingCount, LIME_OUTSTANDING_CAP, isLimeCar, limeOutstandingCount, BURGESS_LUMBER, BURGESS_MATERIALS, BURGESS_SHIPPER_GAP, pickBurgessMove, stencilOf, stencilTareT, stencilCapT, applyStencil, clampLoadToStencil, GLASS_SHIPPERS, SODA_GREEN_RIVER, SODA_SP, SODA_OTHER, BOTTLE_CONSIGNEES, pickGlassShipper, pickBottleConsignee, EF_WEEK, efWeekPlan, efSeason, BEAM, beamFleet, blockTogether, isBeamArt, isBeamMeta, scrapKindOf, scrapLoadOf, scrapOverlayKey, withScrapLoad, prefetchScrapLoads, armScrapGon, prepareScrapGons, efRoll, EF };
 })();
 
 // Nov 25: finance ledger lives in src/ledger.js (NII_LEDGER). Hang it on NII_SHARED when the file has already loaded.
@@ -8397,6 +8503,7 @@ function book(k, amt, extra) {
   if (!state.led) state.led = LED0(); state.led[k] = (state.led[k] || 0) + amt; state.money += (k === 'earn' || k === 'dem') ? amt : -amt;
 }
 function hireRate(v, day) { return NII_SHARED.hireRate(v, winterMonth(day)); }
+function hireNote(v) { const s = NII_SHARED.hireLine && NII_SHARED.hireLine(v, winterMonth(dayNo())); return s ? ' · ' + s : ''; }
 function accrueHire(dt) { const day = dayNo(); let h = 0; for (const v of Object.values(state.veh)) if (TYPES[v.type].kind === 'car' && roadOf(v) !== 'NII') { const r = hireRate(v, day); h += r; if (r && dt > 0) IND(NII.indKey(v.dest) !== 'ICG' ? v.dest : v.relK || v.from || 'ICG', 'cost', r * dt / 3600); } if (h) book('hire', h * dt / 3600); }
 // Industries page (Nov 1): per-customer counters live in the shared save (NII.ind); keys come from car dests
 function IND(dest, f, amt) { try { NII.ind(NII.indKey(dest), f, amt == null ? 1 : amt); } catch (e) { } }
@@ -9585,7 +9692,7 @@ function wbCard(v) {
 }
 function showWaybill(id, go) { const v = V(id), loco = TYPES[v.type] && TYPES[v.type].kind === 'loco', mine = loco && myEngineId() === v.id;
   const head = loco ? `<h2>${roadOf(v)} ${v.num}</h2>${wbCard(v).replace(' (caboose)', '')}<p style="font-size:13px">${mine ? '<b>This is your engine.</b>' : 'Tap Make this my engine to run this unit.'}</p>`
-    : `<h2>Waybill: ${roadOf(v)} ${v.num}</h2>${wbCard(v)}<p style="font-size:13px">${loadLine(v) || (v.wb && v.wb.loaded ? 'Load' : 'Empty')} · ${carDest(v) === 'IC-INT' ? '<b>Ready for ICG</b>: put it on ICG Interchange 1 or 2.' : carDest(v) === 'NW-INT' ? '<b>Ready for N&amp;W</b>: take it to the N&amp;W Interchange at Neoga.' : carDest(v) === 'PC-INT' ? '<b>Ready for PC</b>: take it to the PC Interchange at Effingham.' : 'Tag: ' + esc(NII_SHARED.tagShow(carDest(v) || '-'))}${v.work ? ' · ' + workLine(v) : ''}</p>`;
+    : `<h2>Waybill: ${roadOf(v)} ${v.num}</h2>${wbCard(v)}<p style="font-size:13px">${loadLine(v) || (v.wb && v.wb.loaded ? 'Load' : 'Empty')} · ${carDest(v) === 'IC-INT' ? '<b>Ready for ICG</b>: put it on ICG Interchange 1 or 2.' : carDest(v) === 'NW-INT' ? '<b>Ready for N&amp;W</b>: take it to the N&amp;W Interchange at Neoga.' : carDest(v) === 'PC-INT' ? '<b>Ready for PC</b>: take it to the PC Interchange at Effingham.' : 'Tag: ' + esc(NII_SHARED.tagShow(carDest(v) || '-'))}${v.work ? ' · ' + workLine(v) : ''}${hireNote(v)}</p>`;
   showModal(head + `
   <div class="btns">${loco && !mine ? `<button data-act="makeEngine" data-id="${v.id}">Make this my engine</button>` : ''}${mine ? `<button data-act="giveUpEngine" data-id="${v.id}">Give up engine</button>` : ''}${go && !loco ? '<button data-act="tapGo">Move engine here</button>' : ''}${loco ? '' : '<button data-act="waybills" class="alt">All waybills</button>'}<button data-act="close" class="alt">Back to game</button></div>`); }
 function showWaybills() { const isIx = d => /^(IC-INT|NW-INT|PC-INT)$/.test(d || ''); const vs = Object.values(state.veh).filter(v => TYPES[v.type].cap).sort((a, b) => (isIx(carDest(a)) ? 0 : 1) - (isIx(carDest(b)) ? 0 : 1) || roadOf(a).localeCompare(roadOf(b)));
