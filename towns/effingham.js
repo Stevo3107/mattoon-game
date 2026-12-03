@@ -718,7 +718,7 @@ const PCL = { at: [PC.x, -276], name: 'PC connection (locked)' }; // never throw
     const ladders={kind:'one continuous diagonal ladder at each end; yard4 is terminal continuation',nominalTurnoutNumber:8,angleDeg:ladderAngle*180/Math.PI,pitchAlongXFt:ladderPitch,entryTangentFt:entryTangent,radiusFt:Rmin,
       west:{root:[ladderWRoot,YL],points:ladderWPoints,entry:'YLAW',segments:['YLW12','YLW23','YLW34'],rootSwitch:'S_YLW',branchSwitches:['S_Y1W','S_Y2W','S_Y3W'],terminal:'Y4W'},
       east:{root:[ladderERoot,YL],points:ladderEPoints,entry:'YLAE',segments:['YLE12','YLE23','YLE34'],rootSwitch:'S_YLE',branchSwitches:['S_Y1E','S_Y2E','S_Y3E'],terminal:'Y4E'}};
-    track('YLW',cat(leadW,densify(leadW.at(-1),[tipWest[3],YL],3)),'yard','Yard lead west');
+    track('YLW',cat(leadW,densify(leadW.at(-1),[tipWest[3],YL],3)),'yard','Runner');
     specs.YLW={kind:'quintic C2 shift + straight',radiusLowerBoundFt:Rmin,endpointHeadingDeg:0};
     line('YL34',[tipWest[3],YL],[tipWest[2],YL]);
     line('YL23',[tipWest[2],YL],[tipWest[1],YL]);
@@ -815,7 +815,7 @@ const PCL = { at: [PC.x, -276], name: 'PC connection (locked)' }; // never throw
     track('IXC',down,'other','Interchange common east lead');
     specs.IXC={kind:'quintic C2 shift',radiusLowerBoundFt:Rmin,endpointHeadingDeg:0,endpointCurvature:0};
     line('YLTAIL',[outerE,YL],[joinX,YL]);
-    track('YLE',cat(densify([joinX,YL],leadErev[0],3),leadErev),'yard','Yard lead east');
+    track('YLE',cat(densify([joinX,YL],leadErev[0],3),leadErev),'yard','Runner');
     specs.YLE={kind:'straight + quintic C2 shift',radiusLowerBoundFt:Rmin,endpointHeadingDeg:0,endpointCurvature:0};
     put('S_IXYL',[joinX,YL],['YLE','a'],['YLTAIL','b'],['IXC','b'],-1,false,'Interchange to yard lead');
     put('S_IXM',[mergeX,mergeY],['IXC','a'],['IX1E','b'],['IX2E','b'],1,false,'Interchange east merge');
@@ -841,6 +841,7 @@ const PCL = { at: [PC.x, -276], name: 'PC connection (locked)' }; // never throw
     globalThis.EF_PHASE1_IDS=owned;globalThis.EF_PHASE1_REVIEW=true;
     const cars=(len,pad=40)=>Math.max(0,Math.floor((len-pad)/60));
     const leadIds=['YLW','YL34','YL23','YL12','YLMIDW','YLF12','YLF23','YLMIDE','YL21','YL32','YL43','YLTAIL','YLE'];
+    for (const id of leadIds) if (T[id]) T[id].name = 'Runner';
     const leadLen=leadIds.reduce((a,id)=>a+T[id].len,0);
     const cap={phase:'fresh-phase1-smooth',playerRailroad:'NI&I',yard:[1,2,3,4].map(i=>cars(T['Y'+i].len)),yardLeadFt:Math.round(leadLen),yardLeadCarsApprox:cars(leadLen,160),interchange:[cars(T.IX1.len),cars(T.IX2.len)],pcApproachFt:Math.round(T.PCX.len),facilityTracks:'two engine stalls + double-ended caboose runaround, locally installed; visual review pending',note:'4 double-ended yard tracks on paired shared ladders / 2 unassigned interchange. Approved facility geometry retained exactly.'};cap.yardTotal=cap.yard.reduce((a,b)=>a+b,0);
     globalThis.EF_CORE_CAPACITY=cap;
@@ -4074,7 +4075,8 @@ function draw() { NII.quiet(draw0); if (NAMES_ON) { try { drawNames(); } catch (
 let NAMES_ON = (() => { try { return localStorage.getItem('nii-mattoon-tracknames') !== '0'; } catch (e) { return true; } })();
 function drawNames() { const seen = {}, NM = typeof EF_TRACK_NAME !== 'undefined' ? EF_TRACK_NAME : { HT: 'House track', NWI: 'N&W interchange', RA: 'Runaround', FL: 'Miller & Sons track' }; for (const t of Object.keys(T)) { const tr = T[t], nm = NM[t]; if (!nm || !tr.len || tr.cls === 'main') continue; if (!seen[nm] || T[seen[nm]].len < tr.len) seen[nm] = t; }
   g.save(); g.setTransform(DPR, 0, 0, DPR, 0, 0); g.globalAlpha = 1; g.globalCompositeOperation = 'source-over'; g.font = '700 11px Arial'; g.textAlign = 'center'; g.lineWidth = 3; g.strokeStyle = 'rgba(255,255,255,.85)'; g.fillStyle = '#1c2b50';
-  for (const [nm, t] of Object.entries(seen)) { let best = null; for (let d = 0; d <= T[t].len; d += 20) { const p = ptAt(t, d), X = sx(p[0]), Y = sy(p[1]) - 12; if (X < 70 || X > W - 70 || Y < 20 || Y > H - 10) continue; const k = Math.abs(X - W * 0.4); if (!best || k < best.k) best = { X, Y, k }; } if (best) { g.strokeText(nm, best.X, best.Y); g.fillText(nm, best.X, best.Y); } } g.restore(); } // label on the part of the track that is on screen
+  const place = t => { let best = null; for (let d = 0; d <= T[t].len; d += 20) { const p = ptAt(t, d), X = sx(p[0]), Y = sy(p[1]) - 12; if (X < 70 || X > W - 70 || Y < 20 || Y > H - 10) continue; const k = Math.abs(X - W * 0.4); if (!best || k < best.k) best = { X, Y, k }; } return best; };
+  for (const [nm, t0] of Object.entries(seen)) { let best = place(t0); if (!best) { for (const t of Object.keys(T)) { if (NM[t] !== nm || t === t0 || !T[t] || !T[t].len) continue; const b = place(t); if (b && (!best || b.k < best.k)) best = b; } } if (best) { g.strokeText(nm, best.X, best.Y); g.fillText(nm, best.X, best.Y); } } g.restore(); } // label on the part of the track that is on screen (mw166: if the longest same-name segment is off-screen, try another)
 function showWaybillsN() { const qs = standingCars().filter(q => q.v && !isLoco(q.v) && q.v.type !== 'caboose').sort((a, b) => (roadOf(a.v) + a.v.num).localeCompare(roadOf(b.v) + b.v.num));
   showModal(`<h2>Waybills</h2>${qs.length ? `<ul style="list-style:none;padding:0;margin:0">${qs.map(q => `<li><button class="alt wbrow" data-a="wb" data-id="${q.v.id}"><b>${roadOf(q.v)} ${q.v.num}</b> ${q.v.loaded ? 'loaded' : 'empty'} → ${esc((DEST[q.v.dest] || {}).name || q.v.dest || 'no orders')}</button></li>`).join('')}</ul>` : '<p>No cars here.</p>'}<div class="btns"><button data-a="close">Back</button></div>`); }
 // Native facility art at feet-based scale; camera K is applied exactly once to flat art.
@@ -4369,7 +4371,7 @@ function mapSnap() { const tracks = Object.values(T).map(t => flat(t.p)), lined 
   const names = Object.values(T).map(t => t.name), sws = Object.values(SWITCHES).map(w => [w.at[0], w.at[1]]).concat([PCL.at]);
   return { t: Date.now(), fy: 0, ky: 1, names, sws, box: [XN - 20, EF_YT, XS + 20, EF_YB], tracks, other: [[EF_OPS.axis.x, EF_OPS.axis.visibleExtent[0], EF_OPS.axis.x, EF_OPS.axis.visibleExtent[1]], [XN - 20, 0, XN, 0], [XS, 0, XS + 20, 0]], lined, cars,
     bump: Object.entries(ENDS).filter(([k,v])=>v==='bumper').map(([k])=>ptAt(k.slice(0,-1),k.endsWith('a')?0:T[k.slice(0,-1)].len)).map(p => [r1(p[0]), r1(p[1])]), blds:Object.values(BFN).map(z=>[z.bx[0],Math.min(...z.corners.map(p=>p[1])),z.bx[1],z.by]),
-    labels:[['◀ N to Neoga',XN+10,-24,0,'left'],['End of track ▶',XS-10,-24,0,'right'],...Object.values(BFN).map(z=>[z.short,(z.bx[0]+z.bx[1])/2,Math.min(...z.corners.map(p=>p[1]))-16,1]),['PC Interchange',ptAt('IX1',T.IX1.len/2)[0],ptAt('IX1',T.IX1.len/2)[1]-25,1],['NI&I Yard',ptAt('Y1',T.Y1.len/2)[0],ptAt('Y1',T.Y1.len/2)[1]-25,1],['Penn Central',NWX+12,-380,0,'left'],[SWITCHES.S_PCX&&SWITCHES.S_PCX.power?'power switch':'locked switch',PCL.at[0]+20,PCL.at[1],0,'left']] }; }
+    labels:[['◀ N to Neoga',XN+10,-24,0,'left'],['End of track ▶',XS-10,-24,0,'right'],...Object.values(BFN).map(z=>[z.short,(z.bx[0]+z.bx[1])/2,Math.min(...z.corners.map(p=>p[1]))-16,1]),['PC Interchange',ptAt('IX1',T.IX1.len/2)[0],ptAt('IX1',T.IX1.len/2)[1]-25,1],['Runner',T.YLF12?ptAt('YLF12',T.YLF12.len/2)[0]:0,T.YLF12?ptAt('YLF12',T.YLF12.len/2)[1]+18:-100,1],['NI&I Yard',ptAt('Y1',T.Y1.len/2)[0],ptAt('Y1',T.Y1.len/2)[1]-25,1],['Penn Central',NWX+12,-380,0,'left'],[SWITCHES.S_PCX&&SWITCHES.S_PCX.power?'power switch':'locked switch',PCL.at[0]+20,PCL.at[1],0,'left']] }; }
 
 function mapLiveTap(m, X, Y) { if (VISIT) { for (const sw of Object.values(SWITCHES)) { const [a, b] = m.w2s(sw.at[0], sw.at[1]); if (Math.hypot(a - X, b - Y) < 22) { toast(NII.visitNote(), 'bad'); return; } }
     let bt = null; for (const t of Object.keys(T)) for (let d = 0; d <= T[t].len; d += 3) { const p = ptAt(t, d), [a, b] = m.w2s(p[0], p[1]), e = Math.hypot(a - X, b - Y); if (e < 26 && (!bt || e < bt.e)) bt = { t, d, e, p }; }
@@ -4439,8 +4441,11 @@ function uncAt(c, k) { if (k <= 0 || k >= c.veh.length) return false; if (c.veh.
 // Midstate lead tracks (approaches, not the customer spots themselves). Yard tracks Y1-Y4.
 const GLASS_LEAD = ['GS', 'GSP', 'GL', 'GLP', 'GA', 'GAP', 'GWB'];
 const YARD_TS = ['Y1', 'Y2', 'Y3', 'Y4'];
+const RUNNER_TS = ['YLW', 'YL34', 'YL23', 'YL12', 'YLMIDW', 'YLF12', 'YLF23', 'YLMIDE', 'YL21', 'YL32', 'YL43', 'YLTAIL', 'YLE'];
+const RUNNER_ID = 'YLF12'; // longest mid stretch of the Runner (the through lead the caboose track and engine tracks branch off of)
 function onGlassLead(pm) { return !!(pm && GLASS_LEAD.includes(pm.t)); }
-function onYard(pm) { return !!(pm && /^Y[1-4]$/.test(pm.t)); }
+function onYard(pm) { return !!(pm && (YARD_TS.includes(pm.t) || RUNNER_TS.includes(pm.t))); }
+function onRunner(pm) { return !!(pm && RUNNER_TS.includes(pm.t)); }
 function splitCutSilent(c, k) { // crew isolate: same split as uncAt, no toast or save
   if (!c || k <= 0 || k >= c.veh.length) return false;
   const s = c.veh.slice(0, k).reduce((a, v) => a + vL(v), 0), [pa, pb] = splitPath(c, s);
@@ -4557,11 +4562,11 @@ if (!VISIT && S && S.cuts) { try { S.cuts.forEach(c => (c.veh || []).forEach(v =
     let grp = []; const flush = () => { if (grp.length > 1) { const k = S.cuts.length; efPackGroup(t, grp.map(x => x.c)); if (S.cuts.length < k) n += grp.length; } grp = []; };
     for (const x of cs) { const p = grp[grp.length - 1]; if (p) { const g = x.lo - p.hi; if (!(g > 8 && g <= 40) || live.some(L => L.lo < x.lo && L.hi > p.hi)) flush(); } grp.push(x); } flush(); }
   S.gapFix153 = 1; } if (n) console.log('crew gap repair (Effingham): ' + n + ' cuts coupled or relaid'); } catch (e) { console.warn('effingham gap repair 153', e); } }
-function efCrewPackTrack(t) { return !!(t && (YARD_TS.includes(t) || GLASS_LEAD.includes(t) || t === 'PCX' || (typeof EF_IX_TS !== 'undefined' && EF_IX_TS.includes(t)))); }
+function efCrewPackTrack(t) { return !!(t && (YARD_TS.includes(t) || (typeof RUNNER_TS !== 'undefined' && RUNNER_TS.includes(t)) || GLASS_LEAD.includes(t) || t === 'PCX' || (typeof EF_IX_TS !== 'undefined' && EF_IX_TS.includes(t)))); }
 // Nov 17 (Stephen: crews split their cars over several tracks when they'd definitely fit on one). Each car still takes the first packed place in
 // track order, but the first track that takes the WHOLE block goes to the front of the order, so the block stays together whenever it fits.
 function efBlockTracks(tracks, vs) { const L = (vs || []).reduce((a, v) => a + vL(v), 0) + 2; if (!vs || vs.length < 2) return tracks; const ok = tracks.find(t => T[t] && efPackedHead(t, L, efOccOnTrack(t)) != null); return ok ? [ok].concat(tracks.filter(t => t !== ok)) : tracks; }
-function yardOrLeadSlot(L) { return efFreeSlot(YARD_TS.concat(GLASS_LEAD).filter(t => T[t]), L || 56); }
+function yardOrLeadSlot(L) { return efFreeSlot(YARD_TS.concat(typeof RUNNER_TS !== 'undefined' ? RUNNER_TS : [], GLASS_LEAD).filter(t => T[t]), L || 56); }
 function moveStandingCar(q, t, dHead) {
   const srcT = q.pm && q.pm.t;
   const c0 = isolateStandingCar(q); if (!c0) return false;
@@ -4619,7 +4624,7 @@ function crewSwapMidstate() {
 // ================================================================= HIRED CREW WORK (Nov 13, clock sim)
 // A hired crew's finished piece of work, applied at once (no train is drawn). Called by the call sheet when the
 // piece finishes while you are in Effingham, and on load for work finished while you were away (pendingCrewWork / pendingIx).
-const EF_TRACK_NAME = { Y1: 'Yard 1', Y2: 'Yard 2', Y3: 'Yard 3', Y4: 'Yard 4', PCX: 'PC Interchange', IX1: 'PC Interchange', IX2: 'PC Interchange', HT: 'House track', GLD: 'Illini Grain track', B1: 'Burgess lumber track', B2: 'Burgess materials track', IM: 'Iron & Metal track', PR: 'Propane rack', GS: 'Midstate sand track', GL: 'Midstate limestone track', GA: 'Midstate soda-ash track', GAC: 'Midstate soda-ash rack', GLC: 'Midstate limestone spots', GW: 'Midstate warehouse' };
+const EF_TRACK_NAME = { Y1: 'Yard 1', Y2: 'Yard 2', Y3: 'Yard 3', Y4: 'Yard 4', PCX: 'PC Interchange', IX1: 'PC Interchange', IX2: 'PC Interchange', HT: 'House track', GLD: 'Illini Grain track', B1: 'Burgess lumber track', B2: 'Burgess materials track', IM: 'Iron & Metal track', PR: 'Propane rack', GS: 'Midstate sand track', GL: 'Midstate limestone track', GA: 'Midstate soda-ash track', GAC: 'Midstate soda-ash rack', GLC: 'Midstate limestone spots', GW: 'Midstate warehouse', YLW: 'Runner', YL34: 'Runner', YL23: 'Runner', YL12: 'Runner', YLMIDW: 'Runner', YLF12: 'Runner', YLF23: 'Runner', YLMIDE: 'Runner', YL21: 'Runner', YL32: 'Runner', YL43: 'Runner', YLTAIL: 'Runner', YLE: 'Runner' };
 const efTrackName = t => EF_TRACK_NAME[t] || t;
 function efCrewTracks(key) { return [...new Set(SPOTS.filter(sp => sp.dest === key && T[sp.t]).map(sp => sp.t))]; }
 const carName = v => roadOf(v) + ' ' + v.num;
@@ -4643,7 +4648,7 @@ function efCrewCustomer(key) {
     }
   }
   // spot cars waiting in the yard, on the interchange, or on the customer's own tracks
-  const src = t => YARD_TS.includes(t) || EF_IX_TS.includes(t) || spotTs.includes(t) || GLASS_LEAD.includes(t);
+  const src = t => YARD_TS.includes(t) || (typeof RUNNER_TS !== 'undefined' && RUNNER_TS.includes(t)) || EF_IX_TS.includes(t) || spotTs.includes(t) || GLASS_LEAD.includes(t);
   const tried = new Set();
   for (const sp of spots) {
     for (let n = 0; n < (sp.cap || 1); n++) {
@@ -4923,7 +4928,7 @@ function bindCrewBoard() {
     SI: {}, SEG: {}, YARD: {}, SPOTS: {}, ECON, FH: {}, NY: 6, ICI_N: 0, ICI_ROOM: 0,
     env: () => NII.env(), myEngineId, claimEngine, releaseEngine,
     town: 'effingham', now: () => E.time, pass: sec => { let left = Math.max(0, sec || 0); while (left > 1e-6) { const d = Math.min(300, left); advance(d); left -= d; } }, skip: sec => { let left = Math.max(0, sec || 0); while (left > 1e-6) { const d = Math.min(300, left); advance(d); const cf = SH.crewFuel(d, 0, !!(locoV(liveCut()) && locoV(liveCut()).fuel > 0)); book('crew', cf.crew); book('fuel', cf.fuel); left -= d; } }, stopTrain: () => { ctl.v = 0; ctl.sv = 0; ctl.notch = 0; ctl.dir = 0; ctl.ap = null; ctl.stopping = false; },
-    applyWork: w => efCrewWork(w), tracksFor: k => efCrewTracks(k), yardTracks: () => YARD_TS.filter(t => T[t]), trackName: efTrackName
+    applyWork: w => efCrewWork(w), tracksFor: k => efCrewTracks(k), yardTracks: () => YARD_TS.concat(typeof RUNNER_ID !== 'undefined' && T[RUNNER_ID] ? [RUNNER_ID] : []).filter(t => T[t]), trackName: efTrackName
   });
 }
 function build() {
@@ -5022,5 +5027,5 @@ migrateIndustrySpots();
 // than the spot holds (short cars at all three doors), the spot holds them all, so every one still counts as spotted.
 try { for (const sp of SPOTS.filter(s => s.couple)) { const n = standingCars().filter(o => !o.live && o.pm.t === sp.t && Math.abs(o.pm.d - sp.d) <= sp.tol && o.v.dest === sp.dest).length; if (n > (sp.cap || 1)) sp.cap = n; } } catch (e) { }
 if (!VISIT) { try { bindCrewBoard(); } catch (e) { } try { efApplyPendingCrew(); } catch (e) { } }
-window.__effingham = { kick: (typeof KU !== 'undefined' ? KU : null), efPlaceYardCars, EF_PC2, EF_PC_ROUTES, efPCRoute, efPCLineRoute, efPCSigAspect, efPCRestore, efPCWalk, SWM_PAD, get EF_PC_LINED(){return EF_PC_LINED;}, get EF_PC_DIR_MODE(){return EF_PC_DIR_MODE;}, set EF_PC_DIR_MODE(v){EF_PC_DIR_MODE=v;}, swmList, swmHas, SWM_KIND, SWM_FACE_AT, EF_PCX_DWARF,efPCXDwarfAspect,efNiiAspect,efMainTrackMove,efRouteTracks,EF_RESTRICTING_ASPECTS,get EF_RESTRICTING_VARIANT(){return EF_RESTRICTING_VARIANT;},get EF_RESTRICTING_ACTIVE(){return Object.keys(EF_RESTRICTING_ASPECTS).find(k=>EF_RESTRICTING_ASPECTS[k]===EF_RESTRICTING);},EF_CLEAR_ALLOWED,set aspectClock(v){EF_ASPECT_CLOCK=v;},EF_OPS,EF_IL,efOccupied,efCorridorOccupied,efCanStartPC,efStartPC,efRequestLocal,efRequestRoute,efRequestNamed,requestNamedRoute,openTowerRequest,efXingLabel,twMenuState,twMenuPaint,twArt,ROUTE_CLEAR_ODDS,efTowerTick,efAdvanceInterlock,efGraphTargets,efPredictStop,efConservativeStop,efBodyPad,efRedAhead,efChooseRequest,efCapacitySnapshot,efRangesHit,cutInBFN,inBFN,bfAtN,efBFHit,efBFCar,efAutoProtectionStep,reverseCut,drawBlueFlags,drawNWTrain,frameN:frame,sx,sy,hz,C, get SCN() { return SCN(); }, EF_CORE_ONLY, get EF_CORE_CAPACITY() { return globalThis.EF_CORE_CAPACITY; }, get EF_GLASS_LAYOUT() { return globalThis.EF_GLASS_LAYOUT; }, get SCENERY_ON() { return SCENERY_ON; }, set SCENERY_ON(x) { SCENERY_ON = !!x; }, notes, YARD_LIMIT, ylRoomN, moveStepN: (c, s, d) => moveStep(c, s, d), newDayN: () => newDay(), releaseDue, BFN, BFNX, bfAheadN, ngOpen, get M() { return M; }, wbCard, SPOTS, ngHeld, ngFull, jobs, get spotsOn() { return spotsOn; }, set spotsOn(x) { spotsOn = !!x; }, advanceN: dt => advance(dt), planRoute, stepN: dt => step(dt), get TAGS_DRAWN() { return TAGS_DRAWN; }, carTag, throwSw, swBusy, tap, HIT, SIG_FORCE, uncTap, pathPt, save, get clr() { return nwiClear(); }, get UNC() { return UNC_ON; }, standingCars, carAtSpot, carsOnSpot, ngTrackFull, migrateIndustrySpots, DEST, waybill, newCar, placeCut, ptAt, workH, clockWhen, crewSwapMidstate, efCrewWork, efCrewCustomer, efCrewPC, efCrewClassify, efCrewBuild, efApplyPendingCrew, efCrewTracks, startWorkN, isSodaAsh, isLime, SODA_WORK_H, LIME_WORK_H, onYard, onGlassLead, moveStandingCar, crossStart, openMap, mapSnap, go, get train() { const c = liveCut(); return c ? c.veh : []; }, S, T, SWITCHES, SPOTS, cam, draw, requestRoute, apTo, endDay, jobs, liveCut, myEngineId, setMyEngine, claimEngine, releaseEngine, routeSwitchKeys, cutLen, moveCut, ctl, NWT, aspects, M, ngOpen, stripStrays, clearNorth, go };
+window.__effingham = { kick: (typeof KU !== 'undefined' ? KU : null), efPlaceYardCars, EF_PC2, EF_PC_ROUTES, efPCRoute, efPCLineRoute, efPCSigAspect, efPCRestore, efPCWalk, SWM_PAD, get EF_PC_LINED(){return EF_PC_LINED;}, get EF_PC_DIR_MODE(){return EF_PC_DIR_MODE;}, set EF_PC_DIR_MODE(v){EF_PC_DIR_MODE=v;}, swmList, swmHas, SWM_KIND, SWM_FACE_AT, EF_PCX_DWARF,efPCXDwarfAspect,efNiiAspect,efMainTrackMove,efRouteTracks,EF_RESTRICTING_ASPECTS,get EF_RESTRICTING_VARIANT(){return EF_RESTRICTING_VARIANT;},get EF_RESTRICTING_ACTIVE(){return Object.keys(EF_RESTRICTING_ASPECTS).find(k=>EF_RESTRICTING_ASPECTS[k]===EF_RESTRICTING);},EF_CLEAR_ALLOWED,set aspectClock(v){EF_ASPECT_CLOCK=v;},EF_OPS,EF_IL,efOccupied,efCorridorOccupied,efCanStartPC,efStartPC,efRequestLocal,efRequestRoute,efRequestNamed,requestNamedRoute,openTowerRequest,efXingLabel,twMenuState,twMenuPaint,twArt,ROUTE_CLEAR_ODDS,efTowerTick,efAdvanceInterlock,efGraphTargets,efPredictStop,efConservativeStop,efBodyPad,efRedAhead,efChooseRequest,efCapacitySnapshot,efRangesHit,cutInBFN,inBFN,bfAtN,efBFHit,efBFCar,efAutoProtectionStep,reverseCut,drawBlueFlags,drawNWTrain,frameN:frame,sx,sy,hz,C, get SCN() { return SCN(); }, EF_CORE_ONLY, get EF_CORE_CAPACITY() { return globalThis.EF_CORE_CAPACITY; }, get EF_GLASS_LAYOUT() { return globalThis.EF_GLASS_LAYOUT; }, get SCENERY_ON() { return SCENERY_ON; }, set SCENERY_ON(x) { SCENERY_ON = !!x; }, notes, YARD_LIMIT, ylRoomN, moveStepN: (c, s, d) => moveStep(c, s, d), newDayN: () => newDay(), releaseDue, BFN, BFNX, bfAheadN, ngOpen, get M() { return M; }, wbCard, SPOTS, ngHeld, ngFull, jobs, get spotsOn() { return spotsOn; }, set spotsOn(x) { spotsOn = !!x; }, advanceN: dt => advance(dt), planRoute, stepN: dt => step(dt), get TAGS_DRAWN() { return TAGS_DRAWN; }, carTag, throwSw, swBusy, tap, HIT, SIG_FORCE, uncTap, pathPt, save, get clr() { return nwiClear(); }, get UNC() { return UNC_ON; }, standingCars, carAtSpot, carsOnSpot, ngTrackFull, migrateIndustrySpots, DEST, waybill, newCar, placeCut, ptAt, workH, clockWhen, crewSwapMidstate, efCrewWork, efCrewCustomer, efCrewPC, efCrewClassify, efCrewBuild, efApplyPendingCrew, efCrewTracks, startWorkN, isSodaAsh, isLime, SODA_WORK_H, LIME_WORK_H, onYard, onRunner, RUNNER_TS, RUNNER_ID, onGlassLead, moveStandingCar, crossStart, openMap, mapSnap, go, get train() { const c = liveCut(); return c ? c.veh : []; }, S, T, SWITCHES, SPOTS, cam, draw, requestRoute, apTo, endDay, jobs, liveCut, myEngineId, setMyEngine, claimEngine, releaseEngine, routeSwitchKeys, cutLen, moveCut, ctl, NWT, aspects, M, ngOpen, stripStrays, clearNorth, go };
 };
