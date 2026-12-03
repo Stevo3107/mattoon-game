@@ -1665,6 +1665,21 @@ window.NII_SHARED = (() => {
   // the Kicks button + planner, previews and stop pins, the run-in-order executor, the pull-pin checks, events, fees, sideswipe / short-of-clearance /
   // run-through handling. A town only supplies (1) data in KICK (TARGETS, LABELS, END_NAMES, NO_KICK, GRADES) and (2) a track ADAPTER: kickUI(ad)
   // for Mattoon's graph engine (game.js), cutTown(ctx) below for the cut-path engine that Neoga and Effingham share.
+  function destLabel(v) { // short destination the planner (and anyone) can put next to a car: same names the tags and car info already use
+    if (!v || v.type === 'gp9' || (v.type === 'caboose')) return '';
+    const code = String(v.dest || '').replace(/\s+HOLD$/i, '').trim();
+    if (!code || code === 'HOLD' || code === 'NII') return '';
+    if (code === 'IC-INT' || code === 'ICG-INT') return 'ICG-INT';
+    if (code === 'NW-INT') return 'NW-INT';
+    if (code === 'PC-INT') return 'PC-INT';
+    const c = CUST[code];
+    if (c) {
+      if (c[0]) { const s = String(c[0]); return s === s.toUpperCase() ? s.toLowerCase().replace(/(^|[\s/-])\S/g, ch => ch.toUpperCase()) : s; }
+      return String(c[1] || code).replace(/\s*\([^)]*\)\s*/g, ' ').trim();
+    }
+    const y = /^(?:Y|YARD\s*)(\d+)$/i.exec(code); if (y) return 'Yard ' + y[1];
+    return tagShow(code);
+  }
   function kickUI(ad) {
     const KC = KICK, FT = 5280 / 3600, esc = ad.esc || (t => String(t).replace(/&/g, '&amp;').replace(/</g, '&lt;'));
     const kp = () => { const h = ad.host(), P = h.kickPlan || (h.kickPlan = { kicks: [], run: null }); if (!Array.isArray(P.kicks)) P.kicks = []; return P; }; // saved with the town (plain data)
@@ -1755,17 +1770,19 @@ window.NII_SHARED = (() => {
     }
     function planOpen(msg) {
       KMSG = msg || ''; const c = ad.engine(), P = kp(); previewAll();
+      const destOf = id => { try { return destLabel(ad.car(id)) || ''; } catch (e) { return ''; } };
+      const carTxt = id => { const d = destOf(id); return d ? `${nm(id)}, to ${d}` : nm(id); };
       const ck = (i, r) => r.ok ? `<div class="kprev" style="font-size:12px;color:#1c5a2f">Preview: ${esc(r.preview.text)}</div>${r.warn.map(w => `<div style="font-size:12px;color:#a35c00">${esc(w)}</div>`).join('')}` : `<div style="font-size:12px;color:#b3261e"><b>Blocked:</b> ${esc(r.reason)}</div>`;
       const rows = P.kicks.map((k, i) => { const r = (KPREV[i] || {}).r || { ok: false, reason: '', warn: [] };
-        return `<li style="margin:4px 0">${k.cut.length} car${k.cut.length === 1 ? '' : 's'} (${k.cut.map(id => esc(nm(id))).join(', ')}) → <b>${esc(label(k.track))}</b> at ${(+k.mph).toFixed(1)} mph
+        return `<li>${k.cut.length} car${k.cut.length === 1 ? '' : 's'} (${k.cut.map(id => esc(carTxt(id))).join('; ')}) → <b>${esc(label(k.track))}</b> at ${(+k.mph).toFixed(1)} mph
           <span style="white-space:nowrap"><button class="alt" data-kk="up" data-i="${i}" ${i ? '' : 'disabled'} aria-label="Move up">↑</button><button class="alt" data-kk="down" data-i="${i}" ${i < P.kicks.length - 1 ? '' : 'disabled'} aria-label="Move down">↓</button><button class="alt" data-kk="del" data-i="${i}" aria-label="Delete">✕</button></span>${ck(i, r)}</li>`; }).join('');
       const opts = cutOptions(c), mphs = []; for (let m = KC.MPH_MIN; m <= KC.MPH_MAX + 1e-9; m += 0.5) mphs.push(m);
-      const run = P.run ? `<p><b>Running kick ${P.run.i + 1} of ${P.kicks.length}.</b> <button class="red" data-kk="stop">Stop kicking</button></p>` : '';
-      ad.showModal(`<h2>Kick planner</h2><p style="font-size:13px">The crew shoves each cut toward its track, pulls the pin at the kick speed ${KC.RELEASE_FT} ft before the switch, stops the engine and lets the cars roll. They line the switches. Kicks run in this order. Rules: no loaded flats or gondolas, no loaded hazmat tank cars (empties are fine), no kicking onto customer tracks.</p>${run}
-        <ol style="padding-left:18px;margin:6px 0">${rows || '<li style="list-style:none;color:#666">No kicks planned yet.</li>'}</ol>
-        ${KMSG ? `<p style="color:#b3261e;font-size:13px"><b>${esc(KMSG)}</b></p>` : ''}
-        ${c ? `<div style="display:flex;flex-wrap:wrap;gap:6px;align-items:center;font-size:13px"><b>Add:</b>
-          <select id="kCut" aria-label="Cars to kick">${opts.map(o => `<option value="${o.key}">${o.ids.length} car${o.ids.length === 1 ? '' : 's'} at the ${o.end}: ${o.ids.map(id => esc(nm(id))).join(', ')}</option>`).join('') || '<option value="">No cars left to kick</option>'}</select>
+      const run = P.run ? `<p class="krun"><b>Running kick ${P.run.i + 1} of ${P.kicks.length}.</b> <button class="red" data-kk="stop">Stop kicking</button></p>` : '';
+      ad.showModal(`<h2>Kick planner</h2><p class="kintro kintro-long" style="font-size:13px">The crew shoves each cut toward its track, pulls the pin at the kick speed ${KC.RELEASE_FT} ft before the switch, stops the engine and lets the cars roll. They line the switches. Kicks run in this order. Rules: no loaded flats or gondolas, no loaded hazmat tank cars (empties are fine), no kicking onto customer tracks.</p><p class="kintro kintro-short">The crew shoves each cut, pulls the pin ${KC.RELEASE_FT} ft before the switch, and lets the cars roll. No loaded flats, gondolas, or loaded hazmat. No kicking onto customer tracks.</p>${run}
+        <ol class="klist">${rows || '<li style="list-style:none;color:#666">No kicks planned yet.</li>'}</ol>
+        ${KMSG ? `<p class="kmsg" style="color:#b3261e;font-size:13px"><b>${esc(KMSG)}</b></p>` : ''}
+        ${c ? `<div class="kadd"><b>Add:</b>
+          <select id="kCut" aria-label="Cars to kick">${opts.map(o => `<option value="${o.key}">${o.ids.length} car${o.ids.length === 1 ? '' : 's'} at the ${o.end}: ${o.ids.map(id => esc(carTxt(id))).join('; ')}</option>`).join('') || '<option value="">No cars left to kick</option>'}</select>
           <select id="kTrk" aria-label="Track">${targets().map(n => `<option value="${n}">${esc(label(n))}</option>`).join('')}</select>
           <select id="kMph" aria-label="Kick speed"><option value="auto" selected>Auto speed</option>${mphs.map(m => `<option value="${m}">${m.toFixed(1)} mph</option>`).join('')}</select>
           <button data-kk="add">Add kick</button></div>` : '<p>Pick your engine first.</p>'}
@@ -1975,7 +1992,7 @@ window.NII_SHARED = (() => {
     return Object.assign({}, ui, { adapter: ad, pin: pinN, rollAll, meet, clearOf, leadOfCut, profile, route });
   }
   const KICK_API = { KICK, rollStep, predict, impactClass, impactScale, canKick, trackKickable, trackKickInfo, noKickTracks, rollDistance, emit: emitKick, isLoadedHazmat: kHazLoaded, isLoaded: kLoaded, flatOrGon: kFlatGon, version: 'mw59ef161' };
-  KICK_API.ui = kickUI; KICK_API.cutTown = cutTown; KICK_API.uiVersion = 'mw59ef163'; // mw163: the shared planner / executor / rules and the cut-path adapter
+  KICK_API.ui = kickUI; KICK_API.cutTown = cutTown; KICK_API.destLabel = destLabel; KICK_API.uiVersion = 'mw59ef164'; // mw164: dest labels in the planner; layout is CSS in index.html
   return { kick: KICK_API, ART_L, carLen, syncCarLen, tagShow, tagColors, CUST, repairRoute, ROUTE_DIRECT, ROAD_ROUTE, normRoad, TOWN_IX, setPlacePicker, ownerRoad, farRoadOf, routeMain, routeAlt, pickRoute, routeRelease, nwPickup, nwMsg, NW_REP_CUT, NW_WRONG_FEE, numSeries, seriesOf, seriesKind, inSeries, seriesBlocks, healNumSeries, firstFreeNum, collectVehs, carRoad, usedNums, freeNum, PS1, NG, ngRng, ngRelease, ngRoll, ngAway, CABOOSE_RULE, cabOK, CABOOSE_TOAST, hopperArt, BLUE_FLAG, SPOT_REP, HOUSE_DOOR_FLAGS, blueFlags, wbCard, wbStamp, STOP_DEC, AP_MOVES, AP, PLAN, apVdes, apAccel, PICK, standHitR, audioOn, sfx, SUBDIVS, drawTags, tagLoad, liveLoad, liveLoadLine, workFrac, workKind, ECON, STORAGE_DAY, PHY, FUEL_CAP, TRUCK_GAL, TRUCK_COST, isLease, switchFee, hireRate, hireSpecOf, hireLine, demurrage, crewFuel, driveStep, consume, fuelGph, RESTART_HTML, VIEW_CARS, LPG_ART, GON_ART, PS2_ART, CF_ART, CF_GRAIN_ART, PS2K_GRAIN_ART, PS2K_GRAIN_SHARE, beamFree, LIME_ART, CF_GRAIN_SHARE, OWNER_VIA, ownerVia, biasVia, isNii, isCaboose, isLocoUnit, isRevenueFreight, cabooseMarks, cabooseTag, CABOOSE_TAG, markCaboose, healNonRevenue, openVias, openTowns, viaToDest, destToVia, townOfCustomer, townOfIx, haulMiles, HAUL_MILES, freightPay, roadToVia, pickNiiOutbound, flipVia, emptyNiiDest, parkNiiEmpty, migrateNiiEmpties, stampRelease, niiGoAway, niiKind, niiKindFits, NII_REQ_CUST, niiEligibleCustomers, niiPickOutLoad, isIdleNiiEmpty, collectIdleNii, assignNiiRequest, runNiiRequests, isPropaneDest, isIfsDest, isLpgTank, isOtherTank, carDestOk, pickViewCar, isScrapDest, isGon, isGlassDest, isGrainDest, isPs2, isCf, isCf2, cfGrainOk, GLASS_MOVES, pickGlassMove, pickGrainCar, SAND_ART, ACF_2BAY_ART, SODA_OUTSTANDING_CAP, isSodaAshCar, sodaOutstandingCount, LIME_OUTSTANDING_CAP, isLimeCar, limeOutstandingCount, BURGESS_LUMBER, BURGESS_MATERIALS, BURGESS_SHIPPER_GAP, pickBurgessMove, stencilOf, stencilTareT, stencilCapT, applyStencil, clampLoadToStencil, GLASS_SHIPPERS, SODA_GREEN_RIVER, SODA_SP, SODA_OTHER, BOTTLE_CONSIGNEES, pickGlassShipper, pickBottleConsignee, EF_WEEK, efWeekPlan, efSeason, BEAM, beamFleet, blockTogether, isBeamArt, isBeamMeta, scrapKindOf, scrapLoadOf, scrapOverlayKey, withScrapLoad, prefetchScrapLoads, armScrapGon, prepareScrapGons, efRoll, EF };
 })();
 
