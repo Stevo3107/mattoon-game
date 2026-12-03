@@ -131,7 +131,62 @@ window.NII_SHARED = (() => {
     return placed;
   }
   // a tag's load line, the same words in every town
-  const tagLoad = v => v.type === 'caboose' ? null : (v.loaded || v.load) ? `${v.load && v.load.c ? v.load.c : 'LOADED'}${v.load && v.load.t ? ' ' + v.load.t + 'T' : ''}` : 'EMPTY';
+  function workClock(v) {
+    try {
+      if (v && v.work && v.work.now != null) return v.work.now;
+      const E = (typeof window !== 'undefined' && window.NII && NII.env && NII.env());
+      if (E && E.time != null) return E.time;
+      const G = typeof window !== 'undefined' && window.__game;
+      if (G && G.state && G.state.time != null) return G.state.time;
+    } catch (e) { }
+    return 0;
+  }
+  function workFrac(v, now) {
+    const w = v && v.work;
+    if (!w || typeof w !== 'object' || w.hold) return null;
+    now = now != null ? now : workClock(v);
+    const hrs = w.hrs, a0 = w.from, b = w.until;
+    if (b == null || a0 == null) return null;
+    let a = a0;
+    if (hrs && (b - a0) > hrs * 3600 + 90) a = b - hrs * 3600;
+    if (!(b > a)) return 0;
+    return Math.max(0, Math.min(1, (now - a) / (b - a)));
+  }
+  function settledLoad(v) {
+    if (!v) return null;
+    if (v.load && (v.load.c || v.load.t != null)) return v.load;
+    if (v.loaded) return { c: 'Freight', t: Math.round((v.wt || 0) - (v.tare != null ? v.tare : 0)) };
+    return null;
+  }
+  function workKind(v) {
+    const w = v && v.work;
+    if (w && w.what) return w.what;
+    if (v && (v.forLoad || (v.out && !v.load))) return 'loading';
+    if (v && (v.load || v.loaded)) return 'unloading';
+    return 'loading';
+  }
+  function liveLoad(v, now) { // mw59ef158: tons count up while loading and down while unloading
+    if (!v || v.type === 'caboose') return null;
+    const w = v.work, settled = settledLoad(v);
+    if (!w || typeof w !== 'object' || w.hold) return settled;
+    const p = workFrac(v, now);
+    if (p == null) return settled;
+    if (workKind(v) === 'loading') {
+      const tgt = w.target || v.forLoad || v.out || settled;
+      if (!tgt || (tgt.c == null && tgt.t == null)) return settled;
+      return { c: tgt.c || 'Freight', t: Math.round(Math.max(0, +tgt.t || 0) * p) };
+    }
+    const src = w.fromLoad || settled;
+    if (!src) return null;
+    const t = Math.round(Math.max(0, +src.t || 0) * (1 - p));
+    return t > 0 ? { c: src.c || 'Freight', t } : null;
+  }
+  function liveLoadLine(v, now) {
+    if (!v || v.type === 'caboose') return null;
+    const l = liveLoad(v, now);
+    return l ? ((l.c || 'LOADED') + (l.t ? ' ' + l.t + 'T' : '')) : 'EMPTY';
+  }
+  const tagLoad = v => liveLoadLine(v);
 
   // ---- TAP AUTOPILOT (Nov 4 parity 2): Mattoon's run speed and stopping curve, and the route planner's rules, for every town.
   // apVdes: the speed wanted with `limit` ft to go (approach = closing on a car to couple); apAccel: speed up 1.6 ft/s², slow 2.5 ft/s².
@@ -1287,7 +1342,7 @@ window.NII_SHARED = (() => {
     const L = +v.L; return (L > 0 && Number.isFinite(L)) ? L : 50;
   }
   function syncCarLen(v) { if (!v) return false; const L = carLen(v); if (v.L === L) return false; v.L = L; return true; }
-  return { ART_L, carLen, syncCarLen, tagShow, tagColors, CUST, repairRoute, ROUTE_DIRECT, ROAD_ROUTE, normRoad, TOWN_IX, setPlacePicker, ownerRoad, farRoadOf, routeMain, routeAlt, pickRoute, routeRelease, nwPickup, nwMsg, NW_REP_CUT, NW_WRONG_FEE, numSeries, seriesOf, seriesKind, inSeries, seriesBlocks, healNumSeries, firstFreeNum, collectVehs, carRoad, usedNums, freeNum, PS1, NG, ngRng, ngRelease, ngRoll, ngAway, CABOOSE_RULE, cabOK, CABOOSE_TOAST, hopperArt, BLUE_FLAG, SPOT_REP, HOUSE_DOOR_FLAGS, blueFlags, wbCard, wbStamp, STOP_DEC, AP_MOVES, AP, PLAN, apVdes, apAccel, PICK, standHitR, audioOn, sfx, SUBDIVS, drawTags, tagLoad, ECON, STORAGE_DAY, PHY, FUEL_CAP, TRUCK_GAL, TRUCK_COST, isLease, switchFee, hireRate, demurrage, crewFuel, driveStep, consume, fuelGph, RESTART_HTML, VIEW_CARS, LPG_ART, GON_ART, PS2_ART, CF_ART, CF_GRAIN_ART, PS2K_GRAIN_ART, PS2K_GRAIN_SHARE, beamFree, LIME_ART, CF_GRAIN_SHARE, OWNER_VIA, ownerVia, biasVia, isNii, isCaboose, isLocoUnit, isRevenueFreight, cabooseMarks, cabooseTag, CABOOSE_TAG, markCaboose, healNonRevenue, openVias, openTowns, viaToDest, destToVia, townOfCustomer, townOfIx, haulMiles, HAUL_MILES, freightPay, roadToVia, pickNiiOutbound, flipVia, emptyNiiDest, parkNiiEmpty, migrateNiiEmpties, stampRelease, niiGoAway, niiKind, niiKindFits, NII_REQ_CUST, niiEligibleCustomers, niiPickOutLoad, isIdleNiiEmpty, collectIdleNii, assignNiiRequest, runNiiRequests, isPropaneDest, isIfsDest, isLpgTank, isOtherTank, carDestOk, pickViewCar, isScrapDest, isGon, isGlassDest, isGrainDest, isPs2, isCf, isCf2, cfGrainOk, GLASS_MOVES, pickGlassMove, pickGrainCar, SAND_ART, ACF_2BAY_ART, SODA_OUTSTANDING_CAP, isSodaAshCar, sodaOutstandingCount, LIME_OUTSTANDING_CAP, isLimeCar, limeOutstandingCount, BURGESS_LUMBER, BURGESS_MATERIALS, BURGESS_SHIPPER_GAP, pickBurgessMove, stencilOf, stencilTareT, stencilCapT, applyStencil, clampLoadToStencil, GLASS_SHIPPERS, SODA_GREEN_RIVER, SODA_SP, SODA_OTHER, BOTTLE_CONSIGNEES, pickGlassShipper, pickBottleConsignee, EF_WEEK, efWeekPlan, efSeason, BEAM, beamFleet, blockTogether, isBeamArt, isBeamMeta, scrapKindOf, scrapLoadOf, scrapOverlayKey, withScrapLoad, prefetchScrapLoads, armScrapGon, prepareScrapGons, efRoll, EF };
+  return { ART_L, carLen, syncCarLen, tagShow, tagColors, CUST, repairRoute, ROUTE_DIRECT, ROAD_ROUTE, normRoad, TOWN_IX, setPlacePicker, ownerRoad, farRoadOf, routeMain, routeAlt, pickRoute, routeRelease, nwPickup, nwMsg, NW_REP_CUT, NW_WRONG_FEE, numSeries, seriesOf, seriesKind, inSeries, seriesBlocks, healNumSeries, firstFreeNum, collectVehs, carRoad, usedNums, freeNum, PS1, NG, ngRng, ngRelease, ngRoll, ngAway, CABOOSE_RULE, cabOK, CABOOSE_TOAST, hopperArt, BLUE_FLAG, SPOT_REP, HOUSE_DOOR_FLAGS, blueFlags, wbCard, wbStamp, STOP_DEC, AP_MOVES, AP, PLAN, apVdes, apAccel, PICK, standHitR, audioOn, sfx, SUBDIVS, drawTags, tagLoad, liveLoad, liveLoadLine, workFrac, workKind, ECON, STORAGE_DAY, PHY, FUEL_CAP, TRUCK_GAL, TRUCK_COST, isLease, switchFee, hireRate, demurrage, crewFuel, driveStep, consume, fuelGph, RESTART_HTML, VIEW_CARS, LPG_ART, GON_ART, PS2_ART, CF_ART, CF_GRAIN_ART, PS2K_GRAIN_ART, PS2K_GRAIN_SHARE, beamFree, LIME_ART, CF_GRAIN_SHARE, OWNER_VIA, ownerVia, biasVia, isNii, isCaboose, isLocoUnit, isRevenueFreight, cabooseMarks, cabooseTag, CABOOSE_TAG, markCaboose, healNonRevenue, openVias, openTowns, viaToDest, destToVia, townOfCustomer, townOfIx, haulMiles, HAUL_MILES, freightPay, roadToVia, pickNiiOutbound, flipVia, emptyNiiDest, parkNiiEmpty, migrateNiiEmpties, stampRelease, niiGoAway, niiKind, niiKindFits, NII_REQ_CUST, niiEligibleCustomers, niiPickOutLoad, isIdleNiiEmpty, collectIdleNii, assignNiiRequest, runNiiRequests, isPropaneDest, isIfsDest, isLpgTank, isOtherTank, carDestOk, pickViewCar, isScrapDest, isGon, isGlassDest, isGrainDest, isPs2, isCf, isCf2, cfGrainOk, GLASS_MOVES, pickGlassMove, pickGrainCar, SAND_ART, ACF_2BAY_ART, SODA_OUTSTANDING_CAP, isSodaAshCar, sodaOutstandingCount, LIME_OUTSTANDING_CAP, isLimeCar, limeOutstandingCount, BURGESS_LUMBER, BURGESS_MATERIALS, BURGESS_SHIPPER_GAP, pickBurgessMove, stencilOf, stencilTareT, stencilCapT, applyStencil, clampLoadToStencil, GLASS_SHIPPERS, SODA_GREEN_RIVER, SODA_SP, SODA_OTHER, BOTTLE_CONSIGNEES, pickGlassShipper, pickBottleConsignee, EF_WEEK, efWeekPlan, efSeason, BEAM, beamFleet, blockTogether, isBeamArt, isBeamMeta, scrapKindOf, scrapLoadOf, scrapOverlayKey, withScrapLoad, prefetchScrapLoads, armScrapGon, prepareScrapGons, efRoll, EF };
 })();
 
 // Nov 25: finance ledger lives in src/ledger.js (NII_LEDGER). Hang it on NII_SHARED when the file has already loaded.
@@ -8259,7 +8314,7 @@ const SPOTS = {
   GRAIN: { s: SI.GLD, d0: 0, d1: 1, name: 'under the Prairie Grain elevator spout' }, // filled in below once SPOUT_D is known
 };
 const SPOUT_D = (PG_X + 15.5) - (PG_X - 602.51); // car centre under the elevator spout, on the loading track (straight, from switch G1)
-{ const t = 30; SPOTS.GRAIN.d0 = SPOUT_D - t; SPOTS.GRAIN.d1 = SPOUT_D + t; SPOTS.GRAIN.spots = [SPOUT_D]; } // Nov 5 (Stephen): the player spots under the spout; nothing is ever pulled there
+{ const t = 62.8 / 2 + 2; SPOTS.GRAIN.d0 = SPOUT_D - t; SPOTS.GRAIN.d1 = SPOUT_D + t; SPOTS.GRAIN.spots = [SPOUT_D]; } // mw59ef157: window must cover a PS-4750 (62.8 ft) centered on the spout (the red spot mark is drawn at that length). ±30 left 0.9 ft of each end outside, so Prairie never started loading.
 
 const linkEq = (l, s, end) => l.seg === s && l.end === end;
 function nextFrom(nodeId, s, end) {
@@ -9214,8 +9269,9 @@ function segClear(s) { if (SEG_CLR[s]) return SEG_CLR[s]; const g = SEG[s]; if (
 { const z = BF.GRAIN, c = segClear(z.seg), L = SEG[z.seg].len, pad = 2;
   z.dN = Math.max(pad, (c ? c[0] : 13) + pad); z.dS = Math.min(L - pad, (c ? c[1] : L - 13) - pad); z.ds = [z.dN, z.dS]; z.d = z.dS; }
 function carWhere(v) {
-  const onSeg = (s, d0, d1) => v.f.s === s && v.r.s === s && Math.min(v.f.d, v.r.d) >= d0 - 0.5 && Math.max(v.f.d, v.r.d) <= d1 + 0.5;
-  return { spot: k => !!SPOTS[k] && onSeg(SPOTS[k].s, SPOTS[k].d0, SPOTS[k].d1), house: onSeg(FH.s, FH.d0, FH.d1), yard: n => onSeg(YARD[n], 0, SEG[YARD[n]].len), icOut: onSeg(SI.ICO, 0, SEG[SI.ICO].len), icIn: onSeg(SI.ICI, 0, SEG[SI.ICI].len), get icx() { return this.icOut || this.icIn; } }; // Nov 17 (Stephen): icx = on either ICG interchange track (ICI = ICG Interchange 1, ICO = ICG Interchange 2)
+  const onSeg = (s, d0, d1) => v.f && v.r && v.f.s === s && v.r.s === s && Math.min(v.f.d, v.r.d) >= d0 - 0.5 && Math.max(v.f.d, v.r.d) <= d1 + 0.5;
+  const onTrack = s => !!(v.f && v.r && v.f.s === s && v.r.s === s);
+  return { spot: k => !!(SPOTS[k] && onTrack(SPOTS[k].s)), house: onTrack(FH.s), yard: n => onSeg(YARD[n], 0, SEG[YARD[n]].len), icOut: onSeg(SI.ICO, 0, SEG[SI.ICO].len), icIn: onSeg(SI.ICI, 0, SEG[SI.ICI].len), get icx() { return this.icOut || this.icIn; } }; // Nov 17 (Stephen): icx = on either ICG interchange track (ICI = ICG Interchange 1, ICO = ICG Interchange 2). mw59ef158: a customer siding is a spot along its whole track, not only a tight window at the spout or door.
 }
 function jobStatus() {
   const j = state.job, v = j.car && V(j.car); if (!v) return { there: false, attached: false, ok: false };
@@ -9313,7 +9369,7 @@ function carLoad(v) { // what's in the car, from its data: { c, t } or null when
   if (v.load) return v.load; const T = TYPES[v.type];
   return v.loaded && T.cap ? { c: 'Freight', t: Math.round(v.wt - T.tare) } : null;
 }
-function loadLine(v) { if (!TYPES[v.type].cap) return null; const l = carLoad(v); return l ? `${l.c} ${l.t}T` : 'EMPTY'; } // null = no load line (caboose)
+function loadLine(v) { if (!TYPES[v.type].cap) return null; const l = (NII_SHARED.liveLoad && NII_SHARED.liveLoad(v, state.time)) || carLoad(v); return l ? `${l.c} ${l.t}T` : 'EMPTY'; } // null = no load line (caboose). mw59ef158: tons rise while loading and fall while unloading
 function carTag(v) { const tagSty = c => (NII_SHARED.tagColors && NII_SHARED.tagColors(c)) || SUBDIVS.MAT; if (NII_SHARED.isCaboose && NII_SHARED.isCaboose(v)) return NII_SHARED.cabooseTag(v, 'MAT'); if (NII_SHARED.isIdleNiiEmpty && NII_SHARED.isIdleNiiEmpty(v)) { const sd = SUBDIVS.MAT, sty = tagSty('EMPTY'); return { code: 'EMPTY', load: null, sub: 'MAT', subName: sd.name, color: sty.color, ink: sty.ink, name: 'Empty (no destination)' }; } const code = carDest(v); if (!code) return null; const d = DEST[code], sd = d && SUBDIVS[d.sub], sty = tagSty(code);
   if (!d && /^(EF|NG) /.test(code)) { const ef = code[0] === 'E', s2 = SUBDIVS[ef ? 'EFF' : 'NEO'] || SUBDIVS.MAT; return { code, load: loadLine(v), sub: ef ? 'EFF' : 'NEO', subName: s2.name, color: sty.color, ink: sty.ink, name: `${(NII_SHARED.CUST[code] && NII_SHARED.CUST[code][1]) || (ef ? 'Effingham' : 'Neoga') + ' customer'} (${ef ? 'Effingham' : 'Neoga'}): ${v.efHold ? 'held here, the Effingham yard was full; take it south' : 'goes south'}` }; } /* Nov 16: cars for other towns' customers (Effingham overflow held here) */
   if (!d || !sd) return null; /* Nov 16 fix: a car for another town's customer has no Mattoon tag (it froze the picture) */ return { code, load: loadLine(v), sub: d.sub, subName: sd.name, color: sty.color, ink: sty.ink, name: d.name }; }
@@ -9321,17 +9377,18 @@ function carTag(v) { const tagSty = c => (NII_SHARED.tagColors && NII_SHARED.tag
 function workHours(v) { const [a, b] = WORK_H[v.dest] || [2, 3], r = seeded(state.icSeq * 131 + (+v.num || 7) + Math.round(state.time)); return a + (b - a) * r(); }
 const CIC_HOLD_ODDS = 0.15; // now and then the box plant keeps one of the pair until the next switch day
 function nextCicMorning() { let d = dayNo() + 1; while (!cicDay(d)) d++; return (d - 1) * 86400 + 8 * 3600; }
-function startWork(v) { if (v.work) return; { const fee = switchFee(v); book('earn', fee); IND(v.dest, 'in'); IND(v.dest, 'inc', fee); toast(`Switching fee: $${fee} for ${roadOf(v)} ${v.num}`, 'good'); } if (v.spotT == null) v.spotT = state.time; const h = workHours(v); v.work = { from: state.time, until: state.time + h * 3600, what: v.dest === 'GRAIN' ? 'loading' : v.out ? 'loading' : 'unloading' };
+function startWork(v) { if (v.work) return; { const fee = switchFee(v); book('earn', fee); IND(v.dest, 'in'); IND(v.dest, 'inc', fee); toast(`Switching fee: $${fee} for ${roadOf(v)} ${v.num}`, 'good'); } if (v.spotT == null) v.spotT = state.time; const h = workHours(v); v.work = { from: state.time, until: state.time + h * 3600, what: v.dest === 'GRAIN' ? 'loading' : v.out ? 'loading' : 'unloading', hrs: h };
+  { const T = TYPES[v.type] || {}, cap = (v.cap != null ? Math.floor(v.cap) : T.cap); if (v.work.what === 'loading') { if (v.dest === 'GRAIN') { const r = seeded(+v.num + state.icSeq * 17 + Math.round(v.work.until)); v.work.target = pickLoad(v.beam ? FREIGHT.grain.filter(x => x[0] === 'Corn') : FREIGHT.grain, cap, r); } else if (v.out) v.work.target = { c: v.out.c, t: Math.min(cap, v.out.t) }; } else { const l0 = carLoad(v); if (l0) v.work.fromLoad = { c: l0.c, t: l0.t }; } }
   if (v.dest === 'CIC' && Object.values(state.veh).some(o => o !== v && o.work && o.dest === 'CIC' && !o.work.hold) && seeded(+v.num * 3 + Math.round(state.time))() < CIC_HOLD_ODDS) {
     v.work.until = nextCicMorning(); v.work.hold = true; toast(`CIC is keeping ${roadOf(v)} ${v.num} until the next switch day.`); } }
-const workLine = v => `${v.dest === 'GRAIN' ? 'Prairie Grain is loading it' : v.dest === 'HOUSE' ? `The freight agent is ${v.work.what} it` : `The customer is ${v.work.what} it`} (done about ${clockStr(v.work.until)})`;
+const workLine = v => `${v.dest === 'GRAIN' ? 'Prairie Grain is loading it' : v.dest === 'HOUSE' ? `The freight agent is ${v.work.what} it` : `The customer is ${v.work.what} it`} (${loadLine(v)}, done about ${clockStr(v.work.until)})`;
 const clockStr = t => { const h = Math.floor(t % 86400 / 3600), m = Math.floor(t / 60) % 60; return `${((h + 11) % 12) + 1}:${String(m).padStart(2, '0')} ${h < 12 ? 'AM' : 'PM'}`; };
 function doneWork(v) { // finish one car: returns a summary line
   const name = `${roadOf(v)} ${v.num}`, T = TYPES[v.type], l = carLoad(v); let pay = 0, what;
   if (v.dest === 'HOUSE') v.fhDone = true; // (customer demurrage below only counts the customer's own time on the spot: cars waiting for a full spot, or held at the customer's request, never cost the railroad) // just worked here: don't re-load it until it has left the door
   const cap = (v.cap != null ? Math.floor(v.cap) : T.cap), tare = (v.tare != null ? v.tare : T.tare);
-  if (v.dest === 'GRAIN') { const r = seeded(+v.num + state.icSeq * 17 + Math.round(v.work.until)); v.load = pickLoad(v.beam ? FREIGHT.grain.filter(x => x[0] === 'Corn') : FREIGHT.grain, cap, r); /* Nov 17: Beam cars load corn */ v.loaded = true; what = `loaded ${v.load.c} ${v.load.t}T`; }
-  else if (v.out) { v.load = { c: v.out.c, t: Math.min(cap, v.out.t) }; v.loaded = true; delete v.out; what = `loaded ${v.load.c} ${v.load.t}T`; }
+  if (v.dest === 'GRAIN') { v.load = (v.work && v.work.target) || pickLoad(v.beam ? FREIGHT.grain.filter(x => x[0] === 'Corn') : FREIGHT.grain, cap, seeded(+v.num + state.icSeq * 17 + Math.round((v.work && v.work.until) || state.time))); /* Nov 17: Beam cars load corn */ v.loaded = true; what = `loaded ${v.load.c} ${v.load.t}T`; }
+  else if (v.out || (v.work && v.work.target && v.work.what === 'loading')) { const t = (v.work && v.work.target) || { c: v.out.c, t: Math.min(cap, v.out.t) }; v.load = { c: t.c, t: Math.min(cap, t.t) }; v.loaded = true; delete v.out; what = `loaded ${v.load.c} ${v.load.t}T`; }
   else { what = l ? `unloaded ${l.c} ${l.t}T` : 'unloaded'; v.loaded = false; v.load = null; }
   if (v.loaded && roadOf(v) === 'NII') { book('earn', ECON.NII_LOADED); pay += ECON.NII_LOADED; IND(v.dest, 'inc', ECON.NII_LOADED); }
   const dm = isLease(v) ? 0 : demurrage(custFrom(v), Math.min(state.time, v.work.until), v.dest); delete v.demFrom; if (dm > 0) { book('dem', dm); pay += dm; IND(v.dest, 'inc', dm); IND(v.dest, 'dem', dm); what += `, demurrage $${dm.toFixed(2)}`; } delete v.spotT;
@@ -9359,8 +9416,9 @@ function grainMid(v) {
 function grainAdvance() {
   const s = SI.GLD, len = SEG[s].len, spout = SPOUT_D, loco = locoCons();
   const cars = Object.values(state.veh).filter(v => v && TYPES[v.type] && TYPES[v.type].kind === 'car' && (v.f && (v.f.s === s || (v.r && v.r.s === s))) && !(loco && v.cid === loco.id));
-  if (cars.length < 2) return false;
+  if (!cars.length) return false;
   if (cars.some(v => { const c = C(v.cid); return c && (locoOf(c) || Math.abs(c.v) > 0.01); })) return false;
+  if (cars.some(v => v.work && v.dest === 'GRAIN')) return false; // mw59ef158: never yank a car that is already loading, even if it is not under the spout
   const empties = cars.filter(v => v.dest === 'GRAIN' && !v.loaded && !v.work).sort((a, b) => grainMid(b) - grainMid(a));
   if (empties.some(v => Math.abs(grainMid(v) - spout) <= 3)) return false;
   const next = empties.find(v => grainMid(v) < spout - 3) || empties[0];
@@ -9377,12 +9435,36 @@ function grainAdvance() {
   toast('Prairie Grain moved the next car under the spout.');
   return true;
 }
-function grainStartSpout() {
-  for (const v of Object.values(state.veh)) {
-    if (v.work || v.dest !== 'GRAIN' || !carWhere(v).spot('GRAIN')) continue;
-    const c = C(v.cid); if (c && !locoOf(c) && Math.abs(c.v) < 0.01) startWork(v);
-  }
+function workCap(dest) {
+  if (dest === 'HOUSE') return 3;
+  if (dest === 'GRAIN') return 1;
+  const S = SPOTS[dest];
+  if (S && S.spots && S.spots.length) return S.spots.length;
+  return 1;
 }
+function workBusy(dest) {
+  let n = 0;
+  for (const o of Object.values(state.veh)) if (o && o.dest === dest && o.work) n++;
+  return n;
+}
+function startDueWork() { // mw59ef158: start work on cars anywhere on the customer's siding, but only one (or N) at a time as already modeled
+  const ready = [];
+  for (const v of Object.values(state.veh)) {
+    if (!v || v.work) continue;
+    const c = v.cid && C(v.cid);
+    if (c && (locoOf(c) || Math.abs(c.v) > 0.01)) continue;
+    if ((SPOTS[v.dest] && carWhere(v).spot(v.dest)) || (v.dest === 'HOUSE' && carWhere(v).house)) ready.push(v);
+  }
+  ready.sort(function (a, b) {
+    if (a.dest === 'GRAIN' || b.dest === 'GRAIN') {
+      if (a.dest !== b.dest) return a.dest === 'GRAIN' ? -1 : 1;
+      return Math.abs(grainMid(a) - SPOUT_D) - Math.abs(grainMid(b) - SPOUT_D);
+    }
+    return 0;
+  });
+  for (const v of ready) { if (workBusy(v.dest) < workCap(v.dest)) startWork(v); }
+}
+function grainStartSpout() { startDueWork(); }
 function grainPuller() { return grainAdvance(); }
 function finishWork(all) { // all = end of day: everything finishes. Otherwise only cars whose time is up.
   const out = [];
@@ -9436,9 +9518,11 @@ function workTick() { // a few times a game minute: start work on cars left at t
   for (const v of Object.values(state.veh)) if (v.fhDone && !carWhere(v).house) delete v.fhDone;
   for (const v of Object.values(state.veh)) if (!v.work && !v.fhDone && !carLoad(v) && (v.type === 'boxcarIC' || v.type === 'boxcar50' || v.type === 'boxcar40') && carWhere(v).house) { const c = C(v.cid); if (locoOf(c) || Math.abs(c.v) > 0.01) continue;
     if (v.dest !== 'HOUSE') { v.dest = 'HOUSE'; v.idle = false; } if (!v.out) { const cap = TYPES[v.type].cap; v.out = pickLoad(FREIGHT.houseOut, cap, seeded(+v.num + state.icSeq * 29 + Math.round(state.time))); } }
-  for (const v of Object.values(state.veh)) if (!v.work && ((SPOTS[v.dest] && carWhere(v).spot(v.dest)) || (v.dest === 'HOUSE' && carWhere(v).house))) { const c = C(v.cid); if (!locoOf(c) && Math.abs(c.v) < 0.01) startWork(v); }
+  startDueWork();
   const done = finishWork(false);
   if (done.some(d => V(d.id) && V(d.id).relK === 'GRAIN')) grainStartSpout();
+  grainAdvance();
+  grainStartSpout();
   for (const d of done) { const vv = V(d.id); toast(`${d.name}: ${d.what}. Tagged ${NII_SHARED.tagShow(vv && vv.dest ? vv.dest : 'IC-INT')}.`); }
   if (done.length) { syncTasks(); save(); }
 }
@@ -9501,7 +9585,7 @@ function wbCard(v) {
 }
 function showWaybill(id, go) { const v = V(id), loco = TYPES[v.type] && TYPES[v.type].kind === 'loco', mine = loco && myEngineId() === v.id;
   const head = loco ? `<h2>${roadOf(v)} ${v.num}</h2>${wbCard(v).replace(' (caboose)', '')}<p style="font-size:13px">${mine ? '<b>This is your engine.</b>' : 'Tap Make this my engine to run this unit.'}</p>`
-    : `<h2>Waybill: ${roadOf(v)} ${v.num}</h2>${wbCard(v)}<p style="font-size:13px">${v.wb && v.wb.loaded ? 'Load' : 'Empty'} · ${carDest(v) === 'IC-INT' ? '<b>Ready for ICG</b>: put it on ICG Interchange 1 or 2.' : carDest(v) === 'NW-INT' ? '<b>Ready for N&amp;W</b>: take it to the N&amp;W Interchange at Neoga.' : carDest(v) === 'PC-INT' ? '<b>Ready for PC</b>: take it to the PC Interchange at Effingham.' : 'Tag: ' + esc(NII_SHARED.tagShow(carDest(v) || '-'))}${v.work ? ' · ' + workLine(v) : ''}</p>`;
+    : `<h2>Waybill: ${roadOf(v)} ${v.num}</h2>${wbCard(v)}<p style="font-size:13px">${loadLine(v) || (v.wb && v.wb.loaded ? 'Load' : 'Empty')} · ${carDest(v) === 'IC-INT' ? '<b>Ready for ICG</b>: put it on ICG Interchange 1 or 2.' : carDest(v) === 'NW-INT' ? '<b>Ready for N&amp;W</b>: take it to the N&amp;W Interchange at Neoga.' : carDest(v) === 'PC-INT' ? '<b>Ready for PC</b>: take it to the PC Interchange at Effingham.' : 'Tag: ' + esc(NII_SHARED.tagShow(carDest(v) || '-'))}${v.work ? ' · ' + workLine(v) : ''}</p>`;
   showModal(head + `
   <div class="btns">${loco && !mine ? `<button data-act="makeEngine" data-id="${v.id}">Make this my engine</button>` : ''}${mine ? `<button data-act="giveUpEngine" data-id="${v.id}">Give up engine</button>` : ''}${go && !loco ? '<button data-act="tapGo">Move engine here</button>' : ''}${loco ? '' : '<button data-act="waybills" class="alt">All waybills</button>'}<button data-act="close" class="alt">Back to game</button></div>`); }
 function showWaybills() { const isIx = d => /^(IC-INT|NW-INT|PC-INT)$/.test(d || ''); const vs = Object.values(state.veh).filter(v => TYPES[v.type].cap).sort((a, b) => (isIx(carDest(a)) ? 0 : 1) - (isIx(carDest(b)) ? 0 : 1) || roadOf(a).localeCompare(roadOf(b)));
