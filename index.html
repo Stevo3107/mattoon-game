@@ -127,21 +127,33 @@ body.tapmode #drive{display:none}body.tapmode #tap{display:flex}
 }
 .pay{font-size:26px;font-weight:800;color:#17733a}
 @media (orientation:landscape) and (max-height:620px){
-  .gauge em{min-width:0;font-size:10.5px}.gauge span{width:auto}.bar{min-width:22px}#speedo{padding-left:6px;padding-right:6px;min-width:70px}#speedo b{font-size:21px}
-  #app{grid-template-columns:1fr 300px;grid-template-rows:auto auto 1fr;grid-template-areas:"top top" "scene job" "scene panel"}
-  #panel{border-left:1px solid #c9c0ad;border-top:0}
-  #jobbar{font-size:12.5px;padding:4px 8px;border-left:1px solid #c9c0ad}
-  .seg button,.thr button,.act,#drawerBtn{height:42px}
-  #speedo{height:42px}.seg.mode button{width:52px}
+  .gauge em{min-width:0;font-size:10.5px}.gauge span{width:auto}.bar{min-width:22px}#speedo{padding-left:6px;padding-right:6px;min-width:64px}#speedo b{font-size:20px}
+  .seg button,.thr button,.act,#drawerBtn{height:36px}
+  #speedo{height:36px}.seg.mode button{width:48px;font-size:12px}
   #drive{grid-template-columns:138px 1fr 62px;grid-template-areas:"rev thr thr" "brk brk sand";gap:2px 8px}
   .g-rev .seg button{width:auto}.g-sand .act{font-size:13px;padding:0 2px}
-  .row.top{gap:4px}#drawerBtn{width:32px}body.drawer #controls{display:none}
-  .seg.mode button{width:42px;font-size:12px}.thr button{min-width:40px}
+  .row.top{gap:6px}#drawerBtn{width:32px}
+  .thr button{min-width:40px}
   .grp>small{font-size:10px}
-  #tap{flex-direction:column;align-items:stretch}#tap .big{width:auto}
-  body.drawer #app{grid-template-columns:minmax(0,1fr) 300px;grid-template-rows:auto 1fr auto;grid-template-areas:"top top" "scene scene" "job panel"}
-  body.drawer #panel{border-top:1px solid #c9c0ad;border-left:1px solid #c9c0ad;padding:4px 8px;overflow:hidden;gap:0;height:50px;min-height:0}
-  body.drawer #jobbar{border-left:0;border-bottom:0;border-top:1px solid #c9c0ad;display:flex;align-items:center;gap:8px;min-width:0;height:50px;padding:0 10px;overflow:hidden;line-height:1.2}
+  #app{grid-template-columns:100%;grid-template-rows:auto minmax(0,1fr) auto auto;grid-template-areas:"top" "scene" "job" "panel"}
+  #jobbar{font-size:12px;padding:3px 8px;border-left:0;border-bottom:0;border-top:1px solid #c9c0ad;display:flex;align-items:center;gap:8px;min-width:0;line-height:1.2;overflow:hidden}
+  #jobText,#jobStatus{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0;margin:0}
+  #jobText{flex:1 1 auto}#jobStatus{flex:0 1 auto;max-width:46%}
+  #warn{display:none}
+  #panel{border-left:0;border-top:1px solid #c9c0ad;padding:3px 8px 4px;gap:4px;overflow:hidden;flex-direction:row;flex-wrap:wrap;align-items:center}
+  #panel>.row.top{flex:1 1 auto;min-width:0}
+  #controls{display:contents}
+  #drive{flex:1 1 100%;display:none}
+  body.drawer:not(.tapmode) #drive{display:grid}
+  body.drawer #controls{display:contents}
+  #tap{flex-direction:row;align-items:center;gap:6px;flex:1 1 auto;min-width:0}
+  #tap p{margin:0;font-size:11px;line-height:1.2;flex:1;min-width:0;overflow:hidden;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical}
+  #tap .big{flex:none;width:88px;height:36px;font-size:16px}
+  #actions{flex:0 1 auto;gap:6px;flex-wrap:nowrap}
+  .act{flex:0 1 auto;min-width:72px;height:36px;font-size:14px}
+  body.drawer #app{grid-template-columns:100%;grid-template-rows:auto minmax(0,1fr) auto auto;grid-template-areas:"top" "scene" "job" "panel"}
+  body.drawer #panel{border-top:1px solid #c9c0ad;border-left:0;padding:3px 8px 4px;overflow:hidden;gap:4px;height:auto;min-height:0}
+  body.drawer #jobbar{border-left:0;border-bottom:0;border-top:1px solid #c9c0ad;display:flex;align-items:center;gap:8px;min-width:0;height:auto;padding:3px 8px;overflow:hidden;line-height:1.2}
   body.drawer #jobText,body.drawer #jobStatus{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0;margin:0}
   body.drawer #jobText{flex:1 1 auto}body.drawer #jobStatus{flex:0 1 auto;max-width:46%}
   body.drawer #warn{display:none}
@@ -158,6 +170,37 @@ body.tapmode #drive{display:none}body.tapmode #tap{display:flex}
 #modal ul.tasks{list-style:none;padding:0;margin:0 0 6px}
 #modal li.task{display:flex;gap:8px;align-items:flex-start;padding:8px 6px;border-bottom:1px solid #e4dfd3;font-size:14px;cursor:pointer}
 #modal li.task.done{opacity:.55;cursor:default}
+
+/* mw164: Kick planner fits phone landscape and portrait. Internal scroll, wrapping selects, compact intro on short screens. */
+#modal:has([data-kk="run"]){display:flex;flex-direction:column;max-width:min(560px,96vw);width:100%;max-height:min(92vh,calc(100dvh - 16px));min-height:0;overflow:hidden;padding:12px 14px 10px}
+#modal:has([data-kk="run"]) h2{flex:none;margin:0 0 6px}
+#modal:has([data-kk="run"]) .kintro{flex:none;margin:0 0 6px}
+#modal:has([data-kk="run"]) .kintro-short{display:none}
+#modal:has([data-kk="run"]) .klist{flex:1 1 auto;min-height:0;overflow:auto;-webkit-overflow-scrolling:touch;padding-left:18px;margin:4px 0}
+#modal:has([data-kk="run"]) .klist li{margin:4px 0;overflow-wrap:anywhere}
+#modal:has([data-kk="run"]) .kadd{flex:none;display:flex;flex-wrap:wrap;gap:6px;align-items:center;font-size:13px;margin:4px 0 0}
+#modal:has([data-kk="run"]) .kadd select,#modal:has([data-kk="run"]) .kadd button{max-width:100%;min-width:0}
+#modal:has([data-kk="run"]) .kadd #kCut{flex:2 1 18em}
+#modal:has([data-kk="run"]) .kadd #kTrk{flex:1 1 10em}
+#modal:has([data-kk="run"]) .kadd #kMph{flex:0 1 8em}
+#modal:has([data-kk="run"]) .kadd button{flex:0 0 auto}
+#modal:has([data-kk="run"]) .kadd b{flex:none}
+#modal:has([data-kk="run"]) .kmsg,#modal:has([data-kk="run"]) .krun{flex:none;margin:4px 0}
+#modal:has([data-kk="run"]) .btns{flex:none;margin-top:8px}
+@media (max-height:500px){
+  #modal:has([data-kk="run"]){max-width:min(720px,96vw);max-height:calc(100dvh - 12px);padding:8px 10px 6px}
+  #modal:has([data-kk="run"]) .kintro-long{display:none}
+  #modal:has([data-kk="run"]) .kintro-short{display:block;font-size:12px;line-height:1.3;margin:0 0 4px}
+  #modal:has([data-kk="run"]) h2{font-size:18px;margin:0 0 4px}
+  #modal:has([data-kk="run"]) .btns{margin-top:6px;gap:6px}
+  #modal:has([data-kk="run"]) .btns button{height:40px;min-width:80px;font-size:15px}
+  #modal:has([data-kk="run"]) .klist{margin:2px 0;font-size:13px}
+}
+@media (max-width:430px){
+  #modal:has([data-kk="run"]){max-width:100%;padding:12px 10px 10px}
+  #modal:has([data-kk="run"]) .kadd select,#modal:has([data-kk="run"]) .kadd button{flex:1 1 100%}
+  #modal:has([data-kk="run"]) .btns button{min-width:0}
+}
 #modal li.task.sel{background:#fff6d6}
 #modal li.task .tt{flex:1}
 #modal li.task .tr{font-size:12px;color:#17733a;font-weight:700;white-space:nowrap}
@@ -309,7 +352,7 @@ body.visit header{visibility:hidden}
   </div>
 </div>
 <div id="modalBg"><div id="modal"></div></div>
-<script>window.NII_BUILD = "mw59ef163";</script>
+<script>window.NII_BUILD = "mw59ef164";</script>
 <script>// ---------------------------------------------------------------- NI&I town loader (Oct 30): shared core + one town at a time.
 // index.html shows the loading screen, loads core.js (engine + shared art), then the current town's pack from towns/.
 // Moving to another town saves, shows the travel screen and reloads the page, so the last town's art is fully released.
