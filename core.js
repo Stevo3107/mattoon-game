@@ -78,6 +78,16 @@ window.NII_SHARED = (() => {
   // with the subdivision key at the bottom. hs: [{ id, x0, x1, y0, depth, t: { code, load, sub, color, ink } }]. Returns the tags drawn (tappable).
   const SUBDIVS = { MAT: { name: 'Mattoon', color: '#b3261e', ink: '#ffffff' }, NEO: { name: 'Neoga', color: '#b3261e' /* Nov 4 (Stephen): Mattoon's red; was #1f5fa8 */, ink: '#ffffff' }, EFF: { name: 'Effingham', color: '#b3261e', ink: '#ffffff' } };
   const TAG_FONT = '800 12.5px -apple-system,Segoe UI,Roboto,Arial', TAG_FONT2 = '700 11.5px -apple-system,Segoe UI,Roboto,Arial', TAG_H1 = 19, TAG_H2 = 32;
+  const TAG_W = 132, TAG_FS = 12.5, TAG_FS2 = 11.5, TAG_FS_MIN = 7, TAG_TEXT_MIN_W = 36, TAG_TEXT_OUT_W = 42, TAG_GAP = 4, TAG_HYST = 8, TAG_STRIP_H = 8; // mw59ef160: width is min(TAG_W, car screen length); font and height scale with width, but never below 7 px
+  let TAG_STATE = Object.create(null);
+  function tagFit(g, text, maxW) {
+    if (!text) return '';
+    if (g.measureText(text).width <= maxW) return text;
+    const ell = '…'; let lo = 0, hi = text.length;
+    while (lo < hi) { const mid = (lo + hi + 1) >> 1; if (g.measureText(text.slice(0, mid) + ell).width <= maxW) lo = mid; else hi = mid - 1; }
+    return lo > 0 ? text.slice(0, lo) + ell : ell;
+  }
+  function tagFont(weight, px) { return weight + ' ' + px + 'px -apple-system,Segoe UI,Roboto,Arial'; }
   // Nov 17 (Stephen: Effingham cars in the Mattoon yard read 'EF' + the product, not the customer): every town's customers by tag code, so a car
   // shows its customer's name in any town (each town pack only knows its own). [tag text or null = keep the code, consignee name, town]. Saves keep the codes.
   const CUST = { 'EF GRAIN': ['ILLINI GRAIN CORP', 'Illini Grain Corp', 'Effingham, IL'], 'EF PROPANE': ['CROSSROADS PROPANE', 'Crossroads Propane', 'Effingham, IL'],
@@ -104,27 +114,82 @@ window.NII_SHARED = (() => {
     return { color: sd.color, ink: sd.ink };
   }
   function drawTags(g, hs, VW, VH, keyX) {
-    const placed = []; hs = hs.slice().sort((a, b) => a.depth - b.depth);
-    g.font = TAG_FONT; g.textAlign = 'center'; g.textBaseline = 'middle';
+    // mw59ef160 (Stephen): tags had been jumping because (1) width came from measureText, so live tons
+    // resized them every few minutes, and (2) a per-frame depth sort + greedy overlap push restacked
+    // them whenever zoom, a close depth tie, or a width change shuffled the order. Layout is anchored
+    // to each car's screen midpoint, with a stable stack offset and hysteresis. Width is min(132 px,
+    // the car's on-screen length). Font and height scale with that width so the destination and load
+    // lines stay visible when zoomed out. The name font never goes below 7 px; if the tag would be
+    // narrower than 36 px, a colour strip is kept as a last resort (text hidden).
+    const placed = [], rows = [], seen = Object.create(null);
+    g.textAlign = 'center'; g.textBaseline = 'middle';
+    const scMin = TAG_FS_MIN / TAG_FS;
     for (const h of hs) {
-      const t = h.t, sty = (t.cls === 'caboose' && t.color) ? { color: t.color, ink: t.ink || '#f4f1ea' } : tagColors(t.code), TAG_H = t.load ? TAG_H2 : TAG_H1, mid = (h.x0 + h.x1) / 2, tc = tagShow(t.code);
-      g.font = TAG_FONT2; const w2 = t.load ? g.measureText(t.load).width : 0; g.font = TAG_FONT; const w = Math.ceil(Math.max(g.measureText(tc).width, w2)) + 12;
-      if (h.x1 < 0 || h.x0 > VW) continue;
-      const cx = Math.max(w / 2 + 4, Math.min(VW - 54 - w / 2, mid));
-      let y = h.y0 - 6 - TAG_H;
-      for (let pass = 0; pass < 6; pass++) { const hit = placed.find(r => cx - w / 2 < r.x + r.w + 3 && cx + w / 2 > r.x - 3 && y < r.y + r.h + 3 && y + TAG_H > r.y - 3); if (!hit) break; y = hit.y - TAG_H - 4; }
-      const x = cx - w / 2, px = Math.max(x + 6, Math.min(x + w - 6, mid));
-      g.globalAlpha = 1;
-      g.beginPath(); g.moveTo(px - 5, y + TAG_H - 0.5); g.lineTo(px + 5, y + TAG_H - 0.5); g.lineTo(px, y + TAG_H + 5); g.closePath(); g.fillStyle = sty.color; g.fill(); g.strokeStyle = '#ffffff'; g.lineWidth = 1.5; g.stroke();
-      g.beginPath(); if (g.roundRect) g.roundRect(x, y, w, TAG_H, 5); else g.rect(x, y, w, TAG_H);
-      g.fillStyle = sty.color; g.fill(); g.lineWidth = 1.5; g.strokeStyle = '#ffffff'; g.stroke();
-      g.fillStyle = sty.color; g.fillRect(px - 3.5, y + TAG_H - 2, 7, 2.5);
-      g.fillStyle = sty.ink;
-      if (t.load) { g.fillText(tc, cx, y + 9.5); g.fillStyle = (sty.ink || '#fff').toLowerCase() === '#ffffff' ? 'rgba(255,255,255,.55)' : 'rgba(0,0,0,.28)'; g.fillRect(x + 5, y + 17.5, w - 10, 1); g.fillStyle = sty.ink; g.font = TAG_FONT2; g.fillText(t.load, cx, y + 24.5); g.font = TAG_FONT; }
-      else g.fillText(tc, cx, y + TAG_H / 2 + 0.5);
-      placed.push({ id: h.id, code: t.code, load: t.load, color: sty.color, sub: t.sub, x, y, w, h: TAG_H, cx });
+      if (!h || h.x1 < 0 || h.x0 > VW) continue;
+      const t = h.t; if (!t) continue;
+      const sty = (t.cls === 'caboose' && t.color) ? { color: t.color, ink: t.ink || '#f4f1ea' } : tagColors(t.code);
+      const mid = (h.x0 + h.x1) / 2, carW = Math.max(0, h.x1 - h.x0), st = TAG_STATE[h.id] || {};
+      let strip = !!st.strip;
+      if (strip) { if (carW >= TAG_TEXT_OUT_W) strip = false; }
+      else if (carW < TAG_TEXT_MIN_W) strip = true;
+      const two = !strip && !!t.load;
+      const w = Math.min(TAG_W, Math.max(0, carW - 8)), sc = strip ? 1 : Math.max(w / TAG_W, scMin);
+      const TAG_H = strip ? TAG_STRIP_H : (two ? TAG_H2 : TAG_H1) * sc;
+      const prefY = h.y0 - (strip ? 3 : 6 * sc) - TAG_H;
+      rows.push({ id: h.id, t, sty, mid, cx: mid, carW, strip, two, TAG_H, w, sc, prefY, st, fs: TAG_FS * sc, fs2: TAG_FS2 * sc });
+      seen[h.id] = 1;
     }
-    g.textBaseline = 'alphabetic';
+    for (const id of Object.keys(TAG_STATE)) if (!seen[id]) delete TAG_STATE[id];
+    rows.sort((a, b) => (a.mid - b.mid) || String(a.id).localeCompare(String(b.id)));
+    const xHit = (a, b, pad) => Math.abs(a.cx - b.cx) < (a.w + b.w) / 2 + pad;
+    const yHit = (y, h, p, pad) => y < p.y + p.h + pad && y + h > p.y - pad;
+    for (const r of rows) {
+      const gap = Math.max(2, TAG_GAP * (r.strip ? 1 : r.sc));
+      const pad = r.strip ? 3 : Math.max(2, 3 * r.sc);
+      let minOff = 0;
+      for (let pass = 0; pass < 8; pass++) {
+        const y = r.prefY - minOff;
+        const hit = placed.find(p => r.strip === !!p.strip && xHit(r, p, pad) && yHit(y, r.TAG_H, p, gap));
+        if (!hit) break;
+        minOff = r.prefY - (hit.y - r.TAG_H - gap);
+        if (minOff < 0) minOff = 0;
+      }
+      let off = minOff;
+      const prevOff = (r.st.strip === r.strip && r.st.off != null) ? r.st.off : null;
+      if (prevOff != null && prevOff >= minOff) {
+        if (prevOff <= minOff + TAG_HYST) off = prevOff;
+        else if (minOff === 0) off = placed.some(p => r.strip === !!p.strip && xHit(r, p, pad + TAG_HYST)) ? prevOff : 0;
+        else off = minOff;
+      }
+      const y = r.prefY - off, x = r.cx - r.w / 2, px = Math.max(x + 4 * (r.strip ? 1 : r.sc), Math.min(x + r.w - 4 * (r.strip ? 1 : r.sc), r.mid));
+      TAG_STATE[r.id] = { strip: r.strip, off };
+      const rec = { id: r.id, code: r.t.code, load: r.t.load, color: r.sty.color, sub: r.t.sub, x, y, w: r.w, h: r.TAG_H, cx: r.cx, strip: r.strip, chip: r.strip, fs: r.fs };
+      placed.push(rec);
+      g.globalAlpha = 1;
+      g.fillStyle = r.sty.color; g.strokeStyle = '#ffffff'; g.lineWidth = r.strip ? 1.25 : Math.max(1, 1.5 * r.sc);
+      const rad = r.strip ? 2 : Math.max(2, 5 * r.sc), tip = r.strip ? 3 : 5 * r.sc, half = r.strip ? 3 : 5 * r.sc;
+      if (r.strip) {
+        g.beginPath(); if (g.roundRect) g.roundRect(x, y, r.w, r.TAG_H, rad); else g.rect(x, y, r.w, r.TAG_H);
+        g.fill(); g.stroke();
+        g.beginPath(); g.moveTo(px - half, y + r.TAG_H - 0.5); g.lineTo(px + half, y + r.TAG_H - 0.5); g.lineTo(px, y + r.TAG_H + tip); g.closePath(); g.fill(); g.stroke();
+        continue;
+      }
+      g.beginPath(); g.moveTo(px - half, y + r.TAG_H - 0.5); g.lineTo(px + half, y + r.TAG_H - 0.5); g.lineTo(px, y + r.TAG_H + tip); g.closePath(); g.fill(); g.stroke();
+      g.beginPath(); if (g.roundRect) g.roundRect(x, y, r.w, r.TAG_H, rad); else g.rect(x, y, r.w, r.TAG_H);
+      g.fill(); g.stroke();
+      const sc = r.sc;
+      g.fillStyle = r.sty.color; g.fillRect(px - 3.5 * sc, y + r.TAG_H - 2 * sc, 7 * sc, 2.5 * sc);
+      g.font = tagFont('800', r.fs);
+      const maxW = Math.max(4, r.w - 12 * sc), tc = tagFit(g, tagShow(r.t.code), maxW);
+      g.fillStyle = r.sty.ink;
+      if (r.two) {
+        g.fillText(tc, r.cx, y + 9.5 * sc);
+        g.fillStyle = (r.sty.ink || '#fff').toLowerCase() === '#ffffff' ? 'rgba(255,255,255,.55)' : 'rgba(0,0,0,.28)';
+        g.fillRect(x + 5 * sc, y + 17.5 * sc, r.w - 10 * sc, Math.max(1, sc));
+        g.fillStyle = r.sty.ink; g.font = tagFont('700', r.fs2); g.fillText(tagFit(g, r.t.load, maxW), r.cx, y + 24.5 * sc);
+      } else g.fillText(tc, r.cx, y + r.TAG_H / 2 + 0.5 * sc);
+    }
+    g.font = TAG_FONT; g.textBaseline = 'alphabetic';
     const subs = [...new Set(placed.map(r => r.sub))].filter(s => SUBDIVS[s]);
     if (subs.length) { g.font = '700 11.5px -apple-system,Segoe UI,Roboto,Arial'; g.textAlign = 'left'; let x = keyX != null ? keyX : 104; const y = VH - 24;
       const txt = subs.map(s => [s, SUBDIVS[s].name + ' Sub']), w = txt.reduce((a, [, n]) => a + g.measureText(n).width + 22, 8);
@@ -1448,7 +1513,470 @@ window.NII_SHARED = (() => {
     const L = +v.L; return (L > 0 && Number.isFinite(L)) ? L : 50;
   }
   function syncCarLen(v) { if (!v) return false; const L = carLen(v); if (v.L === L) return false; v.L = L; return true; }
-  return { ART_L, carLen, syncCarLen, tagShow, tagColors, CUST, repairRoute, ROUTE_DIRECT, ROAD_ROUTE, normRoad, TOWN_IX, setPlacePicker, ownerRoad, farRoadOf, routeMain, routeAlt, pickRoute, routeRelease, nwPickup, nwMsg, NW_REP_CUT, NW_WRONG_FEE, numSeries, seriesOf, seriesKind, inSeries, seriesBlocks, healNumSeries, firstFreeNum, collectVehs, carRoad, usedNums, freeNum, PS1, NG, ngRng, ngRelease, ngRoll, ngAway, CABOOSE_RULE, cabOK, CABOOSE_TOAST, hopperArt, BLUE_FLAG, SPOT_REP, HOUSE_DOOR_FLAGS, blueFlags, wbCard, wbStamp, STOP_DEC, AP_MOVES, AP, PLAN, apVdes, apAccel, PICK, standHitR, audioOn, sfx, SUBDIVS, drawTags, tagLoad, liveLoad, liveLoadLine, workFrac, workKind, ECON, STORAGE_DAY, PHY, FUEL_CAP, TRUCK_GAL, TRUCK_COST, isLease, switchFee, hireRate, hireSpecOf, hireLine, demurrage, crewFuel, driveStep, consume, fuelGph, RESTART_HTML, VIEW_CARS, LPG_ART, GON_ART, PS2_ART, CF_ART, CF_GRAIN_ART, PS2K_GRAIN_ART, PS2K_GRAIN_SHARE, beamFree, LIME_ART, CF_GRAIN_SHARE, OWNER_VIA, ownerVia, biasVia, isNii, isCaboose, isLocoUnit, isRevenueFreight, cabooseMarks, cabooseTag, CABOOSE_TAG, markCaboose, healNonRevenue, openVias, openTowns, viaToDest, destToVia, townOfCustomer, townOfIx, haulMiles, HAUL_MILES, freightPay, roadToVia, pickNiiOutbound, flipVia, emptyNiiDest, parkNiiEmpty, migrateNiiEmpties, stampRelease, niiGoAway, niiKind, niiKindFits, NII_REQ_CUST, niiEligibleCustomers, niiPickOutLoad, isIdleNiiEmpty, collectIdleNii, assignNiiRequest, runNiiRequests, isPropaneDest, isIfsDest, isLpgTank, isOtherTank, carDestOk, pickViewCar, isScrapDest, isGon, isGlassDest, isGrainDest, isPs2, isCf, isCf2, cfGrainOk, GLASS_MOVES, pickGlassMove, pickGrainCar, SAND_ART, ACF_2BAY_ART, SODA_OUTSTANDING_CAP, isSodaAshCar, sodaOutstandingCount, LIME_OUTSTANDING_CAP, isLimeCar, limeOutstandingCount, BURGESS_LUMBER, BURGESS_MATERIALS, BURGESS_SHIPPER_GAP, pickBurgessMove, stencilOf, stencilTareT, stencilCapT, applyStencil, clampLoadToStencil, GLASS_SHIPPERS, SODA_GREEN_RIVER, SODA_SP, SODA_OTHER, BOTTLE_CONSIGNEES, pickGlassShipper, pickBottleConsignee, EF_WEEK, efWeekPlan, efSeason, BEAM, beamFleet, blockTogether, isBeamArt, isBeamMeta, scrapKindOf, scrapLoadOf, scrapOverlayKey, withScrapLoad, prefetchScrapLoads, armScrapGon, prepareScrapGons, efRoll, EF };
+  // ---- mw59ef161 KICKING (Stephen, CC-26). Pure physics + rules shared by every town and by the hired crews (crews.js calls these off-screen).
+  // Units on the API: speeds in mph, distances in feet, weights in tons. Nothing here touches the game state (no side effects) except kick.emit().
+  const KICK = {
+    GOOD_MPH: 4,             // the speed a good kick couples at (planner default)
+    HARD_MPH: 6,             // impact above this (scaled by tonnage) is 'hard'
+    DAMAGE_MPH: 8.5,         // impact above this (scaled by tonnage) is 'damage'
+    REF_TONS: 80,            // impact thresholds are for an 80-ton cut; heavier cuts hit harder (thresholds x sqrt(REF/tons), clamped)
+    TON_SCALE_MIN: 0.75, TON_SCALE_MAX: 1.25,
+    MPH_MIN: 2, MPH_MAX: 8,  // planner speed range
+    ROLL_A: 1.3,             // rolling resistance, lb per ton (Davis A) ...
+    ROLL_AXLE: 29,           // ... + 29 lb per axle (so empties drag more per ton) ...
+    ROLL_B: 0.045,           // ... + 0.045 lb/ton per mph ...
+    ROLL_YARD: 2.5,          // ... + yard track, journals, switches
+    GRADE_LB_PER_PCT: 20,    // lb/ton per 1% grade (uphill +, downhill -)
+    CURVE_LB_PER_DEG: 0.8,   // lb/ton per degree of curve
+    START_LB: 6,             // a stopped cut on a grade doesn't start rolling until the grade beats this (lb/ton)
+    STOP_MPH: 0.05,          // below this the cut has stopped
+    AXLES_PER_CAR: 4,
+    HAZMAT_LOADED_MAX: 0,    // Stephen 9:02 AM (1975 rule): no LOADED hazmat tank car (LPG/propane, NH3, other placarded loads) in a kicked cut. Empties are fine.
+    HAZMAT_RX: /propane|\blpg\b|butane|anhydrous|ammonia|\bnh3\b|chlorine|sulfuric|\bacid\b|caustic|gasoline|benzene|methanol|ethylene|vinyl|explosive|hazmat|placard/i,
+    LOADED_FLAT_GON_OK: false, // Stephen: no kicking loaded flats or gondolas
+    STEEP_GRADE_PCT: 1.0,    // a track at or above this grade is no-kick (no town has any grade data yet: all track is level)
+    GRADES: { mattoon: {}, neoga: {}, effingham: {} }, // per-track grade in %, + = rising toward the track's 'b' end (increasing distance); none yet. >= STEEP_GRADE_PCT is no-kick
+    TARGETS: {               // mw163: the tracks each town's Kick planner offers (data only; the planner is the same code everywhere)
+      mattoon: ['Y1', 'Y2', 'Y3', 'Y4', 'Y5', 'Y6', 'ICI', 'ICO', 'ICK', 'ICT', 'ENG', 'CB'],
+      neoga: ['NWI', 'RA'],
+      effingham: ['Y1', 'Y2', 'Y3', 'Y4', 'IX1', 'IX2', 'CB']
+    },
+    LABELS: {                // display names where the town's own track name is not the one to show (data only)
+      mattoon: { Y1: 'Yard 1', Y2: 'Yard 2', Y3: 'Yard 3', Y4: 'Yard 4', Y5: 'Yard 5', Y6: 'Yard 6', ENG: 'Engine track', CB: 'Caboose track', HSE: 'House track', ICI: 'ICG Inbound', ICO: 'ICG Outbound', ICK: 'ICG track ICK', ICT: 'ICG track ICT', ICL: 'ICG lead' },
+      neoga: {}, effingham: {}
+    },
+    END_NAMES: { mattoon: ['north', 'south'], neoga: ['north', 'south'], effingham: ['left', 'right'] }, // names for the lower-x / higher-x end of the train in the planner
+    NO_KICK: {               // customer spurs (and their leads) per town
+      mattoon: ['CIC', 'IFS', 'IRA', 'GL', 'GLD', 'GRA', 'GT', 'HSE'],
+      neoga: ['HT', 'FL'],
+      effingham: ['GLW', 'GLD', 'GLE', 'HTW', 'HT', 'BL', 'B1W', 'B2W', 'B1', 'B2', 'IMW', 'IM', 'PRW', 'PR', 'GS', 'GSP', 'GSC', 'GL', 'GLP', 'GLC', 'GA', 'GAP', 'GAC', 'GWB', 'GW']
+    },
+    RUNTHROUGH_DERAIL_MPH: 4, // running through a switch lined against the cut: at or under this the points are forced (damage), over it the lead truck derails
+    FOUL_HARD_MPH: 1,        // sideswiping a car that fouls the switch: under this it's 'hard', over it 'damage'
+    PUSH_MPH: 2,             // the pin is lifted on a kicked cut: an engine that catches it at or under this just pushes it (no coupling)
+    RELEASE_FT: 50,          // tap planner: the crew pulls the pin this far before the target track's switch
+    ACCEL_FTS2: 1.0,         // tap planner: shove acceleration to kick speed (ft/s per s)
+    FEES: { hard: [30, 2], damage: [120, 5], runthrough: [40, 2], derail: [150, 8], foul: [80, 4] } // [$, rep] per kick event class
+  };
+  const K_G = 32.2, K_FTS = 5280 / 3600;
+  const kTons = v => +(v && (v.wt || v.tons)) || 30;
+  function kLoaded(v) { if (!v) return false; if (v.loaded === true) return true; const l = settledLoad(v); if (l && (l.t == null || l.t > 0) && !(v.loaded === false && !v.load)) return true; return false; }
+  function kHazLoaded(v) {
+    if (!kLoaded(v)) return false;
+    if (v.hazmat === true || v.placard || v.placarded === true) return true;
+    if (isLpgTank(v)) return true;                                  // propane / LPG tank, placarded when loaded
+    const com = ((v.load && v.load.c) || '') + ' ' + (v.commodity || '');
+    if (KICK.HAZMAT_RX.test(com)) return true;
+    if (String(v.dest || '') === 'IFS NH3' && (v.type === 'tank' || isOtherTank(v))) return true; // anhydrous ammonia tank in to Illini Farm Supply
+    return false;
+  }
+  function kFlatGon(v) { if (!v) return false; if (isGon(v)) return 'gondola'; const s = (v.type || '') + ' ' + (v.art || '') + ' ' + (v.kind || '');
+    if (/flat|centerbeam|bulkhead/i.test(s) || (v.art && isBeamArt(v.art)) || v.beam) return 'flat car'; return false; }
+  const kIsLoco = v => !!(v && (v.type === 'gp9' || v.kind === 'loco' || /^(gp|sw|rs|loco)/i.test(v.type || '') || (typeof isLocoUnit === 'function' && isLocoUnit(v))));
+  function kName(v) { return (v && ((v.road || '') + ' ' + (v.num || v.id || '')).trim()) || 'a car'; }
+  // canKick(cut): cut = array of car objects (or { veh: [...] }). -> { ok, reason, code, carId, hazmat }
+  function canKick(cut) {
+    const cars = Array.isArray(cut) ? cut : (cut && Array.isArray(cut.veh) ? cut.veh : []);
+    if (!cars.length) return { ok: false, code: 'empty', reason: 'No cars in the cut.' };
+    let haz = 0, hazCar = null;
+    for (const v of cars) {
+      if (!v || typeof v !== 'object') continue;
+      if (kIsLoco(v)) return { ok: false, code: 'loco', reason: 'An engine can\'t be kicked. Pull the pin between the engine and the cars.', carId: v.id };
+      const fg = kFlatGon(v); if (fg && kLoaded(v) && !KICK.LOADED_FLAT_GON_OK) return { ok: false, code: 'flatgon', reason: `No kicking: ${kName(v)} is a loaded ${fg}. Shove it.`, carId: v.id };
+      if (kHazLoaded(v)) { haz++; hazCar = hazCar || v; }
+    }
+    if (haz > KICK.HAZMAT_LOADED_MAX) return { ok: false, code: 'hazmat', hazmat: haz, carId: hazCar.id, reason: `No kicking: ${kName(hazCar)} is a loaded hazmat tank car${haz > 1 ? ` (${haz} in the cut)` : ''}. Loaded hazmat cars must be shoved and coupled, never kicked.` };
+    return { ok: true, code: 'ok', reason: '', hazmat: haz };
+  }
+  function kTown(town) { if (town) return town; try { const e = window.NII && NII.env && NII.env(); if (e && e.town) return e.town; } catch (e) { } return null; }
+  // trackKickInfo(trackId, town?) -> { ok, reason, code, grade }. Without a town every town's list is checked (no id is a customer track in one town and a kick track in another).
+  function trackKickInfo(trackId, town) {
+    const id = String(trackId || ''), towns = town ? [town] : Object.keys(KICK.NO_KICK);
+    for (const t of towns) { if ((KICK.NO_KICK[t] || []).includes(id)) return { ok: false, code: 'customer', reason: `No kicking onto ${id}: it's a customer track. Shove the cars in.` };
+      const g = (KICK.GRADES[t] || {})[id]; if (g != null && Math.abs(g) >= KICK.STEEP_GRADE_PCT) return { ok: false, code: 'grade', grade: g, reason: `No kicking on ${id}: ${Math.abs(g)}% grade is too steep.` }; }
+    return { ok: true, code: 'ok', reason: '' };
+  }
+  const trackKickable = (trackId, town) => trackKickInfo(trackId, town).ok;
+  function noKickTracks(town) { const out = []; for (const t of (town ? [town] : Object.keys(KICK.NO_KICK))) { for (const id of KICK.NO_KICK[t] || []) out.push({ town: t, track: id, why: 'customer' }); for (const [id, g] of Object.entries(KICK.GRADES[t] || {})) if (Math.abs(g) >= KICK.STEEP_GRADE_PCT) out.push({ town: t, track: id, why: 'grade', grade: g }); } return out; }
+  // impactClass(mph, tons): tons = the moving cut's weight (pass the two cuts' reduced mass m1*m2/(m1+m2) if you have it). -> 'ok' | 'hard' | 'damage'
+  function impactScale(tons) { const t = Math.max(1, +tons || KICK.REF_TONS); return Math.max(KICK.TON_SCALE_MIN, Math.min(KICK.TON_SCALE_MAX, Math.sqrt(KICK.REF_TONS / t))); }
+  function impactClass(mph, tons) { const s = impactScale(tons), m = Math.abs(+mph || 0); return m > KICK.DAMAGE_MPH * s ? 'damage' : m > KICK.HARD_MPH * s ? 'hard' : 'ok'; }
+  const kAt = (x, pos) => typeof x === 'function' ? (+x(pos) || 0) : Array.isArray(x) ? ((x.find(r => pos >= r[0] && pos < r[1]) || [0, 0, 0])[2] || 0) : (+x || 0);
+  // resistance in lb/ton for a cut at speed mph, at position pos on track profile tr
+  function rollLbTon(cut, tr, mph, pos) {
+    const tons = Math.max(1, +cut.tons || (Array.isArray(cut.cars) ? cut.cars.reduce((a, v) => a + kTons(v), 0) : 0) || 30), n = Math.max(1, Array.isArray(cut.cars) ? cut.cars.length : (+cut.cars || Math.round(tons / 60) || 1));
+    const perAxle = tons / (n * KICK.AXLES_PER_CAR);
+    const grade = kAt(tr.grade, pos), curve = kAt(tr.curve != null ? tr.curve : tr.curveDeg, pos);
+    return { roll: KICK.ROLL_A + KICK.ROLL_AXLE / perAxle + KICK.ROLL_B * mph + KICK.ROLL_YARD + KICK.CURVE_LB_PER_DEG * Math.abs(curve), grade: KICK.GRADE_LB_PER_PCT * grade, tons };
+  }
+  // rollStep(cut, track, dt) — PURE. One step of a free-rolling cut.
+  //  cut   = { v: mph, pos: ft (lead end, along the route), tons, cars: [car objects] | count, len: ft (optional, for the foul check) }
+  //  track = { grade: % | fn(pos) | [[from,to,%]], curve (or curveDeg): deg | fn | [[from,to,deg]], standingFt: ft to a standing car (crews.js),
+  //            ahead: [{ at: ft, kind: 'car'|'bumper'|'end'|'foul'|'misaligned', tons, id, node, track }], switches: [{ at, node, clearFt }] }
+  //  -> { v: mph, pos: ft, stopped, couple: null | { at, mph, speedMph, tons, cls, rough, id, vAfter }, hit: null | { kind: 'bumper'|'end'|'foul'|'runthrough', at, mph, cls, rough, derail, node }, foul: null | { node, at } }
+  function rollStep(cut, track, dt) {
+    const tr = track || {}, v0 = Math.max(0, +cut.v || 0) * K_FTS, p0 = +cut.pos || 0, h = Math.max(0, +dt || 0);
+    const R = rollLbTon(cut, tr, v0 / K_FTS, p0), aRes = R.roll * K_G / 2000, aGr = R.grade * K_G / 2000;
+    let a = aGr + aRes; // decel (ft/s^2); a < 0 means the grade is speeding it up
+    if (v0 < KICK.STOP_MPH * K_FTS && R.grade > -KICK.START_LB) return { v: 0, pos: p0, stopped: true, couple: null, hit: null, foul: kFoulAt(cut, tr, p0) }; // standing: only a grade steeper than START_LB starts it rolling
+    let v1 = v0 - a * h, dist, tStop = h;
+    if (v1 <= 0) { tStop = a > 0 ? v0 / a : h; dist = a > 0 ? v0 * v0 / (2 * a) : 0; v1 = 0; } else dist = (v0 + v1) / 2 * h;
+    // obstacles ahead (absolute positions, same frame as pos)
+    const ah = (tr.ahead || []).slice(); if (tr.standingFt != null) ah.push({ at: +tr.standingFt, kind: 'car', tons: tr.standingTons });
+    let ob = null; for (const o of ah) { if (o.at >= p0 - 0.01 && o.at <= p0 + dist + 1e-6 && (!ob || o.at < ob.at)) ob = o; }
+    if (ob) {
+      const d = Math.max(0, ob.at - p0), vc = Math.sqrt(Math.max(0, v0 * v0 - 2 * a * d)), mph = vc / K_FTS;
+      if (ob.kind === 'car') {
+        const m1 = R.tons, m2 = Math.max(1, +ob.tons || 40), red = m1 * m2 / (m1 + m2), cls = impactClass(mph, m1);
+        const vA = vc * m1 / (m1 + m2) / K_FTS;
+        return { v: vA, pos: ob.at, stopped: vA < KICK.STOP_MPH, couple: { at: ob.at, mph, speedMph: mph, tons: m2, reduced: red, cls, rough: cls !== 'ok', id: ob.id || null, vAfter: vA, ob }, hit: null, foul: null };
+      }
+      if (ob.kind === 'misaligned') {
+        const derail = mph > KICK.RUNTHROUGH_DERAIL_MPH;
+        return { v: derail ? 0 : mph, pos: ob.at, stopped: derail, couple: null, hit: { kind: 'runthrough', at: ob.at, mph, cls: 'damage', rough: true, derail, node: ob.node || null, ob }, foul: null };
+      }
+      if (ob.kind === 'foul') { const cls = mph > KICK.FOUL_HARD_MPH ? 'damage' : 'hard'; return { v: 0, pos: ob.at, stopped: true, couple: null, hit: { kind: 'foul', at: ob.at, mph, cls, rough: true, node: ob.node || null, ob }, foul: { node: ob.node || null, at: ob.at } }; }
+      const cls = impactClass(mph, R.tons); // bumper / end of track
+      return { v: 0, pos: ob.at, stopped: true, couple: null, hit: { kind: ob.kind === 'bumper' ? 'bumper' : 'end', at: ob.at, mph, cls: ob.kind === 'bumper' ? cls : 'ok', rough: ob.kind === 'bumper' && cls !== 'ok', node: ob.node || null, ob }, foul: kFoulAt(cut, tr, ob.at) };
+    }
+    const pos = p0 + dist, stopped = v1 / K_FTS < KICK.STOP_MPH;
+    return { v: stopped ? 0 : v1 / K_FTS, pos, stopped, couple: null, hit: null, foul: stopped ? kFoulAt(cut, tr, pos) : null };
+  }
+  // a stopped cut whose rear hasn't cleared a switch it passed fouls it: switches = [{ at, node, clearFt }] (at = the points, clearFt = to the fouling point)
+  function kFoulAt(cut, tr, pos) { const L = +cut.len || 0; if (!L || !tr.switches) return null; for (const s of tr.switches) { const c = s.clearFt != null ? s.clearFt : 0; if (s.at < pos && pos - L < s.at + c) return { node: s.node || null, at: s.at }; } return null; }
+  // predict(cut, track, opts) — PURE. Runs rollStep until the cut stops, couples, derails or hits something. A forced (non-derail) run-through
+  // carries on. -> { stopAt, t, couple, hit, foul, steps, runthrough: [hits] }
+  function predict(cut, track, opts) {
+    const o = opts || {}, dt = o.dt || 0.25, tr = Object.assign({}, track || {}); tr.ahead = (tr.ahead || []).slice();
+    const st = Object.assign({}, cut, { v: +cut.v || 0, pos: +cut.pos || 0 }), rt = [];
+    for (let i = 0; i < (o.maxSteps || 4800); i++) {
+      const r = rollStep(st, tr, dt); st.v = r.v; st.pos = r.pos;
+      if (r.couple) return { stopAt: r.pos, t: i * dt, couple: r.couple, hit: null, foul: null, steps: i + 1, runthrough: rt, vAfter: r.v };
+      if (r.hit && r.hit.kind === 'runthrough' && !r.hit.derail) { rt.push(r.hit); tr.ahead = tr.ahead.filter(x => x !== r.hit.ob); continue; }
+      if (r.hit || r.stopped) return { stopAt: r.pos, t: i * dt, couple: null, hit: r.hit, foul: r.foul, steps: i + 1, runthrough: rt };
+    }
+    return { stopAt: st.pos, t: (o.maxSteps || 4800) * dt, couple: null, hit: null, foul: null, steps: o.maxSteps || 4800, runthrough: rt, timeout: true };
+  }
+  // distance a cut rolls from mph on level, open track (planner hints)
+  function rollDistance(mph, tons, cars) { return predict({ v: mph, pos: 0, tons, cars: cars || 1 }, {}).stopAt; }
+  // emit(detail): window CustomEvent 'nii-kick', detail { type: 'stop'|'couple'|'foul'|'runthrough', cars: [ids], track, mph, rough, cls, town, ... }
+  function emitKick(detail) { const d = Object.assign({ type: 'stop', cars: [], track: null, mph: 0, rough: false, cls: 'ok' }, detail || {}); try { window.dispatchEvent(new CustomEvent('nii-kick', { detail: d })); } catch (e) { } return d; }
+  // ---- mw59ef163 UNIVERSAL KICKING (Stephen: it has to work in every town, same UI, same rules). Everything a player sees or the rules decide is HERE:
+  // the Kicks button + planner, previews and stop pins, the run-in-order executor, the pull-pin checks, events, fees, sideswipe / short-of-clearance /
+  // run-through handling. A town only supplies (1) data in KICK (TARGETS, LABELS, END_NAMES, NO_KICK, GRADES) and (2) a track ADAPTER: kickUI(ad)
+  // for Mattoon's graph engine (game.js), cutTown(ctx) below for the cut-path engine that Neoga and Effingham share.
+  function kickUI(ad) {
+    const KC = KICK, FT = 5280 / 3600, esc = ad.esc || (t => String(t).replace(/&/g, '&amp;').replace(/</g, '&lt;'));
+    const kp = () => { const h = ad.host(), P = h.kickPlan || (h.kickPlan = { kicks: [], run: null }); if (!Array.isArray(P.kicks)) P.kicks = []; return P; }; // saved with the town (plain data)
+    const label = id => ((KC.LABELS[ad.town] || {})[id]) || (ad.trackTitle && ad.trackTitle(id)) || id, nm = id => ad.carName(id);
+    const targets = () => (KC.TARGETS[ad.town] || []).filter(n => ad.hasTrack(n));
+    let KPREV = [], KMSG = '';
+    function fee(key, note) { const f = KC.FEES[key]; if (!f) return ''; ad.penalty(f[0], f[1], note); return ` -$${f[0]} -${f[1]} rep`; }
+    function sfx(n) { try { ad.sfx(n); } catch (e) { } }
+    function event(type, ids, track, mph, cls, extra) { // window 'nii-kick' + fees + toast (same words in every town)
+      const x = extra || {}, m = Math.round((+mph || 0) * 100) / 100, rough = cls !== 'ok', who = ids.length === 1 ? nm(ids[0]) : `${ids.length} kicked cars`; let f = '';
+      if (type === 'couple') { f = rough ? fee(cls, `Kicked cut hit at ${m.toFixed(1)} mph`) : ''; ad.toast(rough ? `${who} coupled ${cls === 'damage' ? 'too hard' : 'hard'} at ${m.toFixed(1)} mph${f}.` : `${who} coupled at ${m.toFixed(1)} mph.`, rough ? 'bad' : 'good'); sfx(cls === 'damage' ? 'crash' : 'clank'); }
+      else if (type === 'runthrough') { f = fee(x.derail ? 'derail' : 'runthrough', `Kicked cut ran through switch ${x.tag || ''}${x.derail ? ' and derailed' : ''}`); ad.toast(x.derail ? `${who} ran through switch ${x.tag} lined against it and derailed${f}.` : `${who} ran through switch ${x.tag} lined against it: points forced${f}.`, 'bad'); sfx('crash'); }
+      else if (type === 'foul') { if (x.sideswipe) { f = fee(cls === 'damage' ? 'foul' : 'hard', `Kicked cut sideswiped cars at switch ${x.tag || ''}`); ad.toast(`${who} sideswiped cars fouling switch ${x.tag} at ${m.toFixed(1)} mph${f}.`, 'bad'); sfx('crash'); } else ad.toast(`${who} stopped fouling ${x.tag ? 'switch ' + x.tag : 'the next track (short of the clearance point)'}. Shove it clear.`, 'bad'); }
+      else if (type === 'stop') { if (x.bumper && rough) { f = fee(cls, `Kicked cut hit the bumper at ${m.toFixed(1)} mph`); ad.toast(`${who} hit the bumper at ${m.toFixed(1)} mph${f}.`, 'bad'); sfx('crash'); } else if (!x.quiet) ad.toast(`${who} stopped on ${label(track)}.`); }
+      const d = emitKick(Object.assign({ type, cars: ids.slice(), track, mph: m, rough: type === 'runthrough' || (type === 'foul' && !!x.sideswipe) || rough, cls, town: ad.town }, x));
+      ad.save(); return d;
+    }
+    // a rolling cut has come to rest: fouling a switch, or short of its track's clearance point, is a foul; otherwise a plain stop. ends: [{pt,...}] both ends of the cut as points
+    function settle(ids, track, hit, fouls, short) {
+      const quiet = !!(kp().run);
+      if ((fouls && fouls.length) || short) return event('foul', ids, track, 0, 'ok', { node: fouls && fouls[0] || null, tag: fouls && fouls.length ? ad.nodeTag(fouls[0]) : '', stopped: true, clearance: !!short });
+      return event('stop', ids, track, hit ? hit.mph : 0, hit ? hit.cls : 'ok', { bumper: !!(hit && hit.kind === 'bumper'), end: !!(hit && hit.kind === 'end'), quiet });
+    }
+    // pulling the pin on the move: '' when allowed, else the reason. cut: car objects; leads: the cut runs ahead of the engine; lead: its leading point; under: track keys it stands on
+    function pinReason(cutIds, mph, leads, lead, selfC, under) {
+      const cars = cutIds.map(ad.car), ck = canKick(cars); if (!ck.ok) return ck.reason;
+      const tr = new Set(under || []);
+      if (leads && lead) { const prof = ad.profile(lead, 3000, selfC), p = predict({ v: mph, pos: 0, tons: ad.tons(cutIds), cars, len: ad.len(cutIds) }, prof); for (const g of prof.segs) if (g.at <= p.stopAt) tr.add(g.s); }
+      for (const s of tr) { const t = trackKickInfo(ad.segName(s), ad.town); if (!t.ok) return t.reason; }
+      return '';
+    }
+    // check one planned kick {cut:[ids], track, mph} against the engine's train c. opt.skip: cars earlier kicks take; opt.virtual: where they come to rest
+    function check(k, c, opt) {
+      opt = opt || {}; const out = { ok: false, reason: '', warn: [], k };
+      if (!c) { out.reason = 'Pick your engine first.'; return out; }
+      if (!k || !Array.isArray(k.cut) || !k.cut.length) { out.reason = 'Pick the cars to kick.'; return out; }
+      if (!ad.hasTrack(k.track)) { out.reason = `There is no track ${k.track}.`; return out; }
+      const mph = +k.mph; if (!(mph >= KC.MPH_MIN && mph <= KC.MPH_MAX)) { out.reason = `Kick speed must be ${KC.MPH_MIN} to ${KC.MPH_MAX} mph.`; return out; }
+      const skip = new Set(opt.skip || []), rem = ad.trainIds(c).filter(id => !skip.has(id)), n = k.cut.length;
+      for (const id of k.cut) if (!rem.includes(id)) { out.reason = `${nm(id)} isn't on your train${skip.has(id) ? ' (an earlier kick takes it)' : ''}.`; return out; }
+      const fs = new Set(rem.slice(0, n)), rs = new Set(rem.slice(rem.length - n)), inF = k.cut.every(id => fs.has(id)), inR = k.cut.every(id => rs.has(id));
+      if (!inF && !inR) { out.reason = 'A kicked cut must be the cars at one end of the train, not from the middle.'; return out; }
+      const sign = inF ? 1 : -1, block = inF ? rem.slice(0, n) : rem.slice(rem.length - n), rest = inF ? rem.slice(n) : rem.slice(0, rem.length - n);
+      if (!rest.some(id => ad.isLoco(id))) { out.reason = 'Your engine has to stay behind the cut.'; return out; }
+      const cars = block.map(ad.car), ck = canKick(cars); if (!ck.ok) { out.reason = ck.reason; out.code = ck.code; return out; }
+      const tk = trackKickInfo(k.track, ad.town); if (!tk.ok) { out.reason = tk.reason; out.code = tk.code; return out; }
+      const lead = ad.leadPt(c, block, sign), L = ad.len(block), tons = ad.tons(block), vt = mph * FT, need = vt * vt / (2 * KC.ACCEL_FTS2) + 2;
+      const room = r => r ? r.t - KC.RELEASE_FT : -1; let route = ad.route(lead, k.track, 4000), back = 0;
+      if (!route || room(route) < need) { for (let b = 20; b <= 800; b += 20) { const r2 = ad.route(ad.back(lead, b), k.track, 4000); if (r2 && room(r2) >= need) { route = r2; back = b; break; } } }
+      if (!route) { out.reason = `There's no route from here to ${label(k.track)} ahead of the cut.`; return out; }
+      if (room(route) < need) { out.reason = `Not enough room to get up to ${mph} mph before ${label(k.track)}.`; return out; }
+      const fouled = ad.fouledSw(route.sets, c); if (fouled) { out.reason = `Switch ${fouled} is fouled by cars, so it can't be lined for ${label(k.track)}.`; return out; }
+      const claimed = ad.claimed(route); if (claimed) { out.reason = `A hired crew has ${claimed} claimed.`; return out; }
+      ad.withSw(route.sets, () => {
+        const l0 = back ? ad.back(lead, back) : lead, relD = room(route), rel = ad.fwd(l0, relD), prof = ad.profile(rel, 3000, c, { virtual: opt.virtual });
+        const p = predict({ v: mph, pos: 0, tons, cars, len: L }, prof), stop = ad.fwd(rel, p.stopAt), loc = ad.locate(stop), seg = loc.name, fouls = ad.foulsIn(stop, L), rearEnd = ad.rearOf(stop, L), rloc = ad.locate(rearEnd);
+        let text; const cp = p.couple, h = p.hit;
+        if (cp) text = `Couples to ${cp.ob && cp.ob.virtual ? 'the cut kicked before it' : nm(cp.ob && cp.ob.id)} at ${cp.mph.toFixed(1)} mph (${cp.cls}).`;
+        else if (h && h.kind === 'bumper') text = `Hits the bumper at ${h.mph.toFixed(1)} mph (${h.cls}).`;
+        else if (h && h.kind === 'foul') text = `Sideswipes cars fouling switch ${ad.nodeTag(h.node)}.`;
+        else if (h && h.kind === 'runthrough') text = `Runs through switch ${ad.nodeTag(h.node)} and derails.`;
+        else if (seg === k.track) text = `Stops about ${Math.round(ad.entryFt(route, stop))} ft into ${label(k.track)}.`;
+        else text = `Stops on ${label(seg)}, short of ${label(k.track)}.`;
+        if ((cp && cp.cls !== 'ok') || (h && h.kind !== 'end' && h.cls !== 'ok')) out.warn.push('Too fast: try a slower kick.');
+        if (!cp && !h && seg !== k.track) out.warn.push('Too slow: try a faster kick.');
+        const inClear = seg === k.track && ad.inClear(stop, rearEnd, k.track);
+        if (!cp && !h && seg === k.track && !inClear) out.warn.push(`Too slow: it would stop short of the clearance point${fouls.length ? ` on switch ${ad.nodeTag(fouls[0])}` : ''} and foul the ladder.`);
+        for (const x of p.runthrough || []) out.warn.push(`It would run through switch ${ad.nodeTag(x.node)} lined against it.`);
+        if (back) out.warn.push(`The crew backs up about ${back} ft first to get a run at it.`);
+        out.good = seg === k.track && (!!cp || inClear) && !(h && h.kind !== 'end') && !(p.runthrough || []).length && (!cp || cp.mph <= KC.GOOD_MPH + 1e-9);
+        out.preview = { stopAt: Math.round(p.stopAt), seg, s: loc.s, d: loc.d, rear: { s: rloc.s, d: rloc.d }, stopPt: stop, rearPt: rearEnd, text, cls: cp ? cp.cls : (h ? h.cls : 'ok'), couple: !!cp, tons, len: L, rollFt: Math.round(p.stopAt) };
+        Object.assign(out, { ok: true, sign, block, rest, route, back, relD, need, sets: route.sets });
+      });
+      return out;
+    }
+    const virt = pv => [{ s: pv.s, d: pv.d, tons: pv.tons }, { s: pv.rear.s, d: pv.rear.d, tons: pv.tons }];
+    function previewAll() { // every planned kick in order: later kicks see the earlier cuts gone from the train and resting where predicted
+      const c = ad.engine(), P = kp(), skip = [], virtual = []; KPREV = [];
+      P.kicks.forEach((k, i) => { const r = check(k, c, { skip: skip.slice(), virtual: virtual.slice() }); KPREV.push({ i, r }); if (r.ok && r.preview) virtual.push(...virt(r.preview)); for (const id of k.cut) skip.push(id); });
+      return KPREV;
+    }
+    function cutOptions(c) { // the cars at each end of the train, after the planned kicks take theirs
+      if (!c) return []; const P = kp(), taken = new Set(P.kicks.flatMap(k => k.cut)), rem = ad.trainIds(c).filter(id => !taken.has(id)), L = rem.findIndex(id => ad.isLoco(id)), Lr = rem.length - 1 - rem.slice().reverse().findIndex(id => ad.isLoco(id)), out = [];
+      if (L < 0) return out;
+      for (let n = 1; n <= L; n++) out.push({ key: 'F' + n, ids: rem.slice(0, n), end: ad.endLabel(1) });
+      for (let n = 1; n <= rem.length - 1 - Lr; n++) out.push({ key: 'R' + n, ids: rem.slice(rem.length - n).reverse(), end: ad.endLabel(-1) });
+      return out;
+    }
+    function planOpen(msg) {
+      KMSG = msg || ''; const c = ad.engine(), P = kp(); previewAll();
+      const ck = (i, r) => r.ok ? `<div class="kprev" style="font-size:12px;color:#1c5a2f">Preview: ${esc(r.preview.text)}</div>${r.warn.map(w => `<div style="font-size:12px;color:#a35c00">${esc(w)}</div>`).join('')}` : `<div style="font-size:12px;color:#b3261e"><b>Blocked:</b> ${esc(r.reason)}</div>`;
+      const rows = P.kicks.map((k, i) => { const r = (KPREV[i] || {}).r || { ok: false, reason: '', warn: [] };
+        return `<li style="margin:4px 0">${k.cut.length} car${k.cut.length === 1 ? '' : 's'} (${k.cut.map(id => esc(nm(id))).join(', ')}) → <b>${esc(label(k.track))}</b> at ${(+k.mph).toFixed(1)} mph
+          <span style="white-space:nowrap"><button class="alt" data-kk="up" data-i="${i}" ${i ? '' : 'disabled'} aria-label="Move up">↑</button><button class="alt" data-kk="down" data-i="${i}" ${i < P.kicks.length - 1 ? '' : 'disabled'} aria-label="Move down">↓</button><button class="alt" data-kk="del" data-i="${i}" aria-label="Delete">✕</button></span>${ck(i, r)}</li>`; }).join('');
+      const opts = cutOptions(c), mphs = []; for (let m = KC.MPH_MIN; m <= KC.MPH_MAX + 1e-9; m += 0.5) mphs.push(m);
+      const run = P.run ? `<p><b>Running kick ${P.run.i + 1} of ${P.kicks.length}.</b> <button class="red" data-kk="stop">Stop kicking</button></p>` : '';
+      ad.showModal(`<h2>Kick planner</h2><p style="font-size:13px">The crew shoves each cut toward its track, pulls the pin at the kick speed ${KC.RELEASE_FT} ft before the switch, stops the engine and lets the cars roll. They line the switches. Kicks run in this order. Rules: no loaded flats or gondolas, no loaded hazmat tank cars (empties are fine), no kicking onto customer tracks.</p>${run}
+        <ol style="padding-left:18px;margin:6px 0">${rows || '<li style="list-style:none;color:#666">No kicks planned yet.</li>'}</ol>
+        ${KMSG ? `<p style="color:#b3261e;font-size:13px"><b>${esc(KMSG)}</b></p>` : ''}
+        ${c ? `<div style="display:flex;flex-wrap:wrap;gap:6px;align-items:center;font-size:13px"><b>Add:</b>
+          <select id="kCut" aria-label="Cars to kick">${opts.map(o => `<option value="${o.key}">${o.ids.length} car${o.ids.length === 1 ? '' : 's'} at the ${o.end}: ${o.ids.map(id => esc(nm(id))).join(', ')}</option>`).join('') || '<option value="">No cars left to kick</option>'}</select>
+          <select id="kTrk" aria-label="Track">${targets().map(n => `<option value="${n}">${esc(label(n))}</option>`).join('')}</select>
+          <select id="kMph" aria-label="Kick speed"><option value="auto" selected>Auto speed</option>${mphs.map(m => `<option value="${m}">${m.toFixed(1)} mph</option>`).join('')}</select>
+          <button data-kk="add">Add kick</button></div>` : '<p>Pick your engine first.</p>'}
+        <div class="btns"><button data-kk="run" ${P.kicks.length && !P.run ? '' : 'disabled'}>Run kicks</button><button class="alt" data-kk="clear" ${P.kicks.length && !P.run ? '' : 'disabled'}>Clear</button><button class="alt" data-kk="close">Close</button></div>`);
+    }
+    function add(key, track, mph) { // -> '' or the reason it was blocked. mph 'auto': the slowest speed that gets the cut into the track, clear of the switch, coupling at or under GOOD_MPH
+      const c = ad.engine(), o = cutOptions(c).find(x => x.key === key); if (!o) return 'Pick the cars to kick.';
+      const P = kp(), skip = P.kicks.flatMap(x => x.cut), virtual = []; previewAll(); for (const x of KPREV) if (x.r.ok && x.r.preview) virtual.push(...virt(x.r.preview));
+      if (mph === 'auto' || mph == null || mph === '') { let first = null;
+        for (let m = KC.MPH_MIN; m <= KC.MPH_MAX + 1e-9; m += 0.5) { const r = check({ cut: o.ids.slice(), track, mph: m }, c, { skip, virtual }); if (!r.ok) { if (!first) first = r.reason; if (r.code) break; continue; } if (r.good) { P.kicks.push({ cut: o.ids.slice(), track, mph: m }); ad.save(); return ''; } }
+        return first || `No kick speed from ${KC.MPH_MIN} to ${KC.MPH_MAX} mph gets it into ${label(track)} gently. Pick a speed yourself, or shove it.`; }
+      const k = { cut: o.ids.slice(), track, mph: +mph }, r = check(k, c, { skip, virtual });
+      if (!r.ok) return r.reason; P.kicks.push(k); ad.save(); return '';
+    }
+    function runStart() { const P = kp(); if (!P.kicks.length) return 'No kicks planned.'; if (ad.mode() !== 'tap') return 'Switch to Tap mode to run the kicks. (In Drive mode, pull the pin yourself: UN-COUPLE, then tap the car while moving.)'; if (!ad.engine()) return 'Pick your engine first.';
+      P.run = { i: 0, phase: 'start', t: ad.time() }; ad.clearAuto(); ad.save(); return ''; }
+    function runEnd(msg, bad) { const P = kp(); P.run = null; if (msg) ad.toast(msg, bad ? 'bad' : 'good'); ad.save(); }
+    // tap mode: the crew performs the plan. Returns true while it drives the engine (the town's normal step is skipped).
+    function runStep(c, dt) {
+      const P = ad.host().kickPlan, R = P && P.run; if (!R) return false;
+      if (ad.mode() !== 'tap' || ad.stopping()) { runEnd('Kicking stopped.', true); return false; }
+      ad.clearAutoOnly();
+      if (R.phase === 'start') {
+        const k = P.kicks[R.i]; if (!k) { P.kicks.splice(0, R.i); runEnd(`Kicks done (${R.i}).`); return false; }
+        const r = check(k, c); if (!r.ok) { P.kicks.splice(0, R.i); runEnd(`Kick ${R.i + 1} stopped: ${r.reason}`, true); return false; }
+        R.sign = r.sign; R.n0 = ad.count(c);
+        if (r.back) { R.phase = 'back'; R.left = r.back; ad.lineBack(c, -R.sign, r.back); return true; }
+        ad.lineSets(r.sets); R.phase = 'accel'; R.left = r.relD; R.mph = +k.mph; return true;
+      }
+      if (R.phase === 'back') { // reverse away from the track, then start again
+        const sp = Math.min(4 * FT, ad.speed(c) + KC.ACCEL_FTS2 * dt, Math.sqrt(2 * STOP_DEC * Math.max(0, R.left))), ds = Math.min(sp * dt, R.left);
+        ad.setSpeed(c, -R.sign * sp); ad.move(c, -R.sign, ds); R.left -= ds;
+        if (ad.count(c) !== R.n0) { runEnd('Kicking stopped: the engine coupled to something while backing up.', true); return true; }
+        if (R.left <= 0.05 || !ad.speed(c)) { ad.setSpeed(c, 0); R.phase = 'start'; } return true;
+      }
+      if (R.phase === 'accel') {
+        const vt = R.mph * FT, sp = Math.min(vt, ad.speed(c) + KC.ACCEL_FTS2 * dt), ds = Math.min(sp * dt, R.left);
+        ad.setSpeed(c, R.sign * sp); ad.move(c, R.sign, ds); R.left -= ds;
+        if (ad.count(c) !== R.n0 || !ad.speed(c)) { ad.setSpeed(c, 0); runEnd(`Kick ${R.i + 1} stopped: something was in the way.`, true); return true; }
+        if (R.left <= 1e-3) { const k = P.kicks[R.i], cut = k.cut, kc = ad.pin(c, cut, R.sign, { plan: true }); if (!kc) { ad.setSpeed(c, 0); runEnd(`Kick ${R.i + 1} stopped.`, true); return true; } R.cut = cut.slice(); R.phase = 'brake'; }
+        return true;
+      }
+      if (R.phase === 'brake') { const sp = Math.max(0, ad.speed(c) - STOP_DEC * dt); ad.setSpeed(c, R.sign * sp); if (sp) ad.move(c, R.sign, sp * dt); if (!sp) { ad.setSpeed(c, 0); R.phase = 'wait'; R.t = ad.time(); } return true; }
+      if (R.phase === 'wait') { if (!ad.rolling(R.cut[0]) || ad.time() - R.t > 900) { R.i++; R.phase = 'start'; } return true; }
+      return false;
+    }
+    function draw(g) { // planner previews (numbered pins at the predicted stop) and a speed label over cuts that are rolling free
+      const P = ad.host().kickPlan; if (P && P.kicks && P.kicks.length && KPREV.length) for (const { i, r } of KPREV) { if (!r.ok || !r.preview) continue; const pv = r.preview, a = ad.proj(pv.stopPt), b = ad.proj(pv.rearPt); if (!a || !b) continue;
+        g.save(); g.strokeStyle = pv.cls === 'ok' ? 'rgba(33,164,83,.9)' : 'rgba(200,40,30,.9)'; g.lineWidth = 6; g.setLineDash([8, 5]); g.beginPath(); g.moveTo(b[0], b[1]); g.lineTo(a[0], a[1]); g.stroke(); g.setLineDash([]);
+        g.beginPath(); g.arc(a[0], a[1] - 18, 11, 0, 7); g.fillStyle = pv.cls === 'ok' ? '#1f8a4c' : '#c8281e'; g.fill(); g.strokeStyle = '#fff'; g.lineWidth = 2; g.stroke(); g.fillStyle = '#fff'; g.font = '800 12px -apple-system,Segoe UI,Roboto,Arial'; g.textAlign = 'center'; g.fillText(String(i + 1), a[0], a[1] - 14); g.restore(); }
+      for (const q of ad.rollingLabels()) { const p = ad.proj(q.pt); if (!p) continue; const t = `rolling ${q.mph.toFixed(1)} mph`;
+        g.save(); g.font = '700 12px -apple-system,Segoe UI,Roboto,Arial'; g.textAlign = 'center'; const w = g.measureText(t).width + 10; g.fillStyle = 'rgba(28,43,80,.85)'; g.fillRect(p[0] - w / 2, p[1] - 44, w, 18); g.fillStyle = '#fff'; g.fillText(t, p[0], p[1] - 31); g.restore(); }
+    }
+    function mount() { const act = document.getElementById('actions'); if (act && !act.querySelector('[data-kk="plan"]')) act.insertAdjacentHTML('beforeend', '<button class="act" data-kk="plan">Kicks</button>'); }
+    function click(b) {
+      const a = b.dataset.kk, P = kp(), i = +b.dataset.i;
+      if (a === 'plan') planOpen();
+      else if (a === 'add') { const msg = add((document.getElementById('kCut') || {}).value, (document.getElementById('kTrk') || {}).value, (document.getElementById('kMph') || {}).value); planOpen(msg); }
+      else if (a === 'up' && i > 0) { [P.kicks[i - 1], P.kicks[i]] = [P.kicks[i], P.kicks[i - 1]]; ad.save(); planOpen(); }
+      else if (a === 'down' && i < P.kicks.length - 1) { [P.kicks[i + 1], P.kicks[i]] = [P.kicks[i], P.kicks[i + 1]]; ad.save(); planOpen(); }
+      else if (a === 'del') { P.kicks.splice(i, 1); ad.save(); planOpen(); }
+      else if (a === 'clear') { P.kicks = []; P.run = null; ad.save(); planOpen(); }
+      else if (a === 'run') { const m = runStart(); if (m) planOpen(m); else { ad.hideModal(); ad.toast(`Kicking: ${P.kicks.length} cut${P.kicks.length === 1 ? '' : 's'}.`, 'good'); } }
+      else if (a === 'stop') { runEnd('Kicking stopped.', true); ad.hideModal(); }
+      else if (a === 'close') ad.hideModal();
+    }
+    const ui = { town: ad.town, kp, label, targets, event, settle, pinReason, check, previewAll, cutOptions, planOpen, add, runStart, runEnd, runStep, draw, mount, click, preview: () => KPREV, fee };
+    KICK_API.active = ui;
+    if (typeof document !== 'undefined' && !KICK_API.bound) { KICK_API.bound = true; document.addEventListener('click', e => { const b = e.target.closest && e.target.closest('[data-kk]'); if (b && KICK_API.active) KICK_API.active.click(b); }); }
+    return ui;
+  }
+  // The cut-path track adapter (Neoga and Effingham share this one). ctx is the town pack's own helpers, as lambdas; nothing here knows which town it is.
+  function cutTown(X) {
+    const town = X.town, FT = 5280 / 3600, KC = KICK, T = () => X.T(), S = () => X.S(), NODE = () => X.NODE(), SW = () => X.SWITCHES();
+    const cutOf = id => S().cuts.find(c => c.veh.some(v => v.id === id)), carById = id => { const c = cutOf(id); return c ? c.veh.find(v => v.id === id) : null;};
+    const tonsOf = c => c.veh.reduce((a, v) => a + (v.wt || 30), 0), vtons = vs => vs.reduce((a, v) => a + (v.wt || 30), 0), rv = p => ({ t: p.t, d: p.d, dir: -p.dir });
+    const tanAt = (t, d) => { const a = X.ptAt(t, d - 0.5), b = X.ptAt(t, d + 0.5); return [b[0] - a[0], b[1] - a[1]]; };
+    const swName = k => (SW()[k] && SW()[k].name) || k;
+    // next track from end e of track t as the switches lie now, but a switch lined against us is reported (mis) and followed, not a wall
+    function nxt(t, e) {
+      const n = NODE()[t + e]; if (!n) return { stop: 'end of track' }; if (n.end) return { stop: n.end }; if (n.join) return { t: n.join[0], e: n.join[1] };
+      const s = SW()[n.sw], st = S().sw[n.sw]; if (n.role === 'stem') { const o = s[st]; return { t: o[0], e: o[1], sw: n.sw }; }
+      return { t: s.stem[0], e: s.stem[1], sw: n.sw, mis: n.role !== st ? { sw: n.sw, leg: n.role } : null };
+    }
+    const enter = (t, e) => ({ d: e === 'a' ? 0 : T()[t].len, dir: e === 'a' ? 1 : -1 });
+    function fwd(p, dist) { let { t, d, dir } = p; for (let g = 0; g < 80; g++) { const tr = T()[t], rem = Math.max(0, dir > 0 ? tr.len - d : d); if (dist <= rem + 1e-9) return { t, d: d + dir * dist, dir }; dist -= rem; d = dir > 0 ? tr.len : 0; const n = nxt(t, dir > 0 ? 'b' : 'a'); if (n.stop) return { t, d, dir }; t = n.t; ({ d, dir } = enter(n.t, n.e)); } return { t, d, dir }; }
+    function nodesAlong(p, dist) { const out = []; let { t, d, dir } = p, acc = 0; for (let g = 0; g < 80; g++) { const tr = T()[t], rem = Math.max(0, dir > 0 ? tr.len - d : d); if (rem >= dist - acc) break; acc += rem; const e = dir > 0 ? 'b' : 'a', nd = NODE()[t + e], n = nxt(t, e); if (nd && nd.sw) out.push({ at: acc, sw: nd.sw, mis: n.mis }); if (n.stop) break; t = n.t; ({ d, dir } = enter(n.t, n.e)); } return out; }
+    const covered = (k, self) => X.busyFor(k, S().cuts.filter(o => o !== self));
+    // a point at path distance s along cut c, facing the way a move with sign sgn runs (tail->head is +)
+    function ptS(c, s, sgn) { let acc = 0; const n = c.path.length; for (let i = 0; i < n; i++) { const g = c.path[i], l = Math.abs(g.d1 - g.d0); if (i === n - 1 || (sgn > 0 ? s < acc + l - 1e-6 : s <= acc + l + 1e-6)) return { t: g.t, d: g.d0 + g.dir * Math.max(0, Math.min(l, s - acc)), dir: g.dir * sgn }; acc += l; } const g = c.path[n - 1]; return { t: g.t, d: g.d1, dir: g.dir * sgn }; }
+    const leadOfCut = (c, sgn) => sgn > 0 ? ptS(c, X.cutLen(c), 1) : ptS(c, 0, -1);
+    function route(p, target, maxD) {
+      let best = null; const seen = {};
+      const go = (t, d, dir, tt, sets, segs, depth) => {
+        if (depth > 60 || tt > maxD || (best && tt >= best.t)) return;
+        if (t === target) { best = { t: tt, sets: sets.slice(), segs: segs.concat(t), entry: { s: t, d, dir } }; return; }
+        const key = t + (dir > 0 ? '+' : '-'); if (seen[key] != null && seen[key] <= tt + 1e-6) return; seen[key] = tt;
+        const tr = T()[t], rem = Math.max(0, dir > 0 ? tr.len - d : d), t2 = tt + rem, e = dir > 0 ? 'b' : 'a', nd = NODE()[t + e]; if (!nd || nd.end) return;
+        let outs; if (nd.join) outs = [[nd.join[0], nd.join[1], null, null]];
+        else { const sw = SW()[nd.sw]; outs = nd.role === 'stem' ? ['N', 'R'].map(l => [sw[l][0], sw[l][1], l, nd.sw]) : [[sw.stem[0], sw.stem[1], nd.role, nd.sw]]; }
+        for (const [nt, ne, leg, sk] of outs) { if (leg && X.fixedSw(sk) && S().sw[sk] !== leg) continue; const en = enter(nt, ne); go(nt, en.d, en.dir, t2, leg ? sets.concat([[sk, leg]]) : sets, segs.concat(t), depth + 1); }
+      };
+      go(p.t, p.d, p.dir, 0, [], [], 0); return best;
+    }
+    function profile(p, maxDist, self, opt) { // what lies ahead of p: cars, bumpers/ends, fouled and misaligned switches, curvature, grade -> the profile KICK.rollStep / predict take
+      const ahead = [], switches = [], curve = [], segs = [], grade = [], vt = (opt && opt.virtual) || [], gr = KC.GRADES[town] || {};
+      let { t: tk, d, dir } = p, t = 0;
+      for (let g = 0; g < 80; g++) {
+        const tr = T()[tk], rem = Math.max(0, dir > 0 ? tr.len - d : d), span = Math.min(rem, maxDist - t); segs.push({ at: t, s: tk });
+        for (const o of S().cuts) { if (o === self) continue; for (const sg of o.path) if (sg.t === tk) { const lo = Math.min(sg.d0, sg.d1), hi = Math.max(sg.d0, sg.d1), delta = dir > 0 ? lo - d : d - hi, reach = dir > 0 ? hi - d : d - lo;
+          if (reach >= -0.02 && delta <= span + 0.02) ahead.push({ at: t + Math.max(0, delta), kind: 'car', tons: tonsOf(o), id: o.veh[0].id, cut: o, track: tk }); } }
+        for (const e of vt) if (e.s === tk) { const delta = (e.d - d) * dir; if (delta >= -0.02 && delta <= span + 0.02) ahead.push({ at: t + Math.max(0, delta), kind: 'car', tons: e.tons || 60, id: e.id || null, virtual: true, track: tk }); }
+        for (let x = 0; x + 1 < span; x += 10) { const x1 = Math.min(span, x + 10), a = tanAt(tk, d + dir * x), b = tanAt(tk, d + dir * x1), ang = Math.abs(Math.atan2(a[0] * b[1] - a[1] * b[0], a[0] * b[0] + a[1] * b[1])) * 180 / Math.PI, deg = ang / (x1 - x) * 100; if (deg > 0.2) curve.push([t + x, t + x1, deg]); }
+        if (gr[tk]) grade.push([t, t + span, gr[tk] * dir]);
+        if (rem >= maxDist - t) break;
+        t += rem; d = dir > 0 ? tr.len : 0; const e = dir > 0 ? 'b' : 'a', nd = NODE()[tk + e], n = nxt(tk, e);
+        if (nd && nd.sw) { switches.push({ at: t, node: nd.sw, clearFt: 0 }); if (covered(nd.sw, self)) ahead.push({ at: t, kind: 'foul', node: nd.sw, track: swName(nd.sw) }); }
+        if (n.stop) { ahead.push({ at: t, kind: n.stop === 'bumper' ? 'bumper' : 'end', node: tk + e }); break; }
+        if (n.mis) ahead.push({ at: t, kind: 'misaligned', node: n.mis.sw, leg: n.mis.leg });
+        tk = n.t; ({ d, dir } = enter(n.t, n.e));
+      }
+      return { ahead, switches, curve, segs, grade };
+    }
+    const CLR = {}; // clearance point interval [a,b] of a track: where it is at least 13 ft from every other track (data comes from the geometry itself)
+    function clearOf(tid) {
+      if (CLR[tid] !== undefined) return CLR[tid]; const T0 = T(), tr = T0[tid]; if (!tr) return (CLR[tid] = null);
+      const skip = new Set([tid]); for (const e of ['a', 'b']) { const nd = NODE()[tid + e]; if (nd && nd.join) skip.add(nd.join[0]); }
+      let x0 = 1e9, y0 = 1e9, x1 = -1e9, y1 = -1e9; for (let d = 0; d <= tr.len; d += 10) { const [x, y] = X.ptAt(tid, d); x0 = Math.min(x0, x); x1 = Math.max(x1, x); y0 = Math.min(y0, y); y1 = Math.max(y1, y); }
+      const near = []; for (const [id, o] of Object.entries(T0)) { if (skip.has(id) || !o.len) continue; for (let d = 0; d <= o.len; d += 3) { const [x, y] = X.ptAt(id, d); if (x > x0 - 20 && x < x1 + 20 && y > y0 - 20 && y < y1 + 20) near.push([x, y]); } }
+      const clear = d => { const [x, y] = X.ptAt(tid, d); for (const q of near) if (Math.hypot(q[0] - x, q[1] - y) < 13) return false; return true; };
+      let a = 0; while (a < tr.len && !clear(a)) a += 1; let b = tr.len; while (b > a && !clear(b)) b -= 1; return (CLR[tid] = [a, b]);
+    }
+    const swHere = (c, ids) => { const out = []; for (const k of Object.keys(SW())) if (X.busyFor(k, [c])) out.push(k); return out; };
+    const EN = KC.END_NAMES[town] || ['left', 'right'];
+    const endsOf = c => ({ head: leadOfCut(c, 1), tail: leadOfCut(c, -1) });
+    const rolling = id => { const c = cutOf(id); return !!(c && c.kick); };
+    // -------------------------------------------------------------- the adapter kickUI needs
+    const ad = {
+      town, host: () => S(), esc: t => X.esc(t), save: () => X.save(), toast: (m, k) => X.toast(m, k), showModal: h => X.showModal(h), hideModal: () => X.hideModal(), sfx: n => X.SH.sfx(n),
+      penalty: (amt, rep, note) => { X.book('damage', amt, { note }); const M = X.M(); M.rep = (M.rep || 0) - rep; M.dayBad = true; },
+      mode: () => S().mode || 'drive', time: () => X.E().time, engine: () => X.liveCut(), trainIds: c => c.veh.map(v => v.id).reverse(), isLoco: id => X.isLoco(carById(id) || {}), car: id => carById(id),
+      carName: id => { const v = carById(id); return v ? `${X.roadOf(v)} ${v.num}`.trim() : 'a car'; }, len: ids => ids.reduce((a, id) => a + X.vL(carById(id)), 0), tons: ids => vtons(ids.map(carById)),
+      hasTrack: n => !!T()[n], segName: s => s, trackTitle: id => T()[id] && T()[id].name,
+      endLabel: sg => { const c = ad.engine(); if (!c) return ''; const hp = leadOfCut(c, 1), tp = leadOfCut(c, -1), h = X.ptAt(hp.t, hp.d), tl = X.ptAt(tp.t, tp.d); return ((sg > 0 ? h[0] < tl[0] : h[0] > tl[0]) ? EN[0] : EN[1]) + ' end'; },
+      leadPt: (c, block, sign) => { let s = 0, i = 0; const id = sign > 0 ? block[0] : block[block.length - 1]; for (; i < c.veh.length; i++) { const L = X.vL(c.veh[i]); if (c.veh[i].id === id) return sign > 0 ? ptS(c, s + L, 1) : ptS(c, s, -1); s += L; } return leadOfCut(c, sign); },
+      back: (p, d) => rv(fwd(rv(p), d)), fwd, route, profile,
+      withSw: (sets, fn) => { const sw = S().sw, saved = {}; for (const [k, l] of sets) { saved[k] = sw[k]; sw[k] = l; } try { return fn(); } finally { for (const k in saved) sw[k] = saved[k]; } },
+      fouledSw: (sets, c) => { for (const [k, l] of sets) if (S().sw[k] !== l && covered(k, c)) return swName(k); return ''; },
+      claimed: r => { if (window.NII_CALLSHEET && NII_CALLSHEET.guard) for (const t of r.segs) if (NII_CALLSHEET.guard(town, t, true)) return ad.trackTitle(t) || t; return ''; },
+      locate: p => ({ s: p.t, d: p.d, name: p.t }), rearOf: (stop, L) => rv(fwd(rv(stop), L)), nodeTag: k => swName(k),
+      foulsIn: (stop, L) => nodesAlong(rv(stop), L).filter(n => n.at > 0.5 && n.at < L - 0.5).map(n => n.sw),
+      inClear: (stop, rear, tid) => { const ok = p => { const c = clearOf(p.t); return !!c && p.d >= c[0] - 0.5 && p.d <= c[1] + 0.5; }; return stop.t === tid && ok(stop) && ok(rear); }, // both ends of the cut stand clear of every other track
+      entryFt: (r, stop) => Math.abs(stop.d - r.entry.d), proj: p => { try { const [x, y] = X.ptAt(p.t, p.d); return [X.sx(x), X.sy(y)]; } catch (e) { return null; } },
+      rollingLabels: () => S().cuts.filter(c => c.kick && c.kick.sv && !c.veh.some(v => X.isLoco(v))).map(c => ({ pt: leadOfCut(c, Math.sign(c.kick.sv)), mph: Math.abs(c.kick.sv) / FT })),
+      speed: c => Math.abs(X.ctl().sv || 0), setSpeed: (c, v) => { const k = X.ctl(); k.sv = v; k.v = Math.abs(v); k.dir = v > 0 ? 1 : v < 0 ? -1 : k.dir; }, move: (c, sign, ds) => X.moveStep(c, sign, ds), count: c => c.veh.length,
+      lineSets: sets => { for (const [k, l] of sets) if (!X.fixedSw(k)) S().sw[k] = l; },
+      lineBack: (c, sg, dist) => { for (const n of nodesAlong(leadOfCut(c, sg), dist + 5)) if (n.mis && !X.fixedSw(n.sw)) S().sw[n.sw] = n.mis.leg; },
+      pin: (c, ids, sign, opt) => pinN(c, sign > 0 ? c.veh.length - ids.length : ids.length, opt), rolling,
+      clearAuto: () => { const k = X.ctl(); k.ap = null; k.stopping = false; }, clearAutoOnly: () => { X.ctl().ap = null; }, stopping: () => !!X.ctl().stopping
+    };
+    const ui = kickUI(ad);
+    // -------------------------------------------------------------- pull the pin on the move (Drive mode): A = veh[0..k-1] | B = veh[k..]; the part without the engine rolls free
+    function pinN(c, k, opt) {
+      const ctl = X.ctl(), A = c.veh.slice(0, k), B = c.veh.slice(k), la = A.some(X.isLoco), lb = B.some(X.isLoco);
+      if (la === lb) { X.toast('Pull the pin between your engine and the cars you want to kick.', 'bad'); return false; }
+      const cut = la ? B : A, s = A.reduce((a, v) => a + X.vL(v), 0), [pa, pb] = X.splitPath(c, s), cp = la ? pb : pa, sv = ctl.sv || 0, mph = Math.abs(sv) / FT, leads = la ? sv > 0 : sv < 0;
+      const ids = cut.map(v => v.id), probe = { path: cp, veh: cut }, lead = leads ? leadOfCut(probe, sv > 0 ? 1 : -1) : null, under = cp.map(g => g.t);
+      const why = ui.pinReason(ids, mph, leads, lead, c, under); if (why) { X.toast(why, 'bad'); return false; }
+      const a = { id: c.id, veh: A, aT: c.aT.slice(0, k), path: pa }, b = { id: 'c' + (S().nid++), veh: B, aT: c.aT.slice(k), path: pb };
+      S().cuts.splice(S().cuts.indexOf(c), 1, a, b); const kc = la ? b : a; kc.kick = { sv, t0: X.E().time, mph: Math.round(mph * 100) / 100, loose: true, plan: !!(opt && opt.plan) };
+      X.toast(`Pin pulled: ${cut.length === 1 ? ad.carName(cut[0].id) : cut.length + ' cars'} kicked at ${mph.toFixed(1)} mph.`, 'good'); try { X.SH.sfx('pin'); } catch (e) { } X.save(); return kc;
+    }
+    // -------------------------------------------------------------- rolling cuts (every step, with or without an engine)
+    function stopped(c, hit) { const ids = c.veh.map(v => v.id), e = endsOf(c); delete c.kick;
+      const fouls = swHere(c), short = [e.head, e.tail].some(p => { const k = clearOf(p.t); return k && (p.d < k[0] - 0.5 || p.d > k[1] + 0.5); });
+      return ui.settle(ids, e.head.t, hit, fouls, short); }
+    function rollAll(dt) { for (const c of S().cuts.slice()) if (c.kick && !c.veh.some(X.isLoco) && S().cuts.includes(c)) rollOne(c, dt); }
+    function rollOne(c, dt) {
+      const sv = c.kick.sv || 0, sgn = Math.sign(sv); if (!sgn) return stopped(c, null);
+      const v0 = Math.abs(sv), L = X.cutLen(c), tons = tonsOf(c), ids = c.veh.map(v => v.id), prof = profile(leadOfCut(c, sgn), v0 * dt + 3, c);
+      const r = rollStep({ v: v0 / FT, pos: 0, tons, cars: c.veh, len: L }, prof, dt), tr = () => leadOfCut(c, sgn).t;
+      let mv = null; if (r.pos > 0) mv = X.moveCut(c, sgn * r.pos);
+      if (r.couple && r.couple.ob && r.couple.ob.cut && S().cuts.includes(r.couple.ob.cut)) return hitCut(c, r.couple.ob.cut, sgn, r.couple.mph, r.couple.cls, v0);
+      c.kick.sv = sgn * r.v * FT;
+      if (r.hit) { const h = r.hit, tag = h.node && SW()[h.node] ? swName(h.node) : '';
+        if (h.kind === 'runthrough') { if (h.ob && h.ob.leg) S().sw[h.node] = h.ob.leg; ui.event('runthrough', ids, tr(), h.mph, 'damage', { derail: !!h.derail, node: h.node, tag }); if (h.derail) c.kick.sv = 0; }
+        else if (h.kind === 'foul') { ui.event('foul', ids, tr(), h.mph, h.cls, { sideswipe: true, node: h.node, tag }); c.kick.sv = 0; }
+        else { c.kick.sv = 0; return stopped(c, h); } }
+      else if (mv && mv.stop && r.v) { c.kick.sv = 0; return stopped(c, null); } // the track ended under it without a bumper in the profile (should not happen)
+      if (!c.kick.sv) stopped(c, null);
+    }
+    const touchesHead = (c, o, sgn) => { const e = leadOfCut(c, sgn), oh = leadOfCut(o, 1), ot = leadOfCut(o, -1), dh = oh.t === e.t ? Math.abs(oh.d - e.d) : 1e9, dt2 = ot.t === e.t ? Math.abs(ot.d - e.d) : 1e9; return dh < dt2; }; // touched o's head?
+    function hitCut(c, o, sgn, mph, cls, vNow) { // a rolling cut c reached cut o (rollStep gave the closing speed and class)
+      const ctl = X.ctl(), th = touchesHead(c, o, sgn), mc = tonsOf(c), mo = tonsOf(o), ids = c.veh.map(v => v.id), tr = leadOfCut(c, sgn).t;
+      const oSv = o === X.liveCut() ? (ctl.sv || 0) : (o.kick ? o.kick.sv || 0 : 0), comp = th ? -oSv : oSv;
+      if (o === X.liveCut()) { const s2 = th ? 1 : -1; X.couple(o, c, s2); ctl.sv = (ctl.sv * mo - s2 * vNow * mc) / (mc + mo); ctl.v = Math.abs(ctl.sv); ctl.ap = null; }
+      else { X.couple(c, o, sgn); const v = (vNow * mc + comp * mo) / (mc + mo); if (v / FT < KC.STOP_MPH) delete c.kick; else c.kick.sv = sgn * v; }
+      ui.event('couple', ids, tr, mph, cls, {});
+    }
+    function meet(c, hit, sgn) { // the engine's train touched a kicked cut that is still rolling: a gentle touch pushes it (its pin is lifted), harder couples
+      const ctl = X.ctl(), th = touchesHead(c, hit, sgn), comp = th ? -(hit.kick.sv || 0) : (hit.kick.sv || 0), vme = Math.abs(ctl.sv || ctl.v || 0), mph = Math.max(0, vme - comp) / FT;
+      if (hit.kick.loose && mph <= KC.PUSH_MPH) { hit.kick.sv = (th ? -1 : 1) * vme; return 'push'; }
+      const mc = tonsOf(c), mh = tonsOf(hit), ids = hit.veh.map(v => v.id), tr = leadOfCut(c, sgn).t; X.couple(c, hit, sgn);
+      ctl.sv = (ctl.sv * mc + sgn * comp * mh) / (mc + mh); ctl.v = Math.abs(ctl.sv); ctl.ap = null;
+      ui.event('couple', ids, tr, mph, impactClass(mph, mc), { by: 'engine' }); return 'couple';
+    }
+    return Object.assign({}, ui, { adapter: ad, pin: pinN, rollAll, meet, clearOf, leadOfCut, profile, route });
+  }
+  const KICK_API = { KICK, rollStep, predict, impactClass, impactScale, canKick, trackKickable, trackKickInfo, noKickTracks, rollDistance, emit: emitKick, isLoadedHazmat: kHazLoaded, isLoaded: kLoaded, flatOrGon: kFlatGon, version: 'mw59ef161' };
+  KICK_API.ui = kickUI; KICK_API.cutTown = cutTown; KICK_API.uiVersion = 'mw59ef163'; // mw163: the shared planner / executor / rules and the cut-path adapter
+  return { kick: KICK_API, ART_L, carLen, syncCarLen, tagShow, tagColors, CUST, repairRoute, ROUTE_DIRECT, ROAD_ROUTE, normRoad, TOWN_IX, setPlacePicker, ownerRoad, farRoadOf, routeMain, routeAlt, pickRoute, routeRelease, nwPickup, nwMsg, NW_REP_CUT, NW_WRONG_FEE, numSeries, seriesOf, seriesKind, inSeries, seriesBlocks, healNumSeries, firstFreeNum, collectVehs, carRoad, usedNums, freeNum, PS1, NG, ngRng, ngRelease, ngRoll, ngAway, CABOOSE_RULE, cabOK, CABOOSE_TOAST, hopperArt, BLUE_FLAG, SPOT_REP, HOUSE_DOOR_FLAGS, blueFlags, wbCard, wbStamp, STOP_DEC, AP_MOVES, AP, PLAN, apVdes, apAccel, PICK, standHitR, audioOn, sfx, SUBDIVS, drawTags, tagLoad, liveLoad, liveLoadLine, workFrac, workKind, ECON, STORAGE_DAY, PHY, FUEL_CAP, TRUCK_GAL, TRUCK_COST, isLease, switchFee, hireRate, hireSpecOf, hireLine, demurrage, crewFuel, driveStep, consume, fuelGph, RESTART_HTML, VIEW_CARS, LPG_ART, GON_ART, PS2_ART, CF_ART, CF_GRAIN_ART, PS2K_GRAIN_ART, PS2K_GRAIN_SHARE, beamFree, LIME_ART, CF_GRAIN_SHARE, OWNER_VIA, ownerVia, biasVia, isNii, isCaboose, isLocoUnit, isRevenueFreight, cabooseMarks, cabooseTag, CABOOSE_TAG, markCaboose, healNonRevenue, openVias, openTowns, viaToDest, destToVia, townOfCustomer, townOfIx, haulMiles, HAUL_MILES, freightPay, roadToVia, pickNiiOutbound, flipVia, emptyNiiDest, parkNiiEmpty, migrateNiiEmpties, stampRelease, niiGoAway, niiKind, niiKindFits, NII_REQ_CUST, niiEligibleCustomers, niiPickOutLoad, isIdleNiiEmpty, collectIdleNii, assignNiiRequest, runNiiRequests, isPropaneDest, isIfsDest, isLpgTank, isOtherTank, carDestOk, pickViewCar, isScrapDest, isGon, isGlassDest, isGrainDest, isPs2, isCf, isCf2, cfGrainOk, GLASS_MOVES, pickGlassMove, pickGrainCar, SAND_ART, ACF_2BAY_ART, SODA_OUTSTANDING_CAP, isSodaAshCar, sodaOutstandingCount, LIME_OUTSTANDING_CAP, isLimeCar, limeOutstandingCount, BURGESS_LUMBER, BURGESS_MATERIALS, BURGESS_SHIPPER_GAP, pickBurgessMove, stencilOf, stencilTareT, stencilCapT, applyStencil, clampLoadToStencil, GLASS_SHIPPERS, SODA_GREEN_RIVER, SODA_SP, SODA_OTHER, BOTTLE_CONSIGNEES, pickGlassShipper, pickBottleConsignee, EF_WEEK, efWeekPlan, efSeason, BEAM, beamFleet, blockTogether, isBeamArt, isBeamMeta, scrapKindOf, scrapLoadOf, scrapOverlayKey, withScrapLoad, prefetchScrapLoads, armScrapGon, prepareScrapGons, efRoll, EF };
 })();
 
 // Nov 25: finance ledger lives in src/ledger.js (NII_LEDGER). Hang it on NII_SHARED when the file has already loaded.
@@ -1957,7 +2485,11 @@ if (typeof window !== 'undefined' && window.NII_SHARED && window.NII_LEDGER && !
     pickupPerCar: 3,
     noYardJobFactor: 1.35,
     swapBase: 15,     // Nov 24: swapping cuts at an interchange
-    sortPerGroup: 6   // Nov 24: per destination group when sorting a cut on the spot
+    sortPerGroup: 6,  // Nov 24: per destination group when sorting a cut on the spot
+    // Dec 3 (kicking): a kicked cut costs kickPerCut minutes (pull the pin, watch it roll, set the brake) plus kickPerCar
+    // for each car in it. A shoved car keeps its old per-car time above. Stalls/re-shoves are paid at run time, not here.
+    kickPerCut: 2,
+    kickPerCar: 1
   };
 
   const CRAFTS = ['engineer', 'fireman', 'headBrakeman', 'conductor', 'rearBrakeman'];
@@ -2161,7 +2693,20 @@ if (typeof window !== 'undefined' && window.NII_SHARED && window.NII_LEDGER && !
     return bits.reduce(function (a, h) { return a + famFactor(h); }, 0) / bits.length;
   }
 
+  // Dec 3 (kicking): minutes saved when part of a work item is kicked instead of shoved. work.kicks = {cars, cuts}
+  // (planKicks().work sets it). Saving = kicked cars * (shove per-car minutes - kickPerCar) - cuts * kickPerCut.
+  const SHOVE_PER_CAR = { classify: 'classifyPerCar', sortCut: 'classifyPerCar', buildLocal: 'buildPerCar', pickup: 'pickupPerCar', setout: 'pickupPerCar' };
+  function kickMinutesSaved(work) {
+    const k = work && work.kicks, key = work && SHOVE_PER_CAR[work.kind];
+    if (!k || !key || !(k.cars > 0)) return 0;
+    return k.cars * (SWITCH[key] - SWITCH.kickPerCar) - (k.cuts || 0) * SWITCH.kickPerCut;
+  }
   function workSwitchHours(work) {
+    const h = workSwitchHoursShoved(work);
+    const saved = kickMinutesSaved(work) / 60;
+    return saved > 0 ? Math.max(h * 0.25, h - saved) : h;
+  }
+  function workSwitchHoursShoved(work) {
     const n = work.cars != null ? work.cars : (work.carIds ? work.carIds.length : 0);
     if (work.kind === 'classify') return (SWITCH.classifyBase + SWITCH.classifyPerCar * n) / 60;
     if (work.kind === 'buildLocal') {
@@ -3223,12 +3768,368 @@ if (typeof window !== 'undefined' && window.NII_SHARED && window.NII_LEDGER && !
     return out;
   }
 
+  // ================================================================ HIRED-CREW KICKING (Dec 3, 2026)
+  // Stephen's rules: loaded flats and loaded gondolas can't be kicked; NO loaded hazmat car (LPG, NH3, any placarded
+  // load) may be in a kicked cut (KICK.HAZMAT_LOADED_MAX = 0); empties are fine. Customer spurs (industry) and steep
+  // grades are no-kick tracks. Hired crews choose kicks themselves when it saves time.
+  // All physics goes through kickApi(): NII_SHARED.kick (Cody's) when present, else the FALLBACK STUB below.
+  const KICK_FALLBACK = {
+    // Mirrors NII_SHARED.kick.KICK (mw59ef161). One source of thresholds: the stub uses these, the real API's KICK wins when present.
+    GOOD_MPH: 4,
+    HARD_MPH: 6,             // 80-ton cut: 'ok' at or under this, then 'hard'
+    DAMAGE_MPH: 8.5,         // then 'damage' above this (scaled by tonnage)
+    REF_TONS: 80,
+    TON_SCALE_MIN: 0.75, TON_SCALE_MAX: 1.25,
+    MPH_MIN: 2, MPH_MAX: 8,
+    HAZMAT_LOADED_MAX: 0,
+    STEEP_GRADE_PCT: 1.0,
+    STOP_MPH: 0.05,
+    BASE_DECEL_MPH_S: 0.07,  // stub-only rolling model (used only when NII_SHARED.kick is absent)
+    GRADE_DECEL_MPH_S: 0.22,
+    CURVE_DECEL_MPH_S: 0.02,
+    // Same dollars/rep as game.js event('couple') and as KICK.FEES: hard $30/-2, damage $120/-5.
+    FEES: { hard: [30, 2], damage: [120, 5], runthrough: [40, 2], derail: [150, 8], foul: [80, 4] }
+  };
+  // Legacy alias used by tests/callers: 'rough' is the real 'hard' class. Prefer kickFees().
+  const KICK_COST = { rough: { amt: 30, rep: 2 }, damage: { amt: 120, rep: 5 } };
+
+  // ---- car classification (fields read: type, kind, art, load.t, load.c, loaded, hazmat, placard, placarded, commodity, dest) ----
+  function carIsLoaded(car) {
+    if (!car) return false;
+    if (car.loaded === true) return true;
+    if (car.loaded === false) return false;
+    return !!(car.load && (car.load.t > 0 || car.load.c));
+  }
+  const HAZ_RE = /propane|\blpg\b|LPG|butane|anhydrous|ammonia|\bnh3\b|NH3|chlorine|sulfuric|\bacid\b|caustic|gasoline|benzene|methanol|ethylene|vinyl|explosive|hazmat|placard/i;
+  function carIsHazmatLoaded(car) {
+    if (!car || !carIsLoaded(car)) return false;
+    if (car.hazmat === true || car.placard || car.placarded === true) return true;
+    const com = ((car.load && car.load.c) || '') + ' ' + (car.commodity || '');
+    if (HAZ_RE.test(com)) return true;
+    const t = car.type || '', art = car.art || '', kind = car.kind || '';
+    if (t === 'tank_lpg' || kind === 'lpg' || /^tank_natx|^tank_sunx/.test(art)) return true; // propane tank: always placarded when loaded
+    if (String(car.dest || '') === 'IFS NH3' && (t === 'tank' || /tank/.test(t))) return true;
+    return false;
+  }
+  function carKind(car) {
+    const t = (car && (car.type || '')) || '', art = (car && car.art) || '', k = (car && car.kind) || '';
+    if (/^gon/.test(t) || k === 'gon' || /^gondola_/.test(art)) return 'gon';
+    if (/flat|centerbeam|bulkhead/i.test(t + ' ' + art + ' ' + k) || /^flat/.test(art)) return 'flat';
+    return t || k || 'other';
+  }
+  function carIsLoco(car) {
+    if (!car) return false;
+    const t = car.type || '';
+    return car.kind === 'loco' || t === 'gp9' || /^(gp|sw|rs|loco)/i.test(t);
+  }
+  function fallbackCanKick(cut) {
+    const cars = cut || [], mx = kickConst('HAZMAT_LOADED_MAX');
+    let haz = 0, hazCar = null;
+    for (let i = 0; i < cars.length; i++) {
+      const c = cars[i], k = carKind(c);
+      if (carIsLoco(c)) return { ok: false, code: 'loco', reason: 'an engine can\'t be kicked', carId: c.id };
+      if ((k === 'gon' || k === 'flat') && carIsLoaded(c)) return { ok: false, code: 'flatgon', reason: 'loaded ' + (k === 'gon' ? 'gondola' : 'flat car') + ' can\'t be kicked', carId: c.id };
+      if (carIsHazmatLoaded(c)) { haz++; hazCar = hazCar || c; }
+    }
+    if (haz > mx) return { ok: false, code: 'hazmat', reason: haz + ' loaded hazmat car' + (haz > 1 ? 's' : '') + ' in the cut (limit ' + mx + ')', hazmat: haz, carId: hazCar && hazCar.id };
+    return { ok: true, code: 'ok', hazmat: 0 };
+  }
+  function fallbackTrackKickable(trackId, info) {
+    info = info || {};
+    const kind = trackKind(trackId, info.kind);
+    if (kind === 'industry') return { ok: false, code: 'customer', reason: 'customer spur, no kicking' };
+    const steep = kickConst('STEEP_GRADE_PCT');
+    if (info.grade != null && Math.abs(info.grade) >= steep) return { ok: false, code: 'grade', reason: 'steep grade, no kicking', grade: info.grade };
+    if (info.noKick) return { ok: false, reason: 'marked no-kick' };
+    return { ok: true, code: 'ok' };
+  }
+  function fallbackImpactScale(tons) {
+    const ref = kickConst('REF_TONS'), lo = kickConst('TON_SCALE_MIN'), hi = kickConst('TON_SCALE_MAX');
+    const t = Math.max(1, +tons || ref);
+    return Math.max(lo, Math.min(hi, Math.sqrt(ref / t)));
+  }
+  function fallbackImpactClass(mph, tons) {
+    const s = fallbackImpactScale(tons), m = Math.abs(+mph || 0);
+    return m > kickConst('DAMAGE_MPH') * s ? 'damage' : m > kickConst('HARD_MPH') * s ? 'hard' : 'ok';
+  }
+  // FALLBACK physics stub: constant deceleration plus grade and curve terms. Used only when NII_SHARED.kick is absent.
+  // cut = {v mph, pos ft, tons, cars}; track = {grade %, curve or curveDeg, standingFt, standingTons, ahead}.
+  // Returns the real rollStep shape: {v, pos, stopped, couple, hit, foul}.
+  function fallbackRollStep(cut, track, dt) {
+    track = track || {};
+    const F = KICK_FALLBACK, stop = kickConst('STOP_MPH');
+    const decel = Math.max(0, F.BASE_DECEL_MPH_S + F.GRADE_DECEL_MPH_S * (track.grade || 0) + F.CURVE_DECEL_MPH_S * ((track.curveDeg != null ? track.curveDeg : track.curve) || 0));
+    const v0 = Math.max(0, +cut.v || 0), v1 = Math.max(0, v0 - decel * dt);
+    let pos = (cut.pos || 0) + ((v0 + v1) / 2) * 1.4667 * dt, couple = null, hit = null, v = v1;
+    const tons = cut.tons || cutTons(cut.cars);
+    const ahead = (track.ahead || []).slice();
+    if (track.standingFt != null) ahead.push({ at: +track.standingFt, kind: 'car', tons: track.standingTons, id: track.standingId });
+    let ob = null, p0 = +cut.pos || 0;
+    for (let i = 0; i < ahead.length; i++) {
+      const o = ahead[i];
+      if (o.at >= p0 - 0.01 && o.at <= pos + 1e-6 && (!ob || o.at < ob.at)) ob = o;
+    }
+    if (ob && ob.kind === 'car') {
+      pos = ob.at;
+      v = v1;
+      const cls = fallbackImpactClass(v, tons);
+      couple = { at: pos, mph: v, speedMph: v, tons: ob.tons, cls: cls, rough: cls !== 'ok', id: ob.id || null };
+    } else if (ob) {
+      pos = ob.at; v = 0;
+      hit = { kind: ob.kind, at: pos, mph: v1, cls: ob.kind === 'bumper' ? fallbackImpactClass(v1, tons) : (ob.kind === 'foul' ? (v1 > 1 ? 'damage' : 'hard') : 'ok') };
+    }
+    return { v: v, pos: pos, stopped: v <= stop || !!couple || !!hit, couple: couple, hit: hit, foul: hit && hit.kind === 'foul' ? { at: pos } : null };
+  }
+  function fallbackPredict(cut, track, opts) {
+    const o = opts || {}, dt = o.dt || 0.25, max = o.maxSteps || 4800;
+    const st = { v: +cut.v || 0, pos: +cut.pos || 0, cars: cut.cars, tons: cut.tons, len: cut.len };
+    for (let i = 0; i < max; i++) {
+      const r = fallbackRollStep(st, track, dt);
+      st.v = r.v; st.pos = r.pos;
+      if (r.couple) return { stopAt: r.pos, t: (i + 1) * dt, couple: r.couple, hit: null, foul: null, steps: i + 1, runthrough: [], vAfter: r.v };
+      if (r.hit || r.stopped) return { stopAt: r.pos, t: (i + 1) * dt, couple: null, hit: r.hit || null, foul: r.foul || null, steps: i + 1, runthrough: [] };
+    }
+    return { stopAt: st.pos, t: max * dt, couple: null, hit: null, foul: null, steps: max, runthrough: [], timeout: true };
+  }
+  function fallbackRollDistance(mph, tons, cars) {
+    return fallbackPredict({ v: mph, pos: 0, tons: tons, cars: cars || 1 }, {}).stopAt;
+  }
+
+  function kickConst(name) {
+    const R = kickReal();
+    if (R && R.KICK && R.KICK[name] != null) return R.KICK[name];
+    return KICK_FALLBACK[name];
+  }
+  function kickFees() {
+    return kickConst('FEES') || KICK_FALLBACK.FEES;
+  }
+  function kickReal() {
+    const g = typeof window !== 'undefined' ? window : (typeof globalThis !== 'undefined' ? globalThis : null);
+    return (g && g.NII_SHARED && g.NII_SHARED.kick) || null;
+  }
+  function asKickRes(r, why) {
+    return r && typeof r === 'object' && !Array.isArray(r)
+      ? { ok: r.ok !== undefined ? !!r.ok : (r.allowed !== undefined ? !!r.allowed : true), reason: r.reason || why || '', code: r.code, carId: r.carId, hazmat: r.hazmat, grade: r.grade }
+      : { ok: !!r, reason: r ? '' : (why || '') };
+  }
+  // The single seam to Cody's physics. Swap/adjust here only. Everything below calls kickApi().xxx.
+  // Real API notes (mw59ef161): trackKickable is a plain bool — reasons come from trackKickInfo.
+  // Prefer predict() / rollDistance() over a local stepping loop when they exist.
+  function kickApi() {
+    const R = kickReal();
+    return {
+      real: !!R,
+      version: R && R.version,
+      canKick: function (cut) {
+        if (R && R.canKick) return asKickRes(R.canKick(cut), 'can\'t kick');
+        return fallbackCanKick(cut);
+      },
+      // Always returns {ok, reason, code?} for callers. When the real API is present, the bool comes from
+      // trackKickable / trackKickInfo (second arg is town), and we also honor an explicit info.grade and
+      // our TRACKS industry kinds (HOUSE, CIC, …) so hired-crew track ids still match Stephen's no-kick rule.
+      trackKickable: function (trackId, info, town) {
+        info = info || {};
+        town = town || info.town;
+        if (R && (R.trackKickInfo || typeof R.trackKickable === 'function')) {
+          const infoR = R.trackKickInfo ? R.trackKickInfo(trackId, town) : { ok: !!R.trackKickable(trackId, town), reason: '' };
+          if (!infoR.ok) return { ok: false, reason: infoR.reason || 'no-kick track', code: infoR.code, grade: infoR.grade };
+        }
+        return fallbackTrackKickable(trackId, info);
+      },
+      trackKickInfo: function (trackId, town) {
+        if (R && R.trackKickInfo) return R.trackKickInfo(trackId, town);
+        return fallbackTrackKickable(trackId, { town: town });
+      },
+      rollStep: function (cut, track, dt) { return R && R.rollStep ? R.rollStep(cut, track, dt) : fallbackRollStep(cut, track, dt); },
+      predict: function (cut, track, opts) { return R && R.predict ? R.predict(cut, track, opts) : fallbackPredict(cut, track, opts); },
+      rollDistance: function (mph, tons, cars) { return R && R.rollDistance ? R.rollDistance(mph, tons, cars) : fallbackRollDistance(mph, tons, cars); },
+      impactClass: function (mph, tons) { return R && R.impactClass ? R.impactClass(mph, tons) : fallbackImpactClass(mph, tons); },
+      impactScale: function (tons) { return R && R.impactScale ? R.impactScale(tons) : fallbackImpactScale(tons); }
+    };
+  }
+
+  function cutTons(cut) { return (cut || []).reduce(function (a, c) { return a + (c && (c.wt || (c.load && c.load.t) || 0)); }, 0) || (cut || []).length * 30; }
+
+  // 1) Dry run, no side effects. cut = array of car objects; track = id; opts.trackInfo / opts.tracks[id] = {grade, curveDeg, standingFt, clearFt, town}.
+  // Uses predict() (real or stub) instead of a local stepping loop. On open, level track with no standing car, rollDistance() gives the stop.
+  function kickCheck(cut, trackId, mph, opts) {
+    opts = opts || {};
+    const api = kickApi(), info = opts.trackInfo || (opts.tracks && opts.tracks[trackId]) || {};
+    const town = opts.town || info.town;
+    const ck = api.canKick(cut), tk = api.trackKickable(trackId, info, town);
+    const out = { stopsAt: 0, couples: false, impactMph: 0, cls: null, fouls: false, reachesClear: false, allowed: ck.ok && tk.ok, reason: !ck.ok ? ck.reason : (!tk.ok ? tk.reason : ''), hit: null };
+    const clear = info.clearFt != null ? info.clearFt : 150;
+    const tons = cutTons(cut);
+    const st = { v: mph, pos: 0, cars: cut, tons: tons };
+    const openLevel = info.standingFt == null && !(info.ahead && info.ahead.length) && !info.grade && !info.curve && !info.curveDeg;
+    let pred;
+    if (openLevel) {
+      const d = api.rollDistance(mph, tons, cut);
+      pred = { stopAt: d, couple: null, hit: null, foul: null };
+    } else {
+      pred = api.predict(st, info, { dt: 0.25 });
+    }
+    out.stopsAt = Math.round((pred.stopAt || 0) * 10) / 10;
+    out.reachesClear = out.stopsAt >= clear;
+    if (pred.couple) {
+      out.couples = true;
+      out.impactMph = Math.round((pred.couple.speedMph != null ? pred.couple.speedMph : pred.couple.mph) * 100) / 100;
+      out.cls = pred.couple.cls || api.impactClass(out.impactMph, tons);
+      if (out.stopsAt >= clear) out.reachesClear = true;
+    }
+    if (pred.hit) {
+      out.hit = pred.hit;
+      if (!out.couples) {
+        out.impactMph = Math.round((pred.hit.mph || 0) * 100) / 100;
+        out.cls = pred.hit.cls || out.cls;
+      }
+    }
+    out.fouls = !!(pred.foul) || !!(pred.hit && pred.hit.kind === 'foul') || (!out.couples && !out.reachesClear);
+    return out;
+  }
+
+  // ---- crew skill ----
+  const GAME_YEAR = 1975.75; // Sep 1975
+  function kickSkill(crew, opts) {
+    crew = crew || {}; opts = opts || {};
+    let yrs = 0;
+    const m = /^(\d{4})-(\d\d)/.exec(crew.seniority || '');
+    if (m) yrs = Math.max(0, (opts.gameYear || GAME_YEAR) - (+m[1] + (+m[2] - 1) / 12));
+    const hrs = crew.hoursWorked || 0;
+    const fam = ((crew.familiarity && crew.familiarity.yard) || {})[opts.town || ''] || 0;
+    return round2(clamp(0.45 * clamp(yrs / 25, 0, 1) + 0.45 * clamp(hrs / 8000, 0, 1) + 0.1 * clamp(fam / 80, 0, 1), 0, 1));
+  }
+  // mph standard deviation of the speed the crew actually kicks at vs aimed: ~1.6 for a rookie, ~0.35 for a veteran
+  function kickSpread(crew, opts) { return round2(0.35 + 1.25 * (1 - kickSkill(crew, opts))); }
+  function gauss(rng) {
+    const u = Math.max(1e-9, rng()), v = rng();
+    return Math.sqrt(-2 * Math.log(u)) * Math.cos(2 * Math.PI * v);
+  }
+  function mulberry(seed) { let a = seed >>> 0; return function () { a = (a + 0x6D2B79F5) >>> 0; let t = a; t = Math.imul(t ^ (t >>> 15), t | 1); t ^= t + Math.imul(t ^ (t >>> 7), t | 61); return ((t ^ (t >>> 14)) >>> 0) / 4294967296; }; }
+
+  // 2) Per cut: kick or shove. work: {kind, carIds | cars, track}; opts: {carsById|cars, destOf(car), tracks, crew, targetImpact}
+  // A work item's cars are grouped into consecutive cuts by destination track (car.dest / car.destTrack / destOf / work.track).
+  // A cut containing illegal cars (loaded flat/gon, loaded hazmat) is split into runs of legal cars (kickable if still worthwhile)
+  // and the illegal cars, which are shoved. Returns {plan:[{cut:[ids], track, mph}], shoves:[{carIds, track, reason}], reasons:[], kicks:{cars,cuts}, minutes:{kick,shove}, work}.
+  function planKicks(work, opts) {
+    opts = opts || {}; work = work || {};
+    const api = kickApi(), out = { plan: [], shoves: [], reasons: [], kicks: { cars: 0, cuts: 0 }, minutes: { kick: 0, shove: 0 }, work: work };
+    const key = SHOVE_PER_CAR[work.kind];
+    if (!key) { out.reasons.push('work kind ' + work.kind + ' is always shoved'); return out; }
+    const byId = {};
+    (Array.isArray(opts.cars) ? opts.cars : []).forEach(function (c) { byId[c.id] = c; });
+    Object.keys(opts.carsById || {}).forEach(function (k) { byId[k] = opts.carsById[k]; });
+    const cars = (work.cars && work.cars.length && typeof work.cars[0] === 'object' ? work.cars : (work.carIds || []).map(function (id) { return byId[id] || { id: id }; }));
+    const destOf = function (c) { return opts.destOf ? opts.destOf(c) : (c.destTrack || c.dest || work.track || null); };
+    const perCar = SWITCH[key], target = opts.targetImpact != null ? opts.targetImpact : kickConst('GOOD_MPH'), sigma = kickSpread(opts.crew, { town: work.town || workTown(work) });
+    // consecutive cuts by destination
+    const cuts = [];
+    cars.forEach(function (c) { const d = destOf(c), L = cuts[cuts.length - 1]; if (L && L.track === d) L.cars.push(c); else cuts.push({ track: d, cars: [c] }); });
+    function shove(cs, track, why) { out.shoves.push({ carIds: cs.map(function (c) { return c.id; }), track: track, reason: why }); out.reasons.push(track + ': shove ' + cs.length + ' car(s): ' + why); out.minutes.shove += perCar * cs.length; }
+    cuts.forEach(function (cut) {
+      const tk = api.trackKickable(cut.track, (opts.tracks || {})[cut.track], opts.town || work.town || workTown(work));
+      if (!tk.ok) { shove(cut.cars, cut.track, tk.reason); return; }
+      // split into runs of legal / illegal cars (order preserved)
+      const runs = [];
+      cut.cars.forEach(function (c) {
+        const legal = api.canKick([c]).ok, L = runs[runs.length - 1];
+        if (L && L.legal === legal) L.cars.push(c); else runs.push({ legal: legal, cars: [c] });
+      });
+      const split = runs.length > 1;
+      runs.forEach(function (run) {
+        if (!run.legal) { shove(run.cars, cut.track, api.canKick(run.cars).reason || 'illegal car'); return; }
+        const ck = api.canKick(run.cars);
+        if (!ck.ok) { shove(run.cars, cut.track, ck.reason); return; }
+        // aim for a gentle (cls ok) coupling: lowest mph whose impact is closest to the target
+        let best = null;
+        for (let mph = 1; mph <= 12.01; mph += 0.25) {
+          const r = kickCheck(run.cars, cut.track, mph, { tracks: opts.tracks });
+          if (r.couples && r.cls === 'ok' && (!best || Math.abs(r.impactMph - target) < Math.abs(best.r.impactMph - target))) best = { mph: mph, r: r };
+        }
+        if (!best) { shove(run.cars, cut.track, 'no gentle kick speed couples (track too short, steep or open)'); return; }
+        // a rookie's spread may stall or hit: expected re-shove cost (a stall costs one shove of the whole cut)
+        const lowR = kickCheck(run.cars, cut.track, Math.max(0.3, best.mph - sigma), { tracks: opts.tracks });
+        const pStall = lowR.couples ? 0.1 : 0.4;
+        const shoveMin = perCar * run.cars.length;
+        const kickMin = SWITCH.kickPerCut + SWITCH.kickPerCar * run.cars.length + pStall * shoveMin;
+        if (kickMin >= shoveMin) { shove(run.cars, cut.track, 'kicking would not save time (' + round2(kickMin) + ' vs ' + round2(shoveMin) + ' min)'); return; }
+        out.plan.push({ cut: run.cars.map(function (c) { return c.id; }), track: cut.track, mph: best.mph });
+        out.kicks.cars += run.cars.length; out.kicks.cuts++;
+        out.minutes.kick += SWITCH.kickPerCut + SWITCH.kickPerCar * run.cars.length;
+        out.reasons.push(cut.track + ': kick ' + run.cars.length + ' car(s) at ' + best.mph + ' mph (impact ~' + best.r.impactMph + ')' + (split ? ' after splitting out cars that must be shoved' : ''));
+      });
+    });
+    out.work = Object.assign({}, work, { kicks: { cars: out.kicks.cars, cuts: out.kicks.cuts } });
+    return out;
+  }
+
+  // 3) Execute in order with the crew's speed error. results[i] = {cut, track, aimedMph, actualMph, cls, stalledShort, fouled, handbrakes, ...}
+  // Stall short or foul costs a re-shove (reShove true; extraMinutes). 'hard' = fine, 'damage' = damage (see crewKickCosts).
+  // Anything left standing on the kick track gets handbrakes (handbrakes true, handbrakeCars = trailing car).
+  function runKickPlan(plan, crew, rng, opts) {
+    opts = opts || {}; rng = rng || Math.random;
+    const sigma = kickSpread(crew, { town: opts.town }), carsById = opts.carsById || {};
+    const results = [];
+    (plan || []).forEach(function (k) {
+      const cars = k.cut.map(function (id) { return carsById[id] || { id: id }; });
+      const actual = Math.max(0.3, round2(k.mph + gauss(rng) * sigma));
+      const r = kickCheck(cars, k.track, actual, { tracks: opts.tracks });
+      const stalled = r.allowed && !r.couples;
+      const rec = { cut: k.cut.slice(), track: k.track, aimedMph: k.mph, actualMph: actual, impactMph: r.impactMph, cls: r.couples ? r.cls : null,
+        stalledShort: stalled, fouled: stalled && r.fouls, coupled: r.couples, stopsAt: r.stopsAt, handbrakes: false, handbrakeCars: [], reShove: false, extraMinutes: 0, refused: !r.allowed ? r.reason : null };
+      if (!r.allowed) { rec.reShove = true; rec.extraMinutes = SWITCH.classifyPerCar * k.cut.length; }
+      else {
+        if (stalled) { rec.reShove = true; rec.extraMinutes = SWITCH.classifyPerCar * k.cut.length; }
+        rec.handbrakes = true; rec.handbrakeCars = [k.cut[k.cut.length - 1]]; // left standing (alone or coupled onto the string)
+      }
+      results.push(rec);
+    });
+    return results;
+  }
+  function kickSummary(results) {
+    return { kicks: results.length, reShoves: results.filter(function (r) { return r.reShove; }).length, extraMinutes: results.reduce(function (a, r) { return a + r.extraMinutes; }, 0),
+      rough: results.filter(function (r) { return r.cls === 'hard'; }).length, damage: results.filter(function (r) { return r.cls === 'damage'; }).length };
+  }
+
+  // 5) Signed ledger entries (negative = money out), same shape as ledger.makeEntry.
+  // Prices come from KICK.FEES when NII_SHARED.kick is present, else the fallback copy of those same numbers.
+  // Those amounts match game.js event('couple'): hard $30 / -2 rep, damage $120 / -5 rep. No new prices.
+  // Mapped to the real impact classes: 'hard' -> cat 'fines', 'damage' -> cat 'damage', one entry per kick on its lead car.
+  // Extra event classes (runthrough / derail / foul) also use KICK.FEES and are booked as 'damage'.
+  function crewKickCosts(results, o) {
+    o = o || {};
+    const FEES = kickFees();
+    const entries = [];
+    let rep = 0;
+    function add(cls, cat, r, note) {
+      const fee = FEES[cls];
+      if (!fee) return;
+      const base = { t: o.t || 0, town: o.town, jobId: o.jobId, personId: (o.personIds || [])[0], carId: (r.cut && r.cut[0]), cat: cat, amt: -fee[0], note: note };
+      entries.push(base);
+      rep -= fee[1];
+    }
+    (results || []).forEach(function (r) {
+      const mph = (r.impactMph != null ? r.impactMph : r.actualMph) || 0;
+      const kind = r.hit && r.hit.kind;
+      if (kind === 'runthrough' && r.hit.derail) add('derail', 'damage', r, 'Derailed running through a switch at ' + mph.toFixed(1) + ' mph (kicked)');
+      else if (kind === 'runthrough') add('runthrough', 'damage', r, 'Ran through a switch at ' + mph.toFixed(1) + ' mph (kicked)');
+      else if (kind === 'foul' || r.cls === 'foul') add('foul', 'damage', r, 'Fouled a switch at ' + mph.toFixed(1) + ' mph (kicked)');
+      else if (r.cls === 'hard') add('hard', 'fines', r, 'Rough coupling at ' + mph.toFixed(1) + ' mph (kicked)');
+      else if (r.cls === 'damage') add('damage', 'damage', r, 'Hard hit at ' + mph.toFixed(1) + ' mph (kicked)');
+    });
+    entries.forEach(function (e) { Object.keys(e).forEach(function (k) { if (e[k] === undefined) delete e[k]; }); });
+    entries.rep = rep;
+    return entries;
+  }
+
   return {
     HOS: HOS,
     MAIN_MPH: MAIN_MPH,
     YARD_MPH: YARD_MPH,
     TAXI_MPH: TAXI_MPH,
     SWITCH: SWITCH,
+    kickApi: kickApi, kickCheck: kickCheck, planKicks: planKicks, runKickPlan: runKickPlan, kickSummary: kickSummary, crewKickCosts: crewKickCosts,
+    kickSkill: kickSkill, kickSpread: kickSpread, kickMinutesSaved: kickMinutesSaved, carIsHazmatLoaded: carIsHazmatLoaded, carIsLoaded: carIsLoaded, mulberry: mulberry, KICK_COST: KICK_COST, kickConst: kickConst, kickFees: kickFees,
     CRAFTS: CRAFTS,
     CRAFT_LABEL: CRAFT_LABEL,
     BID_CRAFTS: BID_CRAFTS,
@@ -8868,7 +9769,7 @@ function merge(c, o, hit, dirSign) {
 let UNC_ON = false;
 function setUncouple(on) { UNC_ON = on; const b = document.getElementById('uncBtn'); if (b) { b.classList.toggle('on', on); b.setAttribute('aria-pressed', on); } if (on) toast('Uncouple: tap the car to cut off (it and the cars beyond it stay).'); }
 function uncouple(c, i) {
-  if (Math.abs(c.v) * MPH > 1) { toast('Stop first, then pull the pin.', 'bad'); return false; }
+  if (Math.abs(c.v) * MPH > 1) { if (locoOf(c)) return !!kickPin(c, i); toast('Stop first, then pull the pin.', 'bad'); return false; } // mw59ef161: pulling the pin on the move is a kick
   const a = c.veh.slice(0, i + 1), b = c.veh.slice(i + 1); if (!b.length) return false;
   const cid = 'c' + state.nextCid++; c.veh = a; state.cons[cid] = { id: cid, veh: b, v: 0 };
   b.forEach(id => { V(id).cid = cid; });
@@ -8937,12 +9838,131 @@ function moveWithContacts(c, dx) {
     if (ob.kind === 'veh') {
       const o = C(ob.veh.cid), m1 = weight(c), m2 = weight(o);
       for (const id of o.veh) V(id).ngPicked = true; // Nov 3: the player coupled these himself (the stray-car cleanup never takes them)
-      merge(c, o, ob, sign); c.v = c.v * m1 / (m1 + m2); event('couple', mph);
+      const kr = o.kick && o.v ? kickRel(c, o, ob, sign) : null; // mw59ef161: a kicked cut still rolling: closing speed + momentum; its pin is lifted, so a gentle touch just pushes it
+      if (kr && o.kick.loose && kr.mph <= KC.PUSH_MPH) { kickPush(c, o, kr, sign, Math.abs(dx) - ob.t); reindex(); return; }
+      const kIds = o.veh.slice(); merge(c, o, ob, sign); if (kr) { c.v = (c.v * m1 + sign * kr.comp * m2) / (m1 + m2); event('couple', kr.mph); KK.emit({ type: 'couple', cars: kIds, track: SEG[(sign > 0 ? front(c) : rear(c)).s].name, mph: Math.round(kr.mph * 100) / 100, rough: kr.mph > 4, cls: KK.impactClass(kr.mph, m1), town: 'mattoon', by: 'engine' }); } else { c.v = c.v * m1 / (m1 + m2); event('couple', mph); }
       if (state.ap) { state.ap = null; c.v = 0; }
     } else { c.v = 0; if (state.ap) state.ap = null; event(ob.kind, ob.kind === 'edge' ? ob.node : mph); }
     reindex();
   } else { moveConsist(c, dx); reindex(); }
 }
+// ---- mw59ef163 KICKING (Stephen, CC-26; universal in mw163). Free-rolling cuts, pulling the pin on the move (Drive), and the tap-mode kick planner.
+// Physics and rules are NII_SHARED.kick; the planner UI, previews, executor, events, fees and rules are NII_SHARED.kick.ui (the same code in every town).
+// Here: only Mattoon's track adapter (graph engine: SEG / NODES / walk) and the free-roll glue.
+const KK = NII_SHARED.kick, KC = KK.KICK;
+const kCarName = v => v ? `${roadOf(v)} ${v.num}` : 'a car';
+function kp() { return KU.kp(); } // saved with the town (plain data)
+
+// what lies ahead of point p (a cut's lead end): cars, bumpers, fouled and misaligned switches, curvature -> track profile for KK.rollStep / KK.predict
+function kickProfile(p, maxDist, self, opt) {
+  const ahead = [], switches = [], curve = [], segs = [], grade = [], virt = (opt && opt.virtual) || [];
+  walk(p, maxDist, 'follow', (s, d, dir, span, t) => {
+    segs.push({ at: t, s }); { const gr = (KC.GRADES.mattoon || {})[SEG[s].name]; if (gr) grade.push([t, t + span, gr * dir]); }
+    for (const e of ENDS[s]) { if (e.v.cid === self) continue; const delta = (e.d - d) * dir; if (delta >= -0.02 && delta <= span + 0.02) ahead.push({ at: t + Math.max(0, delta), kind: 'car', tons: C(e.v.cid) ? weight(C(e.v.cid)) : e.v.wt, id: e.v.id, veh: e.v, w: e.w, cid: e.v.cid, track: SEG[s].name }); }
+    for (const e of virt) if (e.s === s) { const delta = (e.d - d) * dir; if (delta >= -0.02 && delta <= span + 0.02) ahead.push({ at: t + Math.max(0, delta), kind: 'car', tons: e.tons || 60, id: e.id || null, virtual: true, track: SEG[s].name }); }
+    for (let x = 0; x + 1 < span; x += 10) { const x1 = Math.min(span, x + 10), a = tanAt(s, d + dir * x), b = tanAt(s, d + dir * x1), ang = Math.abs(Math.atan2(a[0] * b[1] - a[1] * b[0], a[0] * b[0] + a[1] * b[1])) / DEG, deg = ang / (x1 - x) * 100; if (deg > 0.2) curve.push([t + x, t + x1, deg]); }
+  }, (node, t, nx) => {
+    const n = NODES[node]; if (n.type === 'switch') switches.push({ at: t, node, clearFt: 0 });
+    const cv = COVER[node]; if (cv) for (const cid of cv) if (cid !== self) { ahead.push({ at: t, kind: 'foul', node, track: n.tag || node }); break; }
+    if (nx.stop) ahead.push({ at: t, kind: nx.stop === 'bumper' ? 'bumper' : 'end', node });
+    else if (nx.misaligned) ahead.push({ at: t, kind: 'misaligned', node, leg: nx.leg });
+  });
+  return { ahead, switches, curve, segs, grade };
+}
+const kLen = ids => ids.reduce((a, id) => a + V(id).L, 0);
+const kTonsOf = ids => ids.reduce((a, id) => a + V(id).wt, 0);
+function kickMove(k, dx) { // moveConsist for a free cut: a switch it trails through has already been forced by kickHit
+  if (!dx) return; const onRun = (node, leg) => { state.sw[node] = leg; }, vs = k.veh.map(V);
+  if (dx > 0) for (const v of vs) { v.f = advance(v.f, dx, onRun); v.r = advance(v.r, dx, onRun); }
+  else for (let i = vs.length - 1; i >= 0; i--) { const v = vs[i]; v.r = retreat(v.r, -dx, onRun); v.f = retreat(v.f, -dx, onRun); }
+}
+function kickRollAll(dt) { if (VISIT) return; for (const k of Object.values(state.cons)) if (k && k.kick && !locoOf(k)) { if (!k.v) { kickStopped(k, SEG[front(k).s].name, null); continue; } kickRoll(k, dt); } }
+function kickRoll(k, dt) {
+  const sign = Math.sign(k.v), ids = k.veh.slice(), cars = ids.map(V), L = kLen(ids), tons = weight(k), lead = sign > 0 ? front(k) : rev(rear(k));
+  const prof = kickProfile(lead, Math.abs(k.v) * dt + 3, k.id);
+  const r = KK.rollStep({ v: Math.abs(k.v) * MPH, pos: 0, tons, cars, len: L }, prof, dt);
+  if (r.pos > 0) kickMove(k, sign * r.pos);
+  const trk = SEG[(sign > 0 ? front(k) : rear(k)).s].name;
+  if (r.couple) { kickCouple(k, r, sign, ids); return; }
+  k.v = sign * r.v * FTS;
+  if (r.hit) {
+    const h = r.hit, tag = h.node && NODES[h.node] ? NODES[h.node].tag : '';
+    if (h.kind === 'runthrough') { if (h.ob && h.ob.leg) state.sw[h.node] = h.ob.leg; KU.event('runthrough', ids, trk, h.mph, 'damage', { derail: !!h.derail, node: h.node, tag }); if (h.derail) k.v = 0; }
+    else if (h.kind === 'foul') { KU.event('foul', ids, trk, h.mph, h.cls, { sideswipe: true, node: h.node, tag }); k.v = 0; }
+    else { k.v = 0; reindex(); kickStopped(k, trk, h); return; }
+  }
+  reindex(); if (!k.v) kickStopped(k, trk, null);
+}
+function kickCouple(k, r, sign, ids) {
+  const ob = r.couple.ob, o = ob && C(ob.cid), mph = r.couple.mph, trk = ob ? ob.track : SEG[front(k).s].name;
+  if (!o) { k.v = sign * r.v * FTS; reindex(); return; }
+  const m1 = weight(k), m2 = weight(o); for (const id of o.veh) V(id).ngPicked = true;
+  if (locoOf(o)) { // rolled into the engine's train: it joins the train, which keeps its own orientation
+    const kEnd = sign > 0 ? { veh: V(k.veh[0]), w: 'f' } : { veh: V(k.veh[k.veh.length - 1]), w: 'r' }, ds = (ob.veh.id === o.veh[0] && ob.w === 'f') ? 1 : -1;
+    const ov = o.v; merge(o, k, kEnd, ds); o.v = (ov * m2 - ds * mph * FTS * m1) / (m1 + m2); if (state.ap) state.ap = null;
+  } else { merge(k, o, ob, sign); k.v = sign * r.v * FTS; if (Math.abs(k.v) * MPH < KC.STOP_MPH) { k.v = 0; delete k.kick; } }
+  reindex(); KU.event('couple', ids, trk, mph, r.couple.cls, { onto: ob.veh ? ob.veh.id : null, tons: m2 });
+}
+function kickStopped(k, trk, hit) {
+  delete k.kick; k.v = 0; const ids = k.veh.slice();
+  const fouls = Object.keys(COVER).filter(n => NODES[n] && NODES[n].type === 'switch' && COVER[n].has(k.id)), short = [front(k), rear(k)].some(p => { const c = segClear(p.s); return c && (p.d < c[0] - 0.5 || p.d > c[1] + 0.5); });
+  KU.settle(ids, trk, hit, fouls, short);
+}
+// pull the pin on the move: car index i is the last car of the front part (same split as uncouple). The part without the engine rolls free.
+function kickPin(c, i, opt) {
+  const a = c.veh.slice(0, i + 1), b = c.veh.slice(i + 1); if (!a.length || !b.length) return null;
+  const isL = id => TYPES[V(id).type].kind === 'loco', la = a.some(isL), lb = b.some(isL);
+  if (la === lb) { toast('Pull the pin between your engine and the cars you want to kick.', 'bad'); return null; }
+  const cut = la ? b : a, cars = cut.map(V), sign = Math.sign(c.v) || 1, cutLeads = (cut === a) === (sign > 0), mph = Math.abs(c.v) * MPH, under = new Set(); for (const v of cars) { under.add(v.f.s); under.add(v.r.s); }
+  const why = KU.pinReason(cut, mph, cutLeads, cutLeads ? (sign > 0 ? front(c) : rev(rear(c))) : null, c, under); if (why) { toast(why, 'bad'); return null; }
+  const cid = 'c' + state.nextCid++; c.veh = a; state.cons[cid] = { id: cid, veh: b, v: c.v }; b.forEach(id => { V(id).cid = cid; });
+  const kc = la ? state.cons[cid] : c; kc.kick = { t0: state.time, mph: Math.round(mph * 100) / 100, from: SEG[V(cut[0]).f.s].name, plan: !!(opt && opt.plan), loose: true }; // loose: the pin is lifted, it won't recouple to the engine on a gentle touch
+  reindex(); sfx('pin'); toast(`Pin pulled: ${cut.length === 1 ? kCarName(cars[0]) : cut.length + ' cars'} kicked at ${mph.toFixed(1)} mph.`, 'good'); save(); return kc;
+}
+function kickRel(c, o, ob, sign) { // c (moving sign) touched rolling cut o at end ob: o's speed along our motion, closing speed
+  const tf = ob.veh.id === o.veh[0] && ob.w === 'f', comp = tf ? -o.v : o.v; return { comp, oSign: tf ? -1 : 1, mph: Math.max(0, Math.abs(c.v) - comp) * MPH }; }
+function kickPush(c, o, kr, sign, rem) { o.v = kr.oSign * Math.abs(c.v); if (rem > 0) { kickMove(o, kr.oSign * rem); moveConsist(c, sign * rem); } }
+// a route ahead of p to segment target, lining facing switches; -> { t: ft to the target's entry, sets: [[node, leg]], segs, entry }
+function kickRoute(p, target, maxD) {
+  let best = null;
+  const go = (s, d, dir, t, sets, segs, depth) => {
+    if (depth > 40 || t > maxD || (best && t >= best.t)) return;
+    if (s === target) { best = { t, sets: sets.slice(), segs: segs.concat(s), entry: { s, d, dir } }; return; }
+    const sg = SEG[s], rem = dir > 0 ? sg.len - d : d, t2 = t + rem, nodeId = dir > 0 ? sg.b : sg.a, end = dir > 0 ? 'b' : 'a', n = NODES[nodeId];
+    if (!n || n.type === 'edge' || n.type === 'bumper') return;
+    let outs; if (n.type === 'joint') outs = [[linkEq(n.links[0], s, end) ? n.links[1] : n.links[0], null]];
+    else if (linkEq(n.trunk, s, end)) outs = [[n.N, 'N'], [n.R, 'R']]; else outs = [[n.trunk, linkEq(n.N, s, end) ? 'N' : 'R']];
+    for (const [l, leg] of outs) { if (!l) continue; if (leg && n.locked && state.sw[nodeId] !== leg) continue; const e = enter(l); go(e.s, e.d, e.dir, t2, leg ? sets.concat([[nodeId, leg]]) : sets, segs.concat(s), depth + 1); }
+  };
+  go(p.s, p.d, p.dir, 0, [], [], 0); return best;
+}
+// ---- Mattoon's adapter for NII_SHARED.kick.ui (the planner needs nothing else from this town)
+const KU = KK.ui({
+  town: 'mattoon', host: () => state, esc: t => esc(t), save: () => save(), toast: (m, k) => toast(m, k), showModal: h => showModal(h), hideModal: () => hideModal(), sfx: n => sfx(n),
+  penalty: (amt, rep, note) => { book('damage', amt, { note }); state.rep -= rep; state.dayBad = true; }, mode: () => state.mode, time: () => state.time,
+  engine: () => locoCons(), trainIds: c => c.veh.slice(), isLoco: id => TYPES[V(id).type].kind === 'loco', car: id => V(id), carName: id => kCarName(V(id)), len: ids => kLen(ids), tons: ids => kTonsOf(ids),
+  hasTrack: n => SI[n] != null, segName: s => SEG[s].name,
+  endLabel: sg => { const c = locoCons(); if (!c) return ''; const a = xy(front(c).s, front(c).d)[0], b = xy(rear(c).s, rear(c).d)[0]; return ((sg > 0 ? a < b : a > b) ? KC.END_NAMES.mattoon[0] : KC.END_NAMES.mattoon[1]) + ' end'; },
+  leadPt: (c, block, sign) => sign > 0 ? V(block[0]).f : rev(V(block[block.length - 1]).r), back: (p, d) => retreat(p, d), fwd: (p, d) => advance(p, d),
+  route: (p, track, maxD) => kickRoute(p, SI[track], maxD), profile: (p, maxD, c, opt) => kickProfile(p, maxD, c.id, opt),
+  withSw: (sets, fn) => { const saved = {}; for (const [node, leg] of sets) { saved[node] = state.sw[node]; state.sw[node] = leg; } try { return fn(); } finally { for (const nd in saved) state.sw[nd] = saved[nd]; } },
+  fouledSw: (sets, c) => { for (const [node, leg] of sets) if (state.sw[node] !== leg && COVER[node] && [...COVER[node]].some(x => x !== c.id)) return NODES[node].tag; return ''; },
+  claimed: r => { if (window.NII_CALLSHEET && NII_CALLSHEET.guard) for (const s of r.segs) if (NII_CALLSHEET.guard('mattoon', s, true)) return KU.label(SEG[s].name); return ''; },
+  locate: p => ({ s: p.s, d: p.d, name: SEG[p.s].name }), rearOf: (stop, L) => rev(advance(rev(stop), L)), nodeTag: node => (NODES[node] && NODES[node].tag) || node,
+  foulsIn: (stop, L) => { const f = []; walk(rev(stop), L, 'follow', null, (node, t) => { if (t > 0.5 && t < L - 0.5 && NODES[node].type === 'switch') f.push(node); }); return f; },
+  inClear: (stop, rear, tid) => { const s = SI[tid], clr = segClear(s); return rear.s === s && !!clr && Math.min(stop.d, rear.d) >= clr[0] - 0.5 && Math.max(stop.d, rear.d) <= clr[1] + 0.5; },
+  entryFt: (r, stop) => Math.abs(stop.d - r.entry.d), proj: p => pr(...xy(p.s, p.d)),
+  rollingLabels: () => Object.values(state.cons).filter(k => k && k.kick && k.v).map(k => ({ pt: Math.sign(k.v) > 0 ? front(k) : rear(k), mph: Math.abs(k.v) * MPH })),
+  speed: c => Math.abs(c.v), setSpeed: (c, v) => { c.v = v; }, move: (c, sign, ds) => moveWithContacts(c, sign * ds), count: c => c.veh.length,
+  lineSets: sets => { for (const [node, leg] of sets) state.sw[node] = leg; },
+  lineBack: (c, sg, dist) => { const lead = sg > 0 ? front(c) : rev(rear(c)); walk(lead, dist + 5, 'follow', null, (node, t, nx) => { if (nx.misaligned) state.sw[node] = nx.leg; }); },
+  pin: (c, ids, sign, opt) => kickPin(c, sign > 0 ? ids.length - 1 : c.veh.length - ids.length - 1, opt),
+  rolling: id => { const v = V(id), k = v && C(v.cid); return !!(k && k.kick); },
+  clearAuto: () => { state.ap = null; state.stopping = false; }, clearAutoOnly: () => { state.ap = null; }, stopping: () => state.stopping
+});
+function kickEvent(...a) { return KU.event(...a); } function kickFee(k, n) { return KU.fee(k, n); } function kickCheck(k, c, o) { return KU.check(k, c, o); } function kickPreviewAll() { return KU.previewAll(); }
+function kickCutOptions(c) { return KU.cutOptions(c); } function kickPlanOpen(m) { return KU.planOpen(m); } function kickAdd(a, b, c) { return KU.add(a, b, c); }
+function kickRunStart() { return KU.runStart(); } function kickRunEnd(m, b) { return KU.runEnd(m, b); } function kickRunStep(c, dt) { return KU.runStep(c, dt); } function kickDraw(g) { return KU.draw(g); }
 // tap mode autopilot: lead end of the train goes to the tapped spot at yard speed
 // ---- track speed: 25 mph on the main, 10 mph everywhere else (yard, house, engine, IC, customer tracks). Was: no per-track limit
 // (65 mph hard cap in drive mode, a 10 mph warning, tap mode at 8 mph).
@@ -11156,6 +12176,7 @@ function drawScene(dt) {
     if (pk && pk.kind !== 'coupler') drawPickHi(g, pk.kind === 'car' ? { kind: 'car', car: pk.car, hover: true } : pk.kind === 'stand' ? { kind: 'stand', k: pk.k } : { kind: 'track', s: pk.s, d: pk.d, hover: true }, 0.55); }
   // tap-mode target
   if (state.ap && state.ap.target) { const [x, y] = xy(state.ap.target.s, state.ap.target.d), p = pr(x, y); g.beginPath(); g.arc(p[0], p[1], 9, 0, 7); g.fillStyle = 'rgba(33,164,83,.85)'; g.fill(); g.strokeStyle = '#fff'; g.lineWidth = 2; g.stroke(); }
+  try { kickDraw(g); } catch (e) { } // mw59ef161: kick previews + rolling cuts
   // (uncoupling is done with the Uncouple button + a car tap; no scissors markers are drawn)
   // F marker over the engine's short hood end
   if (!locoOf(c)) { /* no engine in town */ } else {
@@ -11795,9 +12816,10 @@ function stopTrainForSim() { // Nov 13: Sim time stops your engine first so it d
 function simStep(dt) {
   state.time += dt; const c = locoCons();
   { const th = Math.max(0, Math.min(1, (state.ctl.notch || 0) / 8)), l0 = locoOf(c); book('crew', ECON.CREW_HR * dt / 3600); if (l0 && l0.fuel > 0) book('fuel', (ECON.FUEL_IDLE_HR + (ECON.FUEL_MAX_HR - ECON.FUEL_IDLE_HR) * th) * dt / 3600); accrueHire(dt); }
+  kickRollAll(dt); // mw59ef161: kicked cuts roll free (with or without an engine in town)
   if (!c) { if ((workT += dt) >= 5) { workT = 0; workTick(); bfTick(); neogaAway(); } return; }
   if (state.stopping) { if (Math.abs(c.v) < 0.05) { c.v = 0; state.stopping = false; } else { const sp = Math.max(0, Math.abs(c.v) - NII_SHARED.STOP_DEC * dt); c.v = Math.sign(c.v) * sp; moveWithContacts(c, c.v * dt); return; } }
-  stepConsist(c, dt);
+  if (!kickRunStep(c, dt)) stepConsist(c, dt); // mw59ef161: tap-mode kick plan drives the engine while it runs
   if (Math.abs(c.v) < 0.05 && !state.ap) checkJob(); else repWatch();
   if ((workT += dt) >= 5) { workT = 0; workTick(); bfTick(); neogaAway(); }
 }
@@ -11889,7 +12911,9 @@ function boot() {
   setTimeout(() => { try { fixEnginePG(); } catch (e) { try { const u = new URL(location.href); u.searchParams.delete('fix'); history.replaceState(null, '', u.pathname + (u.search || '') + u.hash); } catch (er) { } } }, 0);
   if (NII.TEST && !VISIT && !state.testInit) { state.testInit = 1; state.rep = Math.max(state.rep || 0, NII.TEST === 'rep100' ? 100 : 200); save(); } /* Nov 17: named test games (?test=mw126a) start like rep200 */ // Nov 5 / Nov 13: test game starts at 100 or 200 rep (checkUnlocks opens the matching towns)
   try { NII.setOnLeave(save); } catch (e) { }
-  { const act = $('actions'); if (act && !act.querySelector('[data-act="endDayAsk"]')) act.insertAdjacentHTML('beforeend', '<button class="act" data-act="endDayAsk">End day</button>'); } // Nov 13 (Stephen: same rules on every map): End day on the bottom bar, as in Effingham and Neoga
+  { const act = $('actions'); if (act && !act.querySelector('[data-act="endDayAsk"]')) act.insertAdjacentHTML('beforeend', '<button class="act" data-act="endDayAsk">End day</button>'); }
+  try { KU.mount(); } catch (e) { } // mw59ef163: the Kicks button (shared mount, same in every town)
+  setTimeout(() => { try { Object.assign(window.__game, { KICK: KC, kickPin, kickCheck, kickRoute, kickProfile, kickPlan: kp, kickAdd, kickRunStart, kickPreviewAll, kickPlanOpen, kickRollAll, kickCutOptions, kick: KU }); } catch (e) { } }, 0); // mw59ef163 test hooks // Nov 13 (Stephen: same rules on every map): End day on the bottom bar, as in Effingham and Neoga
   { const sb = $('sceneBtns'), tb = document.createElement('button'); tb.id = 'townsBtn'; tb.setAttribute('aria-label', 'Go to another town'); tb.textContent = 'Towns'; tb.onclick = () => NII.pickTown(); if (sb) sb.insertBefore(tb, $('tagsBtn')); }
   if (!VISIT) setTimeout(() => { try { crossArrive(); const x = NII.takeCross(); if (x && x.to !== 'mattoon') crossStart(x); } catch (e) { } }, 300);
   { const pn = $('panel'); if (pn) pn.addEventListener('pointerdown', () => { state.crossGo = null; crossAsk = null; }, true); } // any cab control cancels a cross-town trip
