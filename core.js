@@ -3449,7 +3449,7 @@ window.NII_CREW_ART = {"bill-kessler":{"portrait":"data:image/png;base64,iVBORw0
   function reservedCabs(exceptId) {
     const used = {}, day = G.dayNo();
     (st().calls || []).forEach(function (c) {
-      if (c.day === day && c.caboose && c.id !== exceptId) used[c.caboose] = true;
+      if (c.day === day && c.caboose && c.id !== exceptId && !(c.sim && c.sim.finished)) used[c.caboose] = true;
     });
     return used;
   }
