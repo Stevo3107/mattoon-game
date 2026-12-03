@@ -414,7 +414,19 @@ function drawSpotMarks() { for (const sp of SPOTS) { const L = SPOT_LEN[sp.dest]
     for (let d = d0; ; d += 3) { const dd = Math.min(d, d1), p = ptAt(sp.t, dd), q = ptAt(sp.t, Math.min(T[sp.t].len, dd + 0.5)), p0 = ptAt(sp.t, Math.max(0, dd - 0.5)), tx = q[0] - p0[0], ty = q[1] - p0[1], n = Math.hypot(tx, ty) || 1, nx = -ty / n * 4.6, ny = tx / n * 4.6;
       a.push([sx(p[0] + nx), sy(p[1] + ny)]); b.push([sx(p[0] - nx), sy(p[1] - ny)]); if (dd >= d1) break; }
     const pts = a.concat(b.reverse()); g.beginPath(); pts.forEach((p, i) => i ? g.lineTo(p[0], p[1]) : g.moveTo(p[0], p[1])); g.closePath(); g.fillStyle = 'rgba(220,30,30,0.3)'; g.fill(); g.strokeStyle = 'rgba(190,20,20,0.75)'; g.lineWidth = 1.2; g.stroke(); } }
-function carAtSpot(v, pm) { return SPOTS.find(sp => sp.t === pm.t && Math.abs(sp.d - pm.d) <= sp.tol && sp.dest === v.dest) || null; }
+
+function workCapOf(dest, track) { const sps = SPOTS.filter(s => s.dest === dest && s.workActive !== false && (!track || s.t === track)); return Math.max(1, sps.reduce((n, s) => n + (s.cap || 1), 0)); }
+function workBusyOf(dest, track) { return standingCars().filter(o => o.v && o.v.dest === dest && o.v.work && (!track || o.pm.t === track)).length; }
+function workPrep(v, now) { // mw59ef158: remember the target or starting load so tags can count tons up or down
+  if (!v || !v.work) return;
+  v.work.what = v.forLoad || (v.dest && /GRAIN/.test(v.dest) && !v.load) ? 'loading' : (v.load || v.loaded) ? 'unloading' : 'loading';
+  if (v.work.what === 'loading' && v.forLoad) v.work.target = { c: v.forLoad.c, t: v.forLoad.t };
+  else if (v.work.what === 'unloading' && v.load) v.work.fromLoad = { c: v.load.c, t: v.load.t };
+}
+function carAtSpot(v, pm) { // mw59ef158: anywhere on the customer's own spot track counts as spotted
+  if (!v || !pm || !v.dest) return null;
+  return SPOTS.find(sp => sp.t === pm.t && sp.dest === v.dest) || null;
+}
 function standingCars() { const out = []; for (const c of S.cuts) { const live = c.veh.some(isLoco); for (const q of vehPos(c)) out.push({ ...q, c, live }); } return out; }
 function IND(dest, f, amt) { try { NII.ind(NII.indKey(dest), f, amt == null ? 1 : amt); } catch (e) { } } // Industries page counters (Nov 1)
 function book(k, amt, extra) { if (window.NII_LEDGER && NII_LEDGER.book) return NII_LEDGER.book(M, k, amt, Object.assign({ t: (typeof E !== 'undefined' && E.time != null) ? E.time : (M.time || 0), town: 'neoga' }, extra || {})); M.led = M.led || { earn: 0, hire: 0, dem: 0, crew: 0, fuel: 0, sand: 0 }; M.led[k] = (M.led[k] || 0) + amt; M.money = (M.money || 0) + ((k === 'earn' || k === 'dem') ? amt : -amt); }
@@ -427,7 +439,7 @@ const pickVia = v => { const back = v.via || 'IC'; if (R() < NW_ROUTE_ODDS) { v.
 // startWork / doneWork. The clock time counts even while the crew is in Mattoon (releaseDue runs on arrival and every advance).
 function startWorkN(v, sp) { if (typeof v.work === 'number') v.work = { until: E.time + Math.max(0, workH(v) - v.work) * 3600 }; // old saves: hours already worked
   if (v.work) return; if (!v.ngFee) { v.ngFee = 1; const fee = SH.switchFee(v); book('earn', fee); IND(v.dest, 'in'); IND(v.dest, 'inc', fee); toast(`${roadOf(v)} ${v.num} spotted at the ${sp.name}: switching fee $${fee}.`, 'good'); }
-  let until = E.time + workH(v) * 3600; if (MILLER(v.dest)) until = monAM(until); v.work = { from: E.time, until }; }
+  let until = E.time + workH(v) * 3600; if (MILLER(v.dest)) until = monAM(until); v.work = { from: E.time, until, hrs: workH(v) }; workPrep(v, E.time); }
 function releaseDue() { for (const q of standingCars()) { const v = q.v; if (!v.work || !DEST[v.dest]) continue; if (typeof v.work === 'number') { const sp = carAtSpot(v, q.pm); if (sp) startWorkN(v, sp); else continue; }
     if (!SH.ngRelease(v, E.time)) continue; const via = v.outVia;
     if (SH.isNii && SH.isNii(v) && v.loaded) { book('earn', ECON.NII_LOADED); IND(v.from, 'inc', ECON.NII_LOADED); }
@@ -437,6 +449,7 @@ function advance(dt) { // game time passes in Neoga: car hire, work at the spots
   if (dt <= 0) return; const t0 = E.time; E.time += dt; S.clockT = E.time; /* Nov 16: last time this town was run (catch-up) */ let hire = 0;
   for (const q of standingCars()) { const v = q.v; if (!isLoco(v) && v.type !== 'caboose' && roadOf(v) !== 'NII') { const hr = SH.hireRate(v, winterNow()); hire += hr; IND(DEST[v.dest] ? v.dest : v.from || 'NW', 'cost', hr * dt / 3600); }
     if (q.live || !DEST[v.dest]) continue; const sp = carAtSpot(v, q.pm); if (!sp) continue; if (MILLER(v.dest) && weekend(E.time) && !v.work) continue; // Miller: no switching fee or unloading Sat/Sun
+    if (workBusyOf(v.dest, sp.t) >= workCapOf(v.dest, sp.t)) continue;
     startWorkN(v, sp); }
   releaseDue();
   if (hire) book('hire', hire * dt / 3600);
