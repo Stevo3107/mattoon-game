@@ -261,9 +261,9 @@ E.towns.neoga = S; if (!E.time) E.time = M.time || 7 * 3600;
 const dayNo = () => Math.floor(E.time / 86400) + 1;
 const seeded = s => () => { s = (s * 1664525 + 1013904223) >>> 0; return s / 4294967296; };
 let R = seeded((E.time | 0) ^ 0x5eed);
-const TYPE_L = { gp9: 56.17, boxcar: 55.96, caboose: 45.67, boxcarIC: 55.96, boxcar50: 55.96, boxcar40: 46.01, tank: 41.99, hopper: 62.8, hopper_cf: 54.74, hopper_ps2_4000: 53.3, hopper_ps2: 38.05, hopper_cf2: 39.72 };
+const TYPE_L = { gp9: 56.17, f7a: 50.67, boxcar: 55.96, caboose: 45.67, boxcarIC: 55.96, boxcar50: 55.96, boxcar40: 46.01, tank: 41.99, hopper: 62.8, hopper_cf: 54.74, hopper_ps2_4000: 53.3, hopper_ps2: 38.05, hopper_cf2: 39.72 };
 const vL = v => (SH.carLen && SH.carLen(v)) || (/^coal_hopper40_/.test(v.art || '') ? 37.3 : v.L) || (C.ART[v.art || v.type] || {}).L || TYPE_L[v.type] || 50;
-const isLoco = v => v.type === 'gp9';
+const isLoco = v => v.type === 'gp9' || v.type === 'f7a' || v.kind === 'loco' || !!(typeof SH !== 'undefined' && SH.isLocoUnit && SH.isLocoUnit(v));
 const roadOf = v => v.road || ({ boxcarIC: 'IC', boxcar40: 'NII' })[v.type] || 'NII';
 const isLease = v => /X$/.test(roadOf(v));
 const kindOf = v => v.coal ? 'coal' : ({ boxcar: 'box', boxcarIC: 'box', boxcar50: 'box', boxcar40: 'box40', tank: 'tank', hopper: 'hopper', hopper_ps2_4000: 'hopper' })[v.type]; // Nov 17: PS-2CD 4000 grain cars pass through on the N&W
@@ -561,22 +561,27 @@ function towerTick() { const tw = S.tower, c = liveCut(); if (!tw) return;
 // ================================================================= MOVEMENT
 const ctl = { dir: 0, mph: 10, v: 0, ap: null, sv: 0, rev: 0, notch: 0, brake: 1, sand: false, sandT: 0, slip: false, slide: false }; // Nov 3: Mattoon cab (reverser, throttle, independent brake, sand)
 const FUEL_CAP = SH.FUEL_CAP, TRUCK_COST = SH.TRUCK_COST;
-const locoV = c => c && c.veh.find(isLoco);
-function fwdSign(c) { const i = c.veh.findIndex(isLoco); return c.aT[i] ? 1 : -1; } // F runs short hood first (GP9 B end); +1 = toward the cut head
+const locoV = c => { if (!c) return null; const id = typeof myEngineId === 'function' && myEngineId(); if (id) { const m = c.veh.find(v => v.id === id && isLoco(v)); if (m) return m; } return c.veh.find(isLoco); };
+function fwdSign(c) { const l = locoV(c); const i = l ? c.veh.indexOf(l) : c.veh.findIndex(isLoco); return c.aT[i] ? 1 : -1; } // F runs short hood / F7A nose first; +1 = toward the cut head
 function drivePhys(c, dt, lim, tapIdle) { // the shared engine physics (Mattoon's stepConsist), in Neoga's cut terms (sv: ft/s, + toward the head)
   const l = locoV(c); if (l.fuel == null) l.fuel = 320; if (l.sand == null) l.sand = 60; const running = l.fuel > 0;
   const W = c.veh.reduce((a, v) => a + (v.wt || 30), 0), mph0 = Math.abs(ctl.sv || 0) * 0.6818; // train tons (same sum as the tonnage box) and speed before this step
-  const r = SH.driveStep({ v: ctl.sv || 0, W, Wl: l.wt || 124, notch: ctl.notch, rev: ctl.rev, sign: fwdSign(c), brake: ctl.brake, sand: ctl.sand && l.sand > 0, running, tapIdle: !!tapIdle, lim }, dt);
+  const tr = (SH.mu && SH.mu.tractive(c.veh, typeof myEngineId === 'function' && myEngineId())) || { Wl: l.wt || 124 };
+  const r = SH.driveStep({ v: ctl.sv || 0, W, Wl: tr.Wl, TE: tr.TE, PW: tr.PW, notch: ctl.notch, rev: ctl.rev, sign: fwdSign(c), brake: ctl.brake, sand: ctl.sand && l.sand > 0, running, tapIdle: !!tapIdle, lim }, dt);
   ctl.sv = r.v; ctl.slip = r.slip; ctl.slide = r.slide;
   const u = SH.consume(l, ctl, r.eq, dt, { tons: W, mph: Math.abs(r.v) * 0.6818, accel: (Math.abs(r.v) * 0.6818 - mph0) / Math.max(dt, 1e-3) }); /* Nov 24: throttle + tonnage + accelerating vs holding speed */ if (u.sandCost) book('sand', u.sandCost); if (u.out) toast('Out of fuel! The engine shut down. Call the fuel truck.', 'bad'); if (u.sandEmpty) toast('Sand boxes are empty.', 'bad');
   ctl.v = Math.abs(ctl.sv); return Math.sign(ctl.sv); }
 function sideOfHead(c) { const h = pathPt(c, cutLen(c)), t = pathPt(c, 0), a = ptAt(h.t, h.d), b = ptAt(t.t, t.d); return Math.abs(a[0] - b[0]) > 5 ? (a[0] > b[0] ? 1 : -1) : (a[1] < b[1] ? 1 : -1); } // +1: head is screen-right (or up)
 function leadingEnd(c, sgn) { return sgn > 0 ? pathPt(c, cutLen(c)) : pathPt(c, 0); }
 function couple(c, o, sgn) { // c moved toward its head (sgn>0) or tail and touched cut o
+  const block = SH.mu && SH.mu.coupleBlock(c.veh, o.veh);
+  if (block) { toast(block, 'bad'); return false; }
   const e = leadingEnd(c, sgn), oh = pathPt(o, cutLen(o)), ot = pathPt(o, 0), dh = oh.t === e.t ? Math.abs(oh.d - e.d) : 1e9, dt2 = ot.t === e.t ? Math.abs(ot.d - e.d) : 1e9;
   if (sgn > 0) { if (dh < dt2) reverseCut(o); c.path = c.path.concat(o.path); c.veh = c.veh.concat(o.veh); c.aT = c.aT.concat(o.aT); }
   else { if (dt2 < dh) reverseCut(o); c.path = o.path.concat(c.path); c.veh = o.veh.concat(c.veh); c.aT = o.aT.concat(c.aT); }
-  for (const v of o.veh) v.ngPicked = true; S.cuts.splice(S.cuts.indexOf(o), 1); } // ngPicked: the player coupled to it here (a car he chose to take)
+  for (const v of o.veh) v.ngPicked = true; S.cuts.splice(S.cuts.indexOf(o), 1);
+  if (SH.mu) SH.mu.afterCouple(c.veh, { showModal, hideModal, toast, save, myEngine: (typeof myEngineId === 'function' && myEngineId()) });
+} // ngPicked: the player coupled to it here (a car he chose to take)
 function crossSignal(c, sgn, before, after) { // fine for running a red home signal toward the diamond
   const A = aspects(true); const check = (x, sig, wantDir) => { if (!/^M[234]$/.test(before.t) || !/^M[234]$/.test(after.t)) return;
     const x0 = ptAt(before.t, before.d)[0], x1 = ptAt(after.t, after.d)[0]; 
@@ -1332,7 +1337,7 @@ let toastT = 0; function toast(t, kind) { const b = $('toast'); if (!b) return; 
 let VQ = 0; const notes = []; function note(t) { notes.push(t); if (!VQ) toast(t); }
 function showModal(h) { $('modal').innerHTML = h; $('modalBg').classList.add('show'); } function hideModal() { $('modalBg').classList.remove('show'); }
 // big map town tabs (Oct 30): Neoga's big map is the shared tab map; this light copy also goes in the save for Mattoon's Neoga tab
-const NCOL = { gp9: '#1c2b50', boxcar: '#7a3426', boxcarIC: '#c8642a', boxcar50: '#287038', boxcar40: '#7a3426', hopper: '#3a3a3a', tank: '#1d1d1d', caboose: '#b8322a' };
+const NCOL = { gp9: '#1c2b50', f7a: '#1b4388', boxcar: '#7a3426', boxcarIC: '#c8642a', boxcar50: '#287038', boxcar40: '#7a3426', hopper: '#3a3a3a', tank: '#1d1d1d', caboose: '#b8322a' };
 const r1 = v => Math.round(v * 10) / 10, flat = pts => pts.flatMap(p => [r1(p[0]), r1(p[1])]);
 function mapSnap() { const tracks = Object.values(T).map(t => flat(t.p)), lined = [];
   for (const [k, sw] of Object.entries(SWITCHES)) { const [t, e] = sw[S.sw[k]] || [], tr = T[t]; if (!tr) continue; const L = Math.min(40, tr.len * 0.45), pts = []; for (let i = 0; i <= 6; i++) { const d = e === 'a' ? L * i / 6 : tr.len - L * i / 6; pts.push(ptAt(t, d)); } lined.push(flat(pts)); }
@@ -1395,7 +1400,7 @@ function carModal(q) { const v = q.v, c = q.c, live = c.veh.some(isLoco), i = c.
   const canL = left === 'tail' ? i > 0 : i < n - 1, canR = left === 'tail' ? i < n - 1 : i > 0;
   const locoNote = isLoco(v) ? (mine ? '<b>This is your engine.</b>' : 'Tap Make this my engine to run this unit.') : '';
   showModal(`<h2>${roadOf(v)} ${v.num}</h2>${wbCard(v)}<p style="font-size:13px">${locoNote || (v.type === 'caboose' || isLoco(v) ? '' : (SH.liveLoadLine(v, E.time) || (v.loaded ? 'Load' : 'Empty')) + ' · ')}${(!isLoco(v) && v.type !== 'caboose') ? (v.dest === 'IC-INT' ? '<b>Ready for ICG</b>: take it to Mattoon.' : v.dest === 'NW-INT' ? '<b>Ready for N&amp;W</b>: leave it on the N&amp;W Interchange.' : v.dest === 'PC-INT' ? '<b>Ready for PC</b>: take it to Effingham.' : v.dest === 'RA' || v.idle ? '<b>Hold</b>: company empty, leave it on the run-around.' : 'Tag: ' + esc(carTag(v).code)) : ''}${v.work && !isLoco(v) ? (v.work.until ? ` · spotted, done about ${clock(v.work.until)}` : ' · at the spot') : ''}${SH.hireLine && SH.hireLine(v, winterNow()) ? ' · ' + SH.hireLine(v, winterNow()) : ''}</p>${SH.maint ? SH.maint.cardHtml(v, 'neoga') : ''}
-  <div class="btns">${isLoco(v) && !mine ? '<button data-a="makeEngine">Make this my engine</button>' : ''}${mine ? '<button data-a="giveUpEngine">Give up engine</button>' : ''}${canL ? '<button data-a="uncL">Uncouple ◀ side</button>' : ''}${canR ? '<button data-a="uncR">Uncouple ▶ side</button>' : ''}${!live && !isLoco(v) ? '<button data-a="apCar">Run engine here</button>' : ''}<button data-a="close" class="alt">Back</button></div>`);
+  <div class="btns">${isLoco(v) && !mine ? '<button data-a="makeEngine">Make this my engine</button>' : ''}${mine ? '<button data-a="giveUpEngine">Give up engine</button>' : ''}${(SH.mu && SH.mu.cardButton(v, c.veh, myEngineId())) || ''}${canL ? '<button data-a="uncL">Uncouple ◀ side</button>' : ''}${canR ? '<button data-a="uncR">Uncouple ▶ side</button>' : ''}${!live && !isLoco(v) ? '<button data-a="apCar">Run engine here</button>' : ''}<button data-a="close" class="alt">Back</button></div>`);
   carModal.q = q; }
 let UNC_ON = false; // Nov 3: the UN-COUPLE button works as in Mattoon: press it, tap a car, the cut is made on the engine side of that car (it and the cars beyond it stay)
 function setUncouple(on) { UNC_ON = on; const b = $('uncBtn'); if (b) { b.classList.toggle('on', on); b.setAttribute('aria-pressed', on); } if (on) toast('Uncouple: tap the car to cut off (it and the cars beyond it stay).'); }
@@ -1437,7 +1442,7 @@ function build() {
     for (const t of ['pointerup', 'pointercancel']) cv.addEventListener(t, e => { pts.delete(e.pointerId); if (pts.size < 2) d0 = 0; }); }
   document.addEventListener('click', e => { const b = e.target.closest('[data-a]'); if (!b) return; const a = b.dataset.a, c = liveCut(); if (VISIT && !['close', 'zin', 'zout', 'map', 'towns'].includes(a)) { toast(NII.visitNote(), 'bad'); return; } if (a === 'towns') { NII.pickTown(); return; } if (['dirL', 'dirR', 'stop', 'apCar', 'mph'].includes(a)) { S.crossT = null; S.crossWait = false; crossAsk = null; }
     if (a === 'bfReq') { BFNX.request(b.dataset.k); bfPanelN(b.dataset.k); return; } if (a === 'bfOpen') { bfPanelN(b.dataset.k); return; }
-    if (a === 'close') hideModal(); else if (a === 'goS') { hideModal(); PEND_CROSS = null; delete E.cross; go('effingham'); } else if (a === 'namesToggle') { NAMES_ON = !NAMES_ON; try { localStorage.setItem('nii-mattoon-tracknames', NAMES_ON ? '1' : '0'); } catch (e) { } $('menuBtn').onclick(); } else if (a === 'waybills') showWaybillsN(); else if (a === 'resetAsk') { hideModal(); $('restartBtn').onclick(); } else if (a === 'simTime') { if (window.NII_CALLSHEET && NII_CALLSHEET.openSimTime) NII_CALLSHEET.openSimTime(); } else if (a === 'makeEngine') { hideModal(); if (carModal.q) { const bz = window.NII_CALLSHEET && NII_CALLSHEET.engineBusy && NII_CALLSHEET.engineBusy(carModal.q.v.id); if (bz) toast(bz, 'bad'); else claimEngine(carModal.q.v.id); } } // Nov 24 (mw59ef134): out of service for fuel and sand else if (a === 'giveUpEngine') { hideModal(); releaseEngine(); } // Nov 13: tap an engine to make it yours, or give it up, as in Mattoon and Effingham
+    if (a === 'close') hideModal(); else if (a === 'goS') { hideModal(); PEND_CROSS = null; delete E.cross; go('effingham'); } else if (a === 'namesToggle') { NAMES_ON = !NAMES_ON; try { localStorage.setItem('nii-mattoon-tracknames', NAMES_ON ? '1' : '0'); } catch (e) { } $('menuBtn').onclick(); } else if (a === 'waybills') showWaybillsN(); else if (a === 'resetAsk') { hideModal(); $('restartBtn').onclick(); } else if (a === 'simTime') { if (window.NII_CALLSHEET && NII_CALLSHEET.openSimTime) NII_CALLSHEET.openSimTime(); } else if (a === 'makeEngine') { hideModal(); if (carModal.q) { const bz = window.NII_CALLSHEET && NII_CALLSHEET.engineBusy && NII_CALLSHEET.engineBusy(carModal.q.v.id); if (bz) toast(bz, 'bad'); else claimEngine(carModal.q.v.id); } } // Nov 24 (mw59ef134): out of service for fuel and sand else if (a === 'giveUpEngine') { hideModal(); releaseEngine(); } else if (a === 'muNow' && carModal.q && SH.mu) { SH.mu.muNow(carModal.q.v, carModal.q.c.veh, myEngineId(), { toast, save, hideModal, showModal }); } // Nov 13: tap an engine to make it yours, or give it up, as in Mattoon and Effingham
     else if (a === 'goN') { hideModal(); PEND_CROSS = null; if (crossAsk) E.cross = crossAsk; else delete E.cross; crossAsk = null; go('mattoon'); }
     else if (a === 'dirL' || a === 'dirR') { if (!c) return; ctl.ap = null; const want = a === 'dirR' ? 1 : -1, sg = sideOfHead(c) * want; if (ctl.dir && ctl.dir !== sg && ctl.v > 0.3) { toast('Stop first.'); return; } ctl.dir = sg; cam.follow = true; }
     else if (a === 'stop') { ctl.dir = 0; ctl.ap = null; } else if (a === 'mph') { ctl.mph = ctl.mph === 4 ? 10 : ctl.mph === 10 ? 25 : 4; $('ngMph').textContent = ctl.mph + ' mph'; }
@@ -1724,7 +1729,7 @@ function bindCrewBoardN() {
     showModal, hideModal, toast, save: () => { try { NII.write(); } catch (e) { } }, book,
     place() {}, reindex() {}, carWhere: () => ({ house: false, yard: () => false, icIn: false, icOut: false, spot: () => false }),
     locoCons: () => null, locoOf: c => c && (c.veh || []).find(isLoco), cicDay: () => false, cicNext: () => 0,
-    roadOf, TYPES: { gp9: { kind: 'loco', name: 'GP9' }, caboose: { kind: 'car' } },
+    roadOf, TYPES: { gp9: { kind: 'loco', name: 'GP9' }, f7a: { kind: 'loco', name: 'F7A', L: 50.67, tare: 115, hp: 1500, te: 56500 }, caboose: { kind: 'car' } },
     SI: {}, SEG: {}, YARD: {}, SPOTS: {}, ECON, FH: {}, NY: 6, ICI_N: 0, ICI_ROOM: 0,
     env: () => NII.env(), myEngineId, claimEngine, releaseEngine,
     town: 'neoga', now: () => E.time, pass: sec => { let left = Math.max(0, sec || 0); while (left > 1e-6) { const d = Math.min(300, left); advance(d); left -= d; } }, skip: sec => { let left = Math.max(0, sec || 0); while (left > 1e-6) { const d = Math.min(300, left); advance(d); const l0 = locoV(liveCut()), cf = SH.crewFuel(d, 0, !!(l0 && l0.fuel > 0)); book('crew', cf.crew); book('fuel', cf.fuel); left -= d; } }, /* Nov 16: Sim time bills crew + idle fuel as in Mattoon and Effingham */ stopTrain: () => { ctl.v = 0; ctl.sv = 0; ctl.notch = 0; ctl.dir = 0; ctl.ap = null; ctl.stopping = false; },

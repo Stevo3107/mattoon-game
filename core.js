@@ -38,7 +38,7 @@ window.NII_SHARED = (() => {
   function driveStep(o, dt) { const MPH = 0.6818182, m = o.W * 2000 / 32.2, Fad = (o.sand ? PHY.MU_SAND : PHY.MU) * o.Wl * 2000, vm = Math.abs(o.v) * MPH;
     let slip = false, slide = false, v = o.v; const Rroll = o.W * (1.6 + 0.03 * vm) + (vm < 0.3 ? o.W * 4 : 0);
     let Ft = 0; const n = (o.running && !o.tapIdle) ? o.notch : 0;
-    if (n > 0 && o.rev !== 0) { let Fd = Math.min(PHY.TE * n / 8, PHY.PW * n / 8 / Math.max(Math.abs(v), 1)); if (Fd > Fad) { slip = true; Fd = Fad * 0.55; } Ft = Fd * o.rev * o.sign; }
+    if (n > 0 && o.rev !== 0) { const TE = o.TE != null ? o.TE : PHY.TE, PW = o.PW != null ? o.PW : PHY.PW; let Fd = Math.min(TE * n / 8, PW * n / 8 / Math.max(Math.abs(v), 1)); if (Fd > Fad) { slip = true; Fd = Fad * 0.55; } Ft = Fd * o.rev * o.sign; }
     let Fb = (o.tapIdle ? 1 : o.brake) * PHY.BRK * o.Wl * 2000; if (Fb > Fad && vm > 0.2) { slide = true; Fb = Fad * 0.75; }
     const Fopp = Fb + Rroll;
     if (Math.abs(v) < 1e-4) v = Math.abs(Ft) > Fopp ? Math.sign(Ft) * (Math.abs(Ft) - Fopp) / m * dt : 0;
@@ -625,7 +625,7 @@ window.NII_SHARED = (() => {
   }
   function isLocoUnit(v) {
     if (!v) return false;
-    if (v.type === 'gp9' || v.type === 'loco' || v.cls === 'loco') return true;
+    if (v.type === 'gp9' || v.type === 'f7a' || v.type === 'loco' || v.cls === 'loco') return true;
     try { if (typeof TYPES !== 'undefined' && TYPES[v.type] && TYPES[v.type].kind === 'loco') return true; } catch (e) { }
     return false;
   }
@@ -873,9 +873,9 @@ window.NII_SHARED = (() => {
     // A value is [first, last] or several blocks [[a, b], [c, d]] (GATX, EJ&E). Keyed kind:road as before;
     // art:<art> wins when two paints of the same kind:road have different series (NP brown, the two PRR CFs).
     // Made-up NI&I blocks: easy to change, Stephen approval pending.
-    const NII_MADEUP = { caboose: [[855, 857]], gp9: [[1752, 1754]], box50: [[12300, 12399]] };
+    const NII_MADEUP = { caboose: [[855, 857]], gp9: [[1752, 1754]], f7a: [[49, 60]], box50: [[12300, 12399]] };
     const NUM_SERIES = {
-      'caboose:NII': NII_MADEUP.caboose, 'gp9:NII': NII_MADEUP.gp9, 'box:NII': NII_MADEUP.box50,
+      'caboose:NII': NII_MADEUP.caboose, 'gp9:NII': NII_MADEUP.gp9, 'f7a:NII': NII_MADEUP.f7a, 'box:NII': NII_MADEUP.box50,
       'art:boxcar50dd_npbrn': [[7700, 7799]], 'art:hopper_cf_prr_259866': [[259801, 260000]], 'art:hopper_cf_prr_260806': [[260776, 260870]],
       'hopper:IC': [765300, 765349], // IC PS-4750: real lot 765300-765349
       'hopper:ITC': [1900, 1999],
@@ -945,6 +945,7 @@ window.NII_SHARED = (() => {
     if (!v) return null;
     const art = v.art || v.type || '';
     if (v.type === 'gp9' || art === 'gp9') return 'gp9';
+    if (v.type === 'f7a' || art === 'f7a' || (art && /^f7a/.test(art))) return 'f7a';
     if (v.type === 'caboose' || art === 'caboose' || v.cls === 'caboose') return 'caboose';
     if (v.coal || /^coal_hopper40_/.test(art)) return 'coal';
     if (/^boxcar40/.test(art) || v.type === 'boxcar40') return 'box40';
@@ -1583,7 +1584,7 @@ window.NII_SHARED = (() => {
     return tok.test(typ) || /^(flat|flatcar|centrebeam|centerbeam|bulkhead)$/i.test(kind) || tok.test(art);
   }
   function kFlatGon(v) { if (!v) return false; if (isGon(v)) return 'gondola'; if (isFlatCar(v)) return 'flat car'; return false; }
-  const kIsLoco = v => !!(v && (v.type === 'gp9' || v.kind === 'loco' || /^(gp|sw|rs|loco)/i.test(v.type || '') || (typeof isLocoUnit === 'function' && isLocoUnit(v))));
+  const kIsLoco = v => !!(v && (v.type === 'gp9' || v.type === 'f7a' || v.kind === 'loco' || /^(gp|sw|rs|loco|f7)/i.test(v.type || '') || (typeof isLocoUnit === 'function' && isLocoUnit(v))));
   function kName(v) { return (v && ((v.road || '') + ' ' + (v.num || v.id || '')).trim()) || 'a car'; }
   // canKick(cut): cut = array of car objects (or { veh: [...] }). -> { ok, reason, code, carId, hazmat }
   function canKick(cut) {
@@ -2104,6 +2105,415 @@ window.NII_SHARED = (() => {
     return Object.assign({}, ui, { adapter: ad, pin: pinN, rollAll, meet, clearOf, leadOfCut, profile, route });
   }
   // ---- mw59ef169 PAINT SHOP (Stephen): scheme editor is universal; town packs only say which towns have a shop and where. Repaint jobs sit a car out of service; condition is left alone (maintenance comes later).
+  // ---- mw59ef177 F7A paint compositor + engine MU (do not edit Danny's art files)
+  const F7_ORDER = ['body', 'roof', 'nose', 'nose_front', 'wing', 'stripe_a', 'stripe_b', 'stripe_c', 'running', 'handrails', 'step_rails'];
+  const F7_INHERIT = { nose: 'body', nose_front: 'nose', roof: 'body', step_rails: 'body' };
+  const F7_DEFAULTS = { body: '#8e9194', running: '#2e3033', handrails: '#c9ccce' };
+  const F7_SLOT_FT = { logo_side: [6.0, 2.45], name_side: [10.3, 1.5], number_side: [3.8, 1.25], logo_nose: [2.7, 2.2], number_board: [2.7, 1.0] };
+  const F7_BASE = 'fleet3d-paint/f7a/e30/';
+  const F7_LOGO = 'art/logos/ni-i-prairie-route/v3/option-a1-name-on-map.png';
+  const F7_LOGO_SVG = 'art/logos/ni-i-prairie-route/v3/option-a1-name-on-map.svg';
+  const F7_LOGO_VARS = { primary: '#7a3426', secondary: '#c6a44e', text: '#f4efe2' };
+  const F7_CANVAS = { w: 568, h: 407, ax: 283.6, ay: 262.1 };
+  const F7_LAYERS_CACHE = typeof Map === 'function' ? new Map() : null; // path -> Image
+  const F7_SPRITE_CACHE = typeof Map === 'function' ? new Map() : null;
+  const F7_PENDING = {};
+  function f7Hex(c) { if (!c) return ''; c = String(c); if (c[0] !== '#') c = '#' + c; if (c.length === 4) c = '#' + c[1] + c[1] + c[2] + c[2] + c[3] + c[3]; return c; }
+  function f7Rgb(c) { c = f7Hex(c); return [parseInt(c.slice(1, 3), 16) || 0, parseInt(c.slice(3, 5), 16) || 0, parseInt(c.slice(5, 7), 16) || 0]; }
+  function f7Inherit(sch, r) {
+    const c = sch[r];
+    if (c) return f7Hex(c);
+    if (F7_INHERIT[r]) return f7Inherit(sch, F7_INHERIT[r]);
+    return F7_DEFAULTS[r] ? f7Hex(F7_DEFAULTS[r]) : '';
+  }
+  const F7_SCHEMES = [
+    { id: 'f7a-primer', name: 'Primer grey (unpainted)', bodyStyle: 'f7a', kind: 'f7a', builtin: true,
+      body: '#8e9194', roof: '#8e9194', nose: '#8e9194', nose_front: '#8e9194', wing: '#8e9194',
+      stripe_a: '#8e9194', stripe_b: '#8e9194', stripe_c: '#8e9194', running: '#8e9194', handrails: '#8e9194', step_rails: '#8e9194',
+      letter: '#8e9194', marks: '', herald: 'none', decals: {} },
+    { id: 'f7a-nii-blue', name: 'NI&I blue + orange (F7A 49)', bodyStyle: 'f7a', kind: 'f7a', builtin: true,
+      body: '#1b4388', roof: '#1b4388', nose: '#1b4388', nose_front: '#1b4388',
+      stripe_a: '#ee7414', handrails: '#ee7414', step_rails: '#c9ccce', running: '#2e3033',
+      letter: '#ee7414', marks: 'NII', herald: 'none',
+      decals: { logo_side: { logo: F7_LOGO }, number_side: { text: '49', color: '#ee7414' }, number_board: { text: '49', color: '#f4efe2' } } },
+    { id: 'f7a-ex-plain', name: 'Plain NI&I: boxcar red + antique gold', bodyStyle: 'f7a', kind: 'f7a', builtin: true,
+      body: '#7a3426', stripe_a: '#c6a44e', stripe_c: '#c6a44e', running: '#2a2523', handrails: '#c6a44e',
+      letter: '#c6a44e', marks: 'NII', herald: 'none',
+      decals: { logo_side: { logo: F7_LOGO }, number_side: { text: '49', color: '#c6a44e' } } },
+    { id: 'f7a-ex-twotone', name: 'Two-tone, cream nose + slanted wing', bodyStyle: 'f7a', kind: 'f7a', builtin: true,
+      body: '#3f5566', roof: '#aeb3b5', nose: '#e6dfc8', nose_front: '#b8472f', wing: '#d4a83c', running: '#26292c',
+      letter: '#f4efe2', marks: 'NII', herald: 'none',
+      decals: { name_side: { text: 'NORTHERN INDIANA & ILLINOIS', color: '#f4efe2' }, number_side: { text: '49', color: '#f4efe2' } } },
+    { id: 'f7a-ex-striped', name: 'Striped, safety-yellow step rails', bodyStyle: 'f7a', kind: 'f7a', builtin: true,
+      body: '#2f5a3e', stripe_a: '#f0eee4', stripe_b: '#d8b13a', stripe_c: '#f0eee4', step_rails: '#f2c500', running: '#222426',
+      letter: '#f0eee4', marks: 'NII', herald: 'none',
+      decals: { name_side: { text: 'NORTHERN INDIANA & ILLINOIS', color: '#f0eee4' }, number_side: { text: '49', color: '#f0eee4' } } }
+  ];
+  function f7SchemeOf(v) {
+    if (!v) return null;
+    if (v.scheme && v.scheme.body) return v.scheme;
+    const id = v.schemeId;
+    if (id) {
+      const fromShop = (typeof getScheme === 'function') ? getScheme(id) : null;
+      if (fromShop) return fromShop;
+      const builtin = F7_SCHEMES.find(s => s.id === id);
+      if (builtin) return builtin;
+    }
+    return F7_SCHEMES[0];
+  }
+  function f7Key(sch, h) {
+    const d = sch.decals || {};
+    const slots = Object.keys(d).sort().map(k => {
+      const s = d[k] || {};
+      return k + ':' + (s.logo || '') + ':' + (s.text || '') + ':' + (s.color || '') + ':' + (s.primary || '') + ':' + (s.secondary || '') + ':' + (s.textColor || '');
+    }).join('|');
+    return F7_ORDER.map(r => r + '=' + (f7Inherit(sch, r) || '')).join(';') + '#' + h + '#' + slots + '#' + (sch.logoPrimary || '') + (sch.logoSecondary || '') + (sch.logoText || '');
+  }
+  function f7LoadImg(url) {
+    if (F7_LAYERS_CACHE && F7_LAYERS_CACHE.has(url)) return Promise.resolve(F7_LAYERS_CACHE.get(url));
+    return new Promise((ok, no) => {
+      const im = new Image();
+      im.onload = () => { if (F7_LAYERS_CACHE) F7_LAYERS_CACHE.set(url, im); ok(im); };
+      im.onerror = () => no(new Error('f7 img ' + url));
+      im.src = url + (typeof NII_BUILD !== 'undefined' && NII_BUILD ? '?v=' + NII_BUILD : '');
+    });
+  }
+  function f7Over(dst, srcC, w, h) {
+    const d = dst, s = srcC;
+    for (let i = 0; i < w * h; i++) {
+      const k = i * 4, sa = s[k + 3] / 255; if (sa <= 0) continue;
+      const da = d[k + 3] / 255, oa = sa + da * (1 - sa);
+      if (oa <= 1e-6) { d[k] = d[k + 1] = d[k + 2] = d[k + 3] = 0; continue; }
+      d[k] = (s[k] * sa + d[k] * da * (1 - sa)) / oa;
+      d[k + 1] = (s[k + 1] * sa + d[k + 1] * da * (1 - sa)) / oa;
+      d[k + 2] = (s[k + 2] * sa + d[k + 2] * da * (1 - sa)) / oa;
+      d[k + 3] = oa * 255;
+    }
+  }
+  function f7Colorize(shade, hex, w, h) {
+    const [cr, cg, cb] = f7Rgb(hex), out = new Uint8ClampedArray(w * h * 4);
+    for (let i = 0; i < w * h; i++) {
+      const k = i * 4, a = shade[k + 3], L = shade[k];
+      if (!a) continue;
+      out[k] = cr * L / 255; out[k + 1] = cg * L / 255; out[k + 2] = cb * L / 255; out[k + 3] = a;
+    }
+    return out;
+  }
+  function f7Sample(tex, tw, th, u, v) { // bilinear, tex RGBA, u/v 0..1
+    const x = Math.max(0, Math.min(tw - 1, u * (tw - 1))), y = Math.max(0, Math.min(th - 1, v * (th - 1)));
+    const x0 = Math.floor(x), y0 = Math.floor(y), x1 = Math.min(x0 + 1, tw - 1), y1 = Math.min(y0 + 1, th - 1);
+    const fx = x - x0, fy = y - y0, i00 = (y0 * tw + x0) * 4, i10 = (y0 * tw + x1) * 4, i01 = (y1 * tw + x0) * 4, i11 = (y1 * tw + x1) * 4;
+    const o = [0, 0, 0, 0];
+    const w00 = (1 - fx) * (1 - fy), w10 = fx * (1 - fy), w01 = (1 - fx) * fy, w11 = fx * fy;
+    for (let c = 0; c < 4; c++) o[c] = tex[i00 + c] * w00 + tex[i10 + c] * w10 + tex[i01 + c] * w01 + tex[i11 + c] * w11;
+    return o;
+  }
+  function f7TextTex(text, slot, color) {
+    const ft = F7_SLOT_FT[slot] || [4, 1.25], ppf = 160, W = Math.max(8, Math.round(ft[0] * ppf)), H = Math.max(8, Math.round(ft[1] * ppf));
+    const c = (typeof document !== 'undefined') ? document.createElement('canvas') : null;
+    if (!c) return { data: new Uint8ClampedArray(4), w: 1, h: 1 };
+    c.width = W; c.height = H;
+    const g = c.getContext('2d');
+    const fill = 0.62;
+    let size = Math.floor(H * fill * 1.35);
+    g.fillStyle = f7Hex(color || '#f4efe2');
+    g.textBaseline = 'alphabetic';
+    while (size >= 8) {
+      g.font = '700 ' + size + 'px Antonio, "Arial Narrow", sans-serif';
+      const m = g.measureText(text);
+      const tw = m.width, th = (m.actualBoundingBoxAscent || size * 0.8) + (m.actualBoundingBoxDescent || size * 0.2);
+      if (tw <= W * 0.96 && th <= H * fill) {
+        g.fillText(text, (W - tw) / 2, (H - th) / 2 + (m.actualBoundingBoxAscent || size * 0.8));
+        break;
+      }
+      size -= 2;
+    }
+    return { data: g.getImageData(0, 0, W, H).data, w: W, h: H };
+  }
+  function f7FitLogo(im, slot) {
+    const ft = F7_SLOT_FT[slot] || [6, 2.45], ppf = 160, pad = 0.02;
+    const W = Math.max(8, Math.round(ft[0] * ppf)), H = Math.max(8, Math.round(ft[1] * ppf));
+    const c = document.createElement('canvas'); c.width = W; c.height = H;
+    const g = c.getContext('2d');
+    const s = Math.min(W * (1 - 2 * pad) / (im.naturalWidth || im.width), H * (1 - 2 * pad) / (im.naturalHeight || im.height));
+    const dw = Math.max(1, (im.naturalWidth || im.width) * s), dh = Math.max(1, (im.naturalHeight || im.height) * s);
+    g.drawImage(im, (W - dw) / 2, (H - dh) / 2, dw, dh);
+    return { data: g.getImageData(0, 0, W, H).data, w: W, h: H };
+  }
+  let F7_FONT_READY = false;
+  (function f7LoadFont() {
+    if (typeof FontFace === 'undefined' || typeof document === 'undefined') return;
+    try {
+      const f = new FontFace('Antonio', 'url(art/logos/ni-i-prairie-route/v3/fonts/Antonio-Bold.ttf)');
+      f.load().then(ff => { document.fonts.add(ff); F7_FONT_READY = true; if (F7_SPRITE_CACHE) F7_SPRITE_CACHE.clear(); }).catch(() => {});
+    } catch (e) { }
+  })();
+  async function f7LogoTex(spec, slot, sch) {
+    const primary = (spec && spec.primary) || sch.logoPrimary || F7_LOGO_VARS.primary;
+    const secondary = (spec && spec.secondary) || sch.logoSecondary || F7_LOGO_VARS.secondary;
+    const text = (spec && (spec.textColor || spec.logoText)) || sch.logoText || F7_LOGO_VARS.text;
+    const custom = (primary !== F7_LOGO_VARS.primary || secondary !== F7_LOGO_VARS.secondary || text !== F7_LOGO_VARS.text);
+    if (custom) {
+      try {
+        const raw = await fetch(F7_LOGO_SVG + (typeof NII_BUILD !== 'undefined' && NII_BUILD ? '?v=' + NII_BUILD : '')).then(r => r.text());
+        const svg = raw.replace(/--logo-primary:\s*#[0-9a-fA-F]+/, '--logo-primary: ' + f7Hex(primary))
+          .replace(/--logo-secondary:\s*#[0-9a-fA-F]+/, '--logo-secondary: ' + f7Hex(secondary))
+          .replace(/--logo-text:\s*#[0-9a-fA-F]+/, '--logo-text: ' + f7Hex(text));
+        const url = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(svg);
+        const im = await new Promise((ok, no) => { const i = new Image(); i.onload = () => ok(i); i.onerror = no; i.src = url; });
+        return f7FitLogo(im, slot);
+      } catch (e) { /* fall through to PNG */ }
+    }
+    const im = await f7LoadImg((spec && spec.logo) || F7_LOGO);
+    return f7FitLogo(im, slot);
+  }
+  async function f7Compose(sch, h) {
+    const hh = 'h' + ('0' + (h % 16)).slice(-2), base = F7_BASE + hh + '/';
+    const w = F7_CANVAS.w, ht = F7_CANVAS.h;
+    const names = ['shadow.png', 'fixed.png'].concat(F7_ORDER.map(r => 'shade_' + r + '.png'));
+    const decals = sch.decals || {};
+    Object.keys(decals).forEach(slot => names.push('uv_' + slot + '.png'));
+    names.push('shade_body.png');
+    const imgs = {};
+    await Promise.all(names.filter((n, i, a) => a.indexOf(n) === i).map(async n => { try { imgs[n] = await f7LoadImg(base + n); } catch (e) { imgs[n] = null; } }));
+    const scratch = document.createElement('canvas'); scratch.width = w; scratch.height = ht;
+    const g = scratch.getContext('2d');
+    const read = im => { if (!im) return null; g.clearRect(0, 0, w, ht); g.drawImage(im, 0, 0); return g.getImageData(0, 0, w, ht).data; };
+    const out = new Uint8ClampedArray(w * ht * 4);
+    const sh = read(imgs['shadow.png']);
+    if (sh) f7Over(out, sh, w, ht);
+    for (let i = 0; i < F7_ORDER.length; i++) {
+      const r = F7_ORDER[i], col = f7Inherit(sch, r);
+      if (!col) continue;
+      const s = read(imgs['shade_' + r + '.png']); if (!s) continue;
+      f7Over(out, f7Colorize(s, col, w, ht), w, ht);
+    }
+    const fx = read(imgs['fixed.png']); if (fx) f7Over(out, fx, w, ht);
+    const bodyShade = read(imgs['shade_body.png']);
+    const slots = Object.keys(decals);
+    for (let si = 0; si < slots.length; si++) {
+      const slot = slots[si], spec = decals[slot]; if (!spec) continue;
+      const uvIm = imgs['uv_' + slot + '.png']; if (!uvIm) continue;
+      const uv = read(uvIm); if (!uv) continue;
+      let tex;
+      if (spec.logo || slot.indexOf('logo') === 0) tex = await f7LogoTex(spec, slot, sch);
+      else if (spec.text) tex = f7TextTex(spec.text, slot, spec.color || sch.letter || '#f4efe2');
+      else continue;
+      const layer = new Uint8ClampedArray(w * ht * 4);
+      for (let p = 0; p < w * ht; p++) {
+        const k = p * 4, ua = uv[k + 3]; if (ua <= 0) continue;
+        const t = f7Sample(tex.data, tex.w, tex.h, uv[k] / 255, uv[k + 1] / 255);
+        const shv = bodyShade ? bodyShade[k] / 255 : 1, a = t[3] * ua / 255;
+        if (a <= 0) continue;
+        layer[k] = t[0] * shv; layer[k + 1] = t[1] * shv; layer[k + 2] = t[2] * shv; layer[k + 3] = a;
+      }
+      f7Over(out, layer, w, ht);
+    }
+    const cnv = document.createElement('canvas'); cnv.width = w; cnv.height = ht;
+    cnv.getContext('2d').putImageData(new ImageData(out, w, ht), 0, 0);
+    return cnv;
+  }
+  function f7Sprite(v, h) {
+    const sch = f7SchemeOf(v); if (!sch) return null;
+    const key = (v && v.id ? v.id + '|' : '') + f7Key(sch, h);
+    if (F7_SPRITE_CACHE && F7_SPRITE_CACHE.has(key)) return F7_SPRITE_CACHE.get(key);
+    if (F7_PENDING[key]) return null;
+    F7_PENDING[key] = f7Compose(sch, h).then(cnv => {
+      if (F7_SPRITE_CACHE) { if (F7_SPRITE_CACHE.size > 80) F7_SPRITE_CACHE.clear(); F7_SPRITE_CACHE.set(key, cnv); }
+      delete F7_PENDING[key];
+      return cnv;
+    }).catch(e => { delete F7_PENDING[key]; console.warn('F7 compose', e); return null; });
+    return null;
+  }
+  function f7Prefetch(v) {
+    const sch = f7SchemeOf(v); if (!sch) return;
+    for (let h = 0; h < 16; h++) f7Sprite(v, h);
+  }
+  function f7MakeUnit(o) {
+    o = o || {};
+    const sch = o.scheme || F7_SCHEMES.find(s => s.id === (o.schemeId || 'f7a-primer')) || F7_SCHEMES[0];
+    return Object.assign({
+      id: o.id || ('f7a-' + (o.num || 'x')),
+      type: 'f7a', art: 'f7a', kind: 'loco', road: o.road || 'NII', num: o.num != null ? String(o.num) : '',
+      L: 50.67, wt: 115, tare: 115, hp: 1500, te: 56500, fuel: 1200, sand: 48, aFront: true,
+      schemeId: sch.id, scheme: sch
+    }, o, { type: 'f7a', art: o.art || 'f7a', kind: 'loco', schemeId: (o.schemeId || sch.id), scheme: (o.scheme || sch) });
+  }
+  function f7PackScheme(s) {
+    s = s || {};
+    const out = { id: s.id || '', name: s.name || 'F7 scheme', bodyStyle: 'f7a', kind: 'f7a', letter: f7Hex(s.letter || '#f4e6c3'), marks: s.marks || '', herald: s.herald || 'none', decals: s.decals ? JSON.parse(JSON.stringify(s.decals)) : {}, logoPrimary: s.logoPrimary || '', logoSecondary: s.logoSecondary || '', logoText: s.logoText || '' };
+    F7_ORDER.forEach(r => { if (s[r]) out[r] = f7Hex(s[r]); });
+    if (!out.body) out.body = f7Hex(s.body || F7_DEFAULTS.body);
+    return out;
+  }
+  function f7EditorFields(s) {
+    s = s || {};
+    const row = (id, label, val, optional) => '<label>' + label + '<input id="sp-f7-' + id + '" type="color" value="' + f7Hex(val || '#888888') + '">' + (optional ? '<span style="font-weight:400"><input id="sp-f7-' + id + 'on" type="checkbox"' + (val ? ' checked' : '') + '> use</span>' : '') + '</label>';
+    const dec = s.decals || {};
+    const num = (dec.number_side && dec.number_side.text) || '';
+    const name = (dec.name_side && dec.name_side.text) || '';
+    const useLogo = !!(dec.logo_side);
+    return '<b>F7A paint layers</b><p class="sp-note">Stripe heights in these layers are estimates and do not match the approved default wrap stripe (z 5.0–6.3 ft). Stripe A is z 3.9–5.0, B is 6.85–7.95, C is 11.95–12.45.</p>'
+      + '<div class="sp-grid">'
+      + row('body', 'Body', s.body)
+      + row('roof', 'Roof (blank = body)', s.roof, true)
+      + row('nose', 'Nose (blank = body)', s.nose, true)
+      + row('nose_front', 'Nose front (blank = nose)', s.nose_front, true)
+      + row('wing', 'Wing', s.wing, true)
+      + row('stripe_a', 'Stripe A (skirt)', s.stripe_a, true)
+      + row('stripe_b', 'Stripe B (mid)', s.stripe_b, true)
+      + row('stripe_c', 'Stripe C (louver)', s.stripe_c, true)
+      + row('running', 'Pilot / trucks', s.running || F7_DEFAULTS.running)
+      + row('handrails', 'Handrails', s.handrails || F7_DEFAULTS.handrails)
+      + row('step_rails', 'Step rails (blank = body)', s.step_rails, true)
+      + row('logoPrimary', 'Logo primary', s.logoPrimary || F7_LOGO_VARS.primary)
+      + row('logoSecondary', 'Logo gold / trim', s.logoSecondary || F7_LOGO_VARS.secondary)
+      + row('logoText', 'Logo lettering', s.logoText || F7_LOGO_VARS.text)
+      + '</div>'
+      + '<label><input id="sp-f7-logo" type="checkbox"' + (useLogo ? ' checked' : '') + '> NI&amp;I logo on the sides</label>'
+      + '<label>Road name lettering<input id="sp-f7-name" type="text" maxlength="40" value="' + String(name).replace(/"/g, '&quot;') + '"></label>'
+      + '<label>Number<input id="sp-f7-num" type="text" maxlength="6" value="' + String(num).replace(/"/g, '&quot;') + '"></label>';
+  }
+  function f7ReadEditor(root, s) {
+    s = s || {};
+    const val = id => { const n = root.querySelector(id); return n ? n.value : ''; };
+    const on = id => { const n = root.querySelector(id); return !!(n && n.checked); };
+    const take = (id, optional) => { if (optional && !on('#sp-f7-' + id + 'on')) return ''; const v = val('#sp-f7-' + id); return v ? f7Hex(v) : ''; };
+    F7_ORDER.forEach(r => { const optional = /^(roof|nose|nose_front|wing|stripe_|step_rails)/.test(r); const c = take(r, optional); if (c) s[r] = c; else if (optional) delete s[r]; });
+    s.logoPrimary = take('logoPrimary', false); s.logoSecondary = take('logoSecondary', false); s.logoText = take('logoText', false);
+    s.bodyStyle = 'f7a'; s.kind = 'f7a';
+    const decals = {};
+    if (on('#sp-f7-logo')) decals.logo_side = { logo: F7_LOGO, primary: s.logoPrimary, secondary: s.logoSecondary, textColor: s.logoText };
+    const name = val('#sp-f7-name'); if (name) decals.name_side = { text: name, color: s.letter || s.logoText || '#f4efe2' };
+    const num = val('#sp-f7-num'); if (num) { decals.number_side = { text: num, color: s.letter || '#f4efe2' }; decals.number_board = { text: num, color: '#f4efe2' }; }
+    s.decals = decals;
+    return s;
+  }
+  const F7_API = {
+    version: 'mw59ef177', ORDER: F7_ORDER, SCHEMES: F7_SCHEMES, CANVAS: F7_CANVAS, BASE: F7_BASE,
+    schemes: () => F7_SCHEMES.slice(), schemeOf: f7SchemeOf, pack: f7PackScheme,
+    sprite: f7Sprite, prefetch: f7Prefetch, compose: f7Compose, makeUnit: f7MakeUnit,
+    editorFields: f7EditorFields, readEditor: f7ReadEditor, key: f7Key,
+    bust: function (v) { if (F7_SPRITE_CACHE) { const id = v && v.id; const kill = []; F7_SPRITE_CACHE.forEach((_, k) => { if (!id || k.indexOf(id + '|') === 0) kill.push(k); }); kill.forEach(k => F7_SPRITE_CACHE.delete(k)); } },
+    isF7: function (v) { return !!(v && (v.type === 'f7a' || v.art === 'f7a' || (v.art && /^f7a/.test(v.art)))); }
+  };
+
+  function muIsLoco(v) { return !!(v && (typeof isLocoUnit === 'function' ? isLocoUnit(v) : (v.type === 'gp9' || v.type === 'f7a' || v.kind === 'loco'))); }
+  function muHeld(v) {
+    if (!v) return false;
+    if (v.shopHold) return true;
+    try { if (typeof isHeld === 'function' && isHeld(v)) return true; } catch (e) { }
+    try { if (MAINT_API && MAINT_API.isHeld && MAINT_API.isHeld(v)) return true; } catch (e) { }
+    return false;
+  }
+  function muLabel(v) {
+    if (!v) return 'the engine';
+    const typ = (v.type === 'f7a' || (v.art && /^f7a/.test(v.art))) ? 'F7A' : ((typeof TYPES !== 'undefined' && TYPES[v.type] && TYPES[v.type].name) || (v.type === 'gp9' ? 'GP9' : 'engine'));
+    return v.num ? (typ + ' ' + v.num) : typ;
+  }
+  function muPhy(v) {
+    const T = (typeof TYPES !== 'undefined' && TYPES[v && v.type]) || {};
+    const hp = v && v.hp != null ? v.hp : (T.hp != null ? T.hp : 1750);
+    const te = v && v.te != null ? v.te : (T.te != null ? T.te : 60000);
+    const wt = (v && v.wt != null) ? v.wt : (T.tare != null ? T.tare : 124);
+    return { hp: hp, te: te, PW: hp * 550 * 0.82, TE: te, wt: wt };
+  }
+  function muHeal(vehs) {
+    if (!vehs) return vehs;
+    const ids = {};
+    vehs.forEach(v => { if (v && v.id) ids[v.id] = v; });
+    const locos = vehs.filter(muIsLoco);
+    locos.forEach(v => { if (v.mu && !ids[v.mu]) v.mu = null; });
+    if (locos.length < 2) locos.forEach(v => { v.dit = false; });
+    return vehs;
+  }
+  function muControl(vehs, myId) {
+    muHeal(vehs);
+    if (myId) { const m = vehs.find(v => v && v.id === myId && muIsLoco(v)); if (m) return m; }
+    return vehs.find(muIsLoco) || null;
+  }
+  function muPowered(vehs, lead) {
+    if (!lead) return [];
+    return vehs.filter(v => muIsLoco(v) && (v === lead || v.id === lead.id || v.mu === lead.id || lead.mu === v.id));
+  }
+  function muTractive(vehs, myId) {
+    const lead = muControl(vehs, myId);
+    if (!lead) return { Wl: 124, TE: 60000, PW: 1750 * 550 * 0.82, lead: null, units: [] };
+    const units = muPowered(vehs, lead);
+    let Wl = 0, TE = 0, PW = 0;
+    units.forEach(v => { const p = muPhy(v); Wl += p.wt; TE += p.TE; PW += p.PW; });
+    return { Wl: Wl, TE: TE, PW: PW, lead: lead, units: units };
+  }
+  function muCoupleBlock(a, b) {
+    const all = (a || []).concat(b || []);
+    const held = all.find(v => muIsLoco(v) && muHeld(v));
+    if (held) return muLabel(held) + ' is held for inspection or repair and can\'t be coupled.';
+    return '';
+  }
+  function muApply(lead, other) {
+    if (!lead || !other || lead === other) return false;
+    other.mu = lead.id; other.dit = false;
+    if (!lead.mu) lead.muLead = true;
+    return true;
+  }
+  function muNow(v, vehs, myId, ui) {
+    ui = ui || {};
+    const lead = muControl(vehs, myId);
+    if (!lead || !v || v === lead) return false;
+    muApply(lead, v);
+    const msg = muLabel(lead) + ' and ' + muLabel(v) + " are MU'd.";
+    if (ui.toast) ui.toast(msg, 'good');
+    if (ui.save) ui.save();
+    if (ui.hideModal) ui.hideModal();
+    return true;
+  }
+  function muPrompt(lead, other, ui) {
+    ui = ui || {};
+    if (!lead || !other) return;
+    if (typeof muPrompt._busy === 'string' && muPrompt._busy === lead.id + '+' + other.id) return;
+    muPrompt._busy = lead.id + '+' + other.id;
+    const html = '<h2>Multiple unit?</h2><p>You\'ve coupled ' + muLabel(lead) + ' to ' + muLabel(other) + '. MU the units so they run together under one throttle, or leave the other engine dead in tow (its weight counts, but not its horsepower).</p>'
+      + '<div class="btns"><button type="button" data-mu="yes" class="act">MU</button><button type="button" data-mu="no" class="alt">Not now</button></div>';
+    if (ui.showModal) ui.showModal(html);
+    const root = (typeof document !== 'undefined') && document.getElementById('modal');
+    const on = ev => {
+      const t = ev.target, act = t && t.getAttribute && t.getAttribute('data-mu');
+      if (act !== 'yes' && act !== 'no') return;
+      ev.preventDefault(); ev.stopPropagation();
+      if (act === 'yes') { muApply(lead, other); if (ui.toast) ui.toast(muLabel(lead) + ' and ' + muLabel(other) + " are MU'd.", 'good'); }
+      else { other.dit = true; other.mu = null; }
+      muPrompt._busy = null;
+      if (root) root.removeEventListener('click', on, true);
+      if (ui.hideModal) ui.hideModal();
+      if (ui.save) ui.save();
+    };
+    if (root) root.addEventListener('click', on, true);
+  }
+  function muAfterCouple(vehs, ui) {
+    ui = ui || {};
+    muHeal(vehs);
+    const locos = vehs.filter(muIsLoco);
+    if (locos.length < 2) return;
+    const lead = muControl(vehs, ui.myEngine);
+    if (!lead) return;
+    const pending = locos.filter(v => v !== lead && v.mu !== lead.id && lead.mu !== v.id && !v.dit);
+    if (!pending.length) return;
+    muPrompt(lead, pending[0], ui);
+  }
+  function muCardButton(v, vehs, myId) {
+    if (!v || !vehs || !muIsLoco(v)) return '';
+    const lead = muControl(vehs, myId);
+    if (!lead || v === lead || v.id === lead.id) return '';
+    if (v.mu === lead.id || lead.mu === v.id) return '';
+    return '<button type="button" data-a="muNow" data-act="muNow" data-id="' + String(v.id).replace(/"/g, '') + '">MU with ' + muLabel(lead).replace(/</g, '') + '</button>';
+  }
+  const MU_API = {
+    version: 'mw59ef177', isLoco: muIsLoco, isHeld: muHeld, label: muLabel, phy: muPhy,
+    heal: muHeal, control: muControl, powered: muPowered, tractive: muTractive,
+    coupleBlock: muCoupleBlock, afterCouple: muAfterCouple, apply: muApply, prompt: muPrompt,
+    muNow: muNow, cardButton: muCardButton
+  };
+
   const SHOP = {
     REPAINT_DAYS: 3,
     REPAINT_COST: 75,
@@ -2119,10 +2529,11 @@ window.NII_SHARED = (() => {
       { id: 'gondola', name: 'Gondola' },
       { id: 'tank', name: 'Tank car' },
       { id: 'caboose', name: 'Caboose' },
-      { id: 'gp9', name: 'GP9 locomotive' }
+      { id: 'gp9', name: 'GP9 locomotive' },
+      { id: 'f7a', name: 'F7A locomotive' }
     ],
     // types that recolor reasonably from a number-free side plus a body wash
-    CLEAN: { boxcar40: 1, boxcar50: 1, hopper_cf: 1, hopper_ps2: 1, hopper40: 1, gondola: 1 }
+    CLEAN: { boxcar40: 1, boxcar50: 1, hopper_cf: 1, hopper_ps2: 1, hopper40: 1, gondola: 1, f7a: 1 }
   };
   const SHOP_HOSTS = {}; // town id -> host from the town pack
   const SCHEME_PIC = typeof Map === 'function' ? new Map() : null;
@@ -2143,6 +2554,7 @@ window.NII_SHARED = (() => {
     if (/gon/.test(t)) return 'gondola';
     if (/tank/.test(t)) return 'tank';
     if (/caboose/.test(t)) return 'caboose';
+    if (/f7a/.test(t) || typ === 'f7a') return 'f7a';
     if (/gp9/.test(t) || typ === 'loco' || (v && v.loco)) return 'gp9';
     if (/box/.test(t)) return 'boxcar50';
     return typ || 'boxcar50';
@@ -2154,12 +2566,14 @@ window.NII_SHARED = (() => {
       { id: 'nii-box-red', name: 'NII boxcar red', bodyStyle: 'boxcar40', body: '#8B2E1F', body2: '', stripes: [], letter: '#F4E6C3', letterStyle: 'roman', marks: 'NII', herald: 'none', builtin: true },
       { id: 'icg-orange', name: 'ICG orange', bodyStyle: 'boxcar40', body: '#E87722', body2: '', stripes: [{ pos: 0.42, h: 0.12, color: '#111111' }], letter: '#111111', letterStyle: 'gothic', marks: 'ICG', herald: 'bar', builtin: true },
       { id: 'nii-hopper-grey', name: 'NII hopper grey', bodyStyle: 'hopper_cf', body: '#8a8e93', body2: '', stripes: [], letter: '#111111', letterStyle: 'condensed', marks: 'NII', herald: 'block', builtin: true }
-    ];
+    ].concat(F7_SCHEMES.map(s => Object.assign({}, s)));
   }
   function schemes(h) {
     const env = shopEnv(h);
-    if (!env) return defaultSchemes().slice();
-    if (!Array.isArray(env.paintSchemes) || !env.paintSchemes.length) env.paintSchemes = defaultSchemes();
+    const base = defaultSchemes();
+    if (!env) return base.slice();
+    if (!Array.isArray(env.paintSchemes) || !env.paintSchemes.length) env.paintSchemes = base.slice();
+    F7_SCHEMES.forEach(s => { if (!env.paintSchemes.some(x => x && x.id === s.id)) env.paintSchemes.push(Object.assign({}, s)); });
     return env.paintSchemes;
   }
   function getScheme(id, h) { return schemes(h).find(s => s && s.id === id) || null; }
@@ -2184,7 +2598,13 @@ window.NII_SHARED = (() => {
   function normalizeScheme(s) {
     s = s || {};
     const stripes = Array.isArray(s.stripes) ? s.stripes.map(r => ({ pos: Math.max(0, Math.min(1, +r.pos || 0)), h: Math.max(0.02, Math.min(0.5, +r.h || 0.1)), color: shopHex(r.color || '#ffffff') })) : [];
-    return { id: s.id || '', name: String(s.name || 'Untitled scheme').slice(0, 48), bodyStyle: s.bodyStyle || 'boxcar40', body: shopHex(s.body || '#7a3426'), body2: s.body2 ? shopHex(s.body2) : '', stripes, letter: shopHex(s.letter || '#f4e6c3'), letterStyle: SHOP.LETTER_STYLES.indexOf(s.letterStyle) >= 0 ? s.letterStyle : 'roman', marks: String(s.marks || 'NII').slice(0, 8).toUpperCase(), herald: SHOP.HERALDS.indexOf(s.herald) >= 0 ? s.herald : 'none' };
+    const out = { id: s.id || '', name: String(s.name || 'Untitled scheme').slice(0, 48), bodyStyle: s.bodyStyle || 'boxcar40', body: shopHex(s.body || '#7a3426'), body2: s.body2 ? shopHex(s.body2) : '', stripes, letter: shopHex(s.letter || '#f4e6c3'), letterStyle: SHOP.LETTER_STYLES.indexOf(s.letterStyle) >= 0 ? s.letterStyle : 'roman', marks: String(s.marks || 'NII').slice(0, 8).toUpperCase(), herald: SHOP.HERALDS.indexOf(s.herald) >= 0 ? s.herald : 'none' };
+    if (out.bodyStyle === 'f7a' || s.kind === 'f7a' || (typeof F7_API !== 'undefined' && F7_API && F7_API.isF7 && F7_API.isF7({ type: s.bodyStyle }))) {
+      const packed = F7_API.pack(Object.assign({}, s, out));
+      Object.keys(packed).forEach(k => { if (packed[k] != null && packed[k] !== '') out[k] = packed[k]; });
+      out.bodyStyle = 'f7a'; out.kind = 'f7a';
+    }
+    return out;
   }
   function schemeOf(v) { if (!v) return null; if (v.scheme && v.scheme.body) return v.scheme; if (v.schemeId) return getScheme(v.schemeId); return null; }
   function isHeld(v) { return !!(v && v.shopHold && v.shopJob); }
@@ -2192,7 +2612,8 @@ window.NII_SHARED = (() => {
     const host = h || shopHost();
     if (!host || !v || isHeld(v)) return { ok: false, why: isHeld(v) ? 'already in the shop' : 'no shop' };
     const typ = bodyStyleOf(v);
-    if (typ === 'gp9' && !host.allowLocos) return { ok: false, why: 'the shop does not paint locomotives yet' };
+    if (typ === 'f7a') { /* F7A only: the shop will paint these */ }
+    else if (typ === 'gp9' && !host.allowLocos) return { ok: false, why: 'the shop does not paint locomotives yet' };
     if (host.carTrack) {
       const t = String(host.carTrack(v) || '');
       if (t && t !== host.track && t.indexOf(host.track) !== 0) return { ok: false, why: 'not on the shop track' };
@@ -2204,6 +2625,10 @@ window.NII_SHARED = (() => {
     const s = typeof schemeOrId === 'string' ? getScheme(schemeOrId, h) : normalizeScheme(schemeOrId);
     if (!s) return null;
     v.scheme = { id: s.id, name: s.name, bodyStyle: s.bodyStyle || bodyStyleOf(v), body: s.body, body2: s.body2, stripes: (s.stripes || []).slice(), letter: s.letter, letterStyle: s.letterStyle, marks: s.marks, herald: s.herald };
+    if ((s.bodyStyle === 'f7a' || s.kind === 'f7a' || (v && (v.type === 'f7a' || bodyStyleOf(v) === 'f7a'))) && typeof F7_API !== 'undefined') {
+      v.scheme = Object.assign(v.scheme, F7_API.pack(s));
+      if (F7_API.bust) F7_API.bust(v);
+    }
     v.schemeId = s.id;
     if (s.marks) v.road = s.marks;
     if (SCHEME_PIC) { const keys = []; SCHEME_PIC.forEach((_, k) => { if (k.indexOf('|' + (v.id || '') + '|') >= 0 || (v.num && k.indexOf('|' + v.num + '|') >= 0)) keys.push(k); }); keys.forEach(k => SCHEME_PIC.delete(k)); }
@@ -2351,7 +2776,9 @@ window.NII_SHARED = (() => {
       const pos = row.querySelector('[data-k="pos"]'), hh = row.querySelector('[data-k="h"]'), col = row.querySelector('[data-k="color"]');
       if (col) stripes.push({ pos: +(pos && pos.value) || 0, h: +(hh && hh.value) || 0.1, color: col.value });
     });
-    return normalizeScheme({ id: val('#sp-id'), name: val('#sp-name'), bodyStyle: val('#sp-style'), body: val('#sp-body'), body2: val('#sp-body2'), stripes, letter: val('#sp-letter'), letterStyle: val('#sp-lstyle'), marks: val('#sp-marks'), herald: val('#sp-herald') });
+    const raw = { id: val('#sp-id'), name: val('#sp-name'), bodyStyle: val('#sp-style'), body: val('#sp-body'), body2: val('#sp-body2'), stripes, letter: val('#sp-letter'), letterStyle: val('#sp-lstyle'), marks: val('#sp-marks'), herald: val('#sp-herald') };
+    if (raw.bodyStyle === 'f7a' && typeof F7_API !== 'undefined' && F7_API.readEditor) F7_API.readEditor(root, raw);
+    return normalizeScheme(raw);
   }
   function stripeRowHtml(band, i) {
     band = band || { pos: 0.4, h: 0.1, color: '#ffffff' };
@@ -2388,8 +2815,9 @@ window.NII_SHARED = (() => {
       + '<label>Reporting marks<input id="sp-marks" type="text" maxlength="8" value="' + shopEsc(s.marks) + '"></label>'
       + '<label>Herald<select id="sp-herald">' + heralds + '</select></label>'
       + '</div>'
-      + '<div id="sp-stripes" style="margin-top:8px"><b>Stripes / bands</b> ' + stripes + '</div>'
-      + '<button type="button" data-sp="add-stripe" class="act">Add stripe</button>'
+      + '<div id="sp-f7" style="margin-top:8px;' + (s.bodyStyle === 'f7a' ? '' : 'display:none;') + '">' + (typeof F7_API !== 'undefined' && F7_API.editorFields ? F7_API.editorFields(s) : '') + '</div>'
+      + '<div id="sp-stripes" style="margin-top:8px' + (s.bodyStyle === 'f7a' ? ';display:none' : '') + '"><b>Stripes / bands</b> ' + stripes + '</div>'
+      + '<button type="button" data-sp="add-stripe" class="act"' + (s.bodyStyle === 'f7a' ? ' style="display:none"' : '') + '>Add stripe</button>'
       + '<canvas id="sp-preview" width="640" height="260"></canvas>'
       + '<div class="btns">'
       + '<button type="button" data-sp="save" class="act">Save scheme</button>'
@@ -2402,6 +2830,20 @@ window.NII_SHARED = (() => {
     const c = root && root.querySelector('#sp-preview'); if (!c) return;
     const g = c.getContext('2d'); const s = readEditor(root);
     if (!root.querySelector('#sp-body2on') || !root.querySelector('#sp-body2on').checked) s.body2 = '';
+    if (s.bodyStyle === 'f7a' && typeof F7_API !== 'undefined' && F7_API.sprite) {
+      const im = F7_API.sprite({ id: 'preview', type: 'f7a', scheme: s, schemeId: s.id }, 0);
+      g.clearRect(0, 0, c.width, c.height);
+      g.fillStyle = '#d8d2c6'; g.fillRect(0, 0, c.width, c.height);
+      if (im) {
+        const sc = Math.min(c.width / im.width, c.height / im.height);
+        g.drawImage(im, (c.width - im.width * sc) / 2, (c.height - im.height * sc) / 2, im.width * sc, im.height * sc);
+      } else {
+        g.fillStyle = '#4a4034'; g.font = '14px sans-serif'; g.textAlign = 'center';
+        g.fillText('Compositing F7A preview…', c.width / 2, c.height / 2);
+        setTimeout(function () { refreshPreview(root); }, 200);
+      }
+      return;
+    }
     drawSilhouette(g, s, c.width, c.height);
   }
   function bindEditor(root, opts) {
@@ -2434,6 +2876,13 @@ window.NII_SHARED = (() => {
         return;
       }
       if (act === 'close') { const h = shopHost(); if (h && h.hideModal) h.hideModal(); if (opts.onClose) opts.onClose(); return; }
+      if (t && t.id === 'sp-style') {
+        const f7 = root.querySelector('#sp-f7'), st = root.querySelector('#sp-stripes'), add = root.querySelector('[data-sp=add-stripe]');
+        const isF = t.value === 'f7a';
+        if (f7) f7.style.display = isF ? '' : 'none';
+        if (st) st.style.display = isF ? 'none' : '';
+        if (add) add.style.display = isF ? 'none' : '';
+      }
       if (t && (t.id || (t.getAttribute && t.getAttribute('data-k')) || t.type === 'color' || t.type === 'checkbox')) refreshPreview(root);
     };
     root.addEventListener('click', on);
@@ -2454,7 +2903,7 @@ window.NII_SHARED = (() => {
   }
   function shopPanelHtml(h) {
     h = h || shopHost();
-    const cars = carsOnShop(h).filter(v => v && v.type !== 'gp9' && !v.loco);
+    const cars = carsOnShop(h).filter(v => v && (v.type === 'f7a' || (v.type !== 'gp9' && !v.loco && !((v.type && typeof TYPES !== 'undefined' && TYPES[v.type] && TYPES[v.type].kind === 'loco' && v.type !== 'f7a')))));
     const jobs = carsOf(h).filter(isHeld);
     const list = schemes(h);
     const carOpts = cars.map(v => '<option value="' + shopEsc(v.id) + '">' + shopEsc(((v.road || '') + ' ' + (v.num || v.id) + ' · ' + styleName(bodyStyleOf(v))).trim()) + (isHeld(v) ? ' (in the shop)' : '') + '</option>').join('');
@@ -2789,7 +3238,7 @@ window.NII_SHARED = (() => {
     items.push({ y: B.y1 + 0.5, f: () => drawPlaceholder(view, b, 'front') });
   }
   const SHOP_API = {
-    version: 'mw59ef176',
+    version: 'mw59ef177',
     defaults: () => ({ days: SHOP.REPAINT_DAYS, cost: SHOP.REPAINT_COST, job: SHOP.JOB_REPAINT }),
     register, mount, tick,
     schemes, getScheme, saveScheme, deleteScheme,
@@ -3070,7 +3519,7 @@ window.NII_SHARED = (() => {
     capMph: mtCapMph, departBlock: mtDepartBlock, tagNote: mtTagNote, drawPill: mtDrawPill, cardHtml: mtCardHtml, act: mtAct,
     bill: mtBill, netTable: mtNetTable, ledgerKey: mtKey
   };
-  return { kick: KICK_API, shop: SHOP_API, maint: MAINT_API, seeThrough: SEE_THROUGH_API, ART_L, carLen, syncCarLen, tagShow, tagColors, CUST, repairRoute, ROUTE_DIRECT, ROAD_ROUTE, normRoad, TOWN_IX, setPlacePicker, ownerRoad, farRoadOf, routeMain, routeAlt, pickRoute, routeRelease, nwPickup, nwMsg, NW_REP_CUT, NW_WRONG_FEE, numSeries, seriesOf, seriesKind, inSeries, seriesBlocks, healNumSeries, firstFreeNum, collectVehs, carRoad, usedNums, freeNum, PS1, NG, ngRng, ngRelease, ngRoll, ngAway, CABOOSE_RULE, cabOK, CABOOSE_TOAST, hopperArt, BLUE_FLAG, SPOT_REP, HOUSE_DOOR_FLAGS, blueFlags, wbCard, wbStamp, STOP_DEC, AP_MOVES, AP, PLAN, apVdes, apAccel, PICK, standHitR, audioOn, sfx, SUBDIVS, drawTags, tagLoad, liveLoad, liveLoadLine, workFrac, workKind, ECON, STORAGE_DAY, PHY, FUEL_CAP, TRUCK_GAL, TRUCK_COST, isLease, switchFee, hireRate, hireSpecOf, hireLine, demurrage, crewFuel, driveStep, consume, fuelGph, RESTART_HTML, VIEW_CARS, LPG_ART, GON_ART, PS2_ART, CF_ART, CF_GRAIN_ART, PS2K_GRAIN_ART, PS2K_GRAIN_SHARE, beamFree, LIME_ART, CF_GRAIN_SHARE, OWNER_VIA, ownerVia, biasVia, isNii, isCaboose, isLocoUnit, isRevenueFreight, cabooseMarks, cabooseTag, CABOOSE_TAG, markCaboose, healNonRevenue, openVias, openTowns, viaToDest, destToVia, townOfCustomer, townOfIx, haulMiles, HAUL_MILES, freightPay, roadToVia, pickNiiOutbound, flipVia, emptyNiiDest, parkNiiEmpty, migrateNiiEmpties, stampRelease, niiGoAway, niiKind, niiKindFits, NII_REQ_CUST, niiEligibleCustomers, niiPickOutLoad, isIdleNiiEmpty, collectIdleNii, assignNiiRequest, runNiiRequests, isPropaneDest, isIfsDest, isLpgTank, isOtherTank, carDestOk, pickViewCar, isScrapDest, isGon, isGlassDest, isGrainDest, isPs2, isCf, isCf2, cfGrainOk, GLASS_MOVES, pickGlassMove, pickGrainCar, SAND_ART, ACF_2BAY_ART, SODA_OUTSTANDING_CAP, isSodaAshCar, sodaOutstandingCount, LIME_OUTSTANDING_CAP, isLimeCar, limeOutstandingCount, BURGESS_LUMBER, BURGESS_MATERIALS, BURGESS_SHIPPER_GAP, pickBurgessMove, stencilOf, stencilTareT, stencilCapT, applyStencil, clampLoadToStencil, GLASS_SHIPPERS, SODA_GREEN_RIVER, SODA_SP, SODA_OTHER, BOTTLE_CONSIGNEES, pickGlassShipper, pickBottleConsignee, EF_WEEK, efWeekPlan, efSeason, BEAM, beamFleet, blockTogether, isBeamArt, isBeamMeta, scrapKindOf, scrapLoadOf, scrapOverlayKey, withScrapLoad, prefetchScrapLoads, armScrapGon, prepareScrapGons, efRoll, EF };
+  return { kick: KICK_API, shop: SHOP_API, maint: MAINT_API, f7: F7_API, mu: MU_API, seeThrough: SEE_THROUGH_API, ART_L, carLen, syncCarLen, tagShow, tagColors, CUST, repairRoute, ROUTE_DIRECT, ROAD_ROUTE, normRoad, TOWN_IX, setPlacePicker, ownerRoad, farRoadOf, routeMain, routeAlt, pickRoute, routeRelease, nwPickup, nwMsg, NW_REP_CUT, NW_WRONG_FEE, numSeries, seriesOf, seriesKind, inSeries, seriesBlocks, healNumSeries, firstFreeNum, collectVehs, carRoad, usedNums, freeNum, PS1, NG, ngRng, ngRelease, ngRoll, ngAway, CABOOSE_RULE, cabOK, CABOOSE_TOAST, hopperArt, BLUE_FLAG, SPOT_REP, HOUSE_DOOR_FLAGS, blueFlags, wbCard, wbStamp, STOP_DEC, AP_MOVES, AP, PLAN, apVdes, apAccel, PICK, standHitR, audioOn, sfx, SUBDIVS, drawTags, tagLoad, liveLoad, liveLoadLine, workFrac, workKind, ECON, STORAGE_DAY, PHY, FUEL_CAP, TRUCK_GAL, TRUCK_COST, isLease, switchFee, hireRate, hireSpecOf, hireLine, demurrage, crewFuel, driveStep, consume, fuelGph, RESTART_HTML, VIEW_CARS, LPG_ART, GON_ART, PS2_ART, CF_ART, CF_GRAIN_ART, PS2K_GRAIN_ART, PS2K_GRAIN_SHARE, beamFree, LIME_ART, CF_GRAIN_SHARE, OWNER_VIA, ownerVia, biasVia, isNii, isCaboose, isLocoUnit, isRevenueFreight, cabooseMarks, cabooseTag, CABOOSE_TAG, markCaboose, healNonRevenue, openVias, openTowns, viaToDest, destToVia, townOfCustomer, townOfIx, haulMiles, HAUL_MILES, freightPay, roadToVia, pickNiiOutbound, flipVia, emptyNiiDest, parkNiiEmpty, migrateNiiEmpties, stampRelease, niiGoAway, niiKind, niiKindFits, NII_REQ_CUST, niiEligibleCustomers, niiPickOutLoad, isIdleNiiEmpty, collectIdleNii, assignNiiRequest, runNiiRequests, isPropaneDest, isIfsDest, isLpgTank, isOtherTank, carDestOk, pickViewCar, isScrapDest, isGon, isGlassDest, isGrainDest, isPs2, isCf, isCf2, cfGrainOk, GLASS_MOVES, pickGlassMove, pickGrainCar, SAND_ART, ACF_2BAY_ART, SODA_OUTSTANDING_CAP, isSodaAshCar, sodaOutstandingCount, LIME_OUTSTANDING_CAP, isLimeCar, limeOutstandingCount, BURGESS_LUMBER, BURGESS_MATERIALS, BURGESS_SHIPPER_GAP, pickBurgessMove, stencilOf, stencilTareT, stencilCapT, applyStencil, clampLoadToStencil, GLASS_SHIPPERS, SODA_GREEN_RIVER, SODA_SP, SODA_OTHER, BOTTLE_CONSIGNEES, pickGlassShipper, pickBottleConsignee, EF_WEEK, efWeekPlan, efSeason, BEAM, beamFleet, blockTogether, isBeamArt, isBeamMeta, scrapKindOf, scrapLoadOf, scrapOverlayKey, withScrapLoad, prefetchScrapLoads, armScrapGon, prepareScrapGons, efRoll, EF };
 })();
 
 // Nov 25: finance ledger lives in src/ledger.js (NII_LEDGER). Hang it on NII_SHARED when the file has already loaded.
@@ -10544,6 +10993,7 @@ function subPath(s, d0, d1, step) { const pts = []; const n = Math.max(1, Math.c
 // ---------------------------------------------------------------- rolling stock
 const TYPES = {
   gp9: { L: ART ? ART.gp9.L : 56.17, kind: 'loco', name: 'GP9', frontIsA: false, color: '#1c2b50', edge: '#ea7424' },
+  f7a: { L: 50.67, kind: 'loco', name: 'F7A', frontIsA: false, color: '#1b4388', edge: '#ee7414', tare: 115, wt: 115, hp: 1500, te: 56500, fuel: 1200, sand: 48 },
   // cap = load limit in tons, tare = empty weight in tons (cars usually run near full). Caboose carries no freight: cap 0.
   boxcar: { L: ART ? ART.boxcar.L : 55.96, kind: 'car', name: 'Boxcar', cap: 50, tare: 32, color: '#7a3426', edge: '#3d1a12' },
   caboose: { L: ART ? ART.caboose.L : 45.67, kind: 'car', name: 'Caboose', cap: 0, tare: 24, color: '#d9622b', edge: '#6b2a0e' },
@@ -10824,6 +11274,23 @@ let state = null;
 const V = id => state.veh[id];
 const C = id => state.cons[id];
 
+
+function ensureTestF7s() { // mw59ef177: two F7As in the test game only (primer + NI&I blue 49). Never touch the live save.
+  try { if (!(typeof NII !== 'undefined' && NII.TEST)) return; } catch (e) { return; }
+  if (!state || !state.veh || !SI.Y4) return;
+  const mk = (id, num, schemeId) => {
+    if (state.veh[id]) return state.veh[id];
+    const unit = (NII_SHARED.f7 && NII_SHARED.f7.makeUnit) ? NII_SHARED.f7.makeUnit({ id, num, schemeId, road: 'NII' }) : { id, type: 'f7a', art: 'f7a', kind: 'loco', road: 'NII', num: String(num || ''), L: 50.67, wt: 115, fuel: 1200, sand: 48, hp: 1500, te: 56500, aFront: true, schemeId };
+    addVeh(id, 'f7a', unit);
+    return state.veh[id];
+  };
+  const a = mk('f7a49', '49', 'f7a-nii-blue'), b = mk('f7apr', '', 'f7a-primer');
+  const placed = v => v && v.f && v.f.s != null;
+  const y4 = SEG[SI.Y4], L = 50.67;
+  if (a && !placed(a)) place(['f7a49'], { s: SI.Y4, d: Math.min(120, (y4 && y4.len || 400) - L * 2 - 40), dir: 1 }, [true]);
+  if (b && !placed(b)) place(['f7apr'], { s: SI.Y4, d: Math.min(120, (y4 && y4.len || 400) - L * 2 - 40) + L + 25, dir: 1 }, [true]);
+}
+
 function newState() {
   state = {
     v: 1, money: ECON.START_CASH, led: LED0(), ledAll: LED0(), ledLog: [], ledWeek: LED0(), ledWeekAt: 0, away: [], rep: 10, time: 7 * 3600, /* Nov 16: every town's day starts at 7:00 AM */ mode: 'drive', speed: 1,
@@ -10841,6 +11308,7 @@ function newState() {
   // Stephen: we own 3 boxcars. Besides NII 4412, two 40 ft NII cars (4400-4449 series, game-painted numbers), empty and idle at home on Yard 3
   addVeh('nb1', 'boxcar40', { num: '4403', art: 'boxcar40_nii', idle: true }); addVeh('nb2', 'boxcar40', { num: '4428', art: 'boxcar40_nii', idle: true });
   place(['nb1', 'nb2'], { s: SI.Y3, d: 700, dir: 1 }, [true, true]); // one coupled cut mid-Yard 3, clear of both ladders
+  try { if (typeof ensureTestF7s === 'function') ensureTestF7s(); } catch (e) { }
   icSetOut(1); // Day 1: IC has already set out its first cut on IC Inbound
   state.job = makeJob(0);
   return state;
@@ -10861,7 +11329,7 @@ function place(ids, front, aFronts) {
   return cid;
 }
 const front = c => V(c.veh[0]).f, rear = c => V(c.veh[c.veh.length - 1]).r;
-const locoOf = c => c && c.veh.map(V).find(v => TYPES[v.type].kind === 'loco');
+const locoOf = c => { if (!c) return null; const vehs = c.veh.map(V); const id = typeof myEngineId === 'function' && myEngineId(); if (id) { const mine = vehs.find(v => v && v.id === id && TYPES[v.type] && TYPES[v.type].kind === 'loco'); if (mine) return mine; } return vehs.find(v => TYPES[v.type] && TYPES[v.type].kind === 'loco'); };
 function myEngineId() { try { return NII.env().myEngine || null; } catch (e) { return null; } }
 function setMyEngine(id) { try { const e = NII.env(); e.myEngine = id || null; NII.write(); } catch (e) { } }
 function locoLabel(v) { if (!v) return 'the engine'; const T = TYPES[v.type] || {}; return (T.name || 'GP9') + ' ' + v.num; }
@@ -10931,6 +11399,8 @@ function moveConsist(c, dx) {
   else for (let i = vs.length - 1; i >= 0; i--) { const v = vs[i]; v.r = retreat(v.r, -dx, onRun); v.f = retreat(v.f, -dx, onRun); }
 }
 function merge(c, o, hit, dirSign) {
+  const block = NII_SHARED.mu && NII_SHARED.mu.coupleBlock(c.veh.map(V), o.veh.map(V));
+  if (block) { toast(block, 'bad'); return false; }
   const ov = hit.veh; let list = o.veh.slice();
   const touchesFront = ov.id === o.veh[0] && hit.w === 'f';
   if (dirSign > 0) { // our front touched o
@@ -10942,6 +11412,8 @@ function merge(c, o, hit, dirSign) {
   }
   c.veh.forEach(id => { V(id).cid = c.id; });
   delete state.cons[o.id];
+  if (NII_SHARED.mu) NII_SHARED.mu.afterCouple(c.veh.map(V), { showModal, hideModal, toast, save, myEngine: myEngineId() });
+  return true;
 }
 let UNC_ON = false;
 function setUncouple(on) { UNC_ON = on; const b = document.getElementById('uncBtn'); if (b) { b.classList.toggle('on', on); b.setAttribute('aria-pressed', on); } if (on) toast('Uncouple: tap the car to cut off (it and the cars beyond it stay).'); }
@@ -10989,7 +11461,8 @@ function stepConsist(c, dt) {
   const apRan = !!state.ap; // AP_MOVES: apStep already moved the consist
   if (state.ap) { apStep(c, dt, running); live.eq = state.ap ? state.ap.eq : 0; live.acc = live.eq > 1 ? 0.1 : 0; }
   else { // Nov 3: the physics step is shared (src/shared.js driveStep), same math as before
-    const r = NII_SHARED.driveStep({ v: c.v, W: weight(c), Wl: l.wt, notch: ctl.notch, rev: ctl.rev, sign: locoSign(c), brake: ctl.brake, sand: sanding, running, tapIdle: state.mode === 'tap', lim: trackLimit(c) }, dt);
+    const tr = (NII_SHARED.mu && NII_SHARED.mu.tractive(c.veh.map(V), myEngineId())) || { Wl: l.wt };
+    const r = NII_SHARED.driveStep({ v: c.v, W: weight(c), Wl: tr.Wl, TE: tr.TE, PW: tr.PW, notch: ctl.notch, rev: ctl.rev, sign: locoSign(c), brake: ctl.brake, sand: sanding, running, tapIdle: state.mode === 'tap', lim: trackLimit(c) }, dt);
     live.acc = (Math.abs(r.v) - Math.abs(c.v)) * 0.6818 / Math.max(dt, 1e-3); c.v = r.v; live.slip = r.slip; live.slide = r.slide; live.eq = r.eq;
   }
   // consumables
@@ -11017,7 +11490,7 @@ function moveWithContacts(c, dx) {
       for (const id of o.veh) V(id).ngPicked = true; // Nov 3: the player coupled these himself (the stray-car cleanup never takes them)
       const kr = o.kick && o.v ? kickRel(c, o, ob, sign) : null; // mw59ef161: a kicked cut still rolling: closing speed + momentum; its pin is lifted, so a gentle touch just pushes it
       if (kr && o.kick.loose && kr.mph <= KC.PUSH_MPH) { kickPush(c, o, kr, sign, Math.abs(dx) - ob.t); reindex(); return; }
-      const kIds = o.veh.slice(); merge(c, o, ob, sign); if (kr) { c.v = (c.v * m1 + sign * kr.comp * m2) / (m1 + m2); event('couple', kr.mph); KK.emit({ type: 'couple', cars: kIds, track: SEG[(sign > 0 ? front(c) : rear(c)).s].name, mph: Math.round(kr.mph * 100) / 100, rough: kr.mph > 4, cls: KK.impactClass(kr.mph, m1), town: 'mattoon', by: 'engine' }); } else { c.v = c.v * m1 / (m1 + m2); event('couple', mph); }
+      const kIds = o.veh.slice(); if (!merge(c, o, ob, sign)) { c.v = 0; if (state.ap) state.ap = null; reindex(); return; } if (kr) { c.v = (c.v * m1 + sign * kr.comp * m2) / (m1 + m2); event('couple', kr.mph); KK.emit({ type: 'couple', cars: kIds, track: SEG[(sign > 0 ? front(c) : rear(c)).s].name, mph: Math.round(kr.mph * 100) / 100, rough: kr.mph > 4, cls: KK.impactClass(kr.mph, m1), town: 'mattoon', by: 'engine' }); } else { c.v = c.v * m1 / (m1 + m2); event('couple', mph); }
       if (state.ap) { state.ap = null; c.v = 0; }
     } else { c.v = 0; if (state.ap) state.ap = null; event(ob.kind, ob.kind === 'edge' ? ob.node : mph); }
     reindex();
@@ -11076,8 +11549,8 @@ function kickCouple(k, r, sign, ids) {
   const m1 = weight(k), m2 = weight(o); for (const id of o.veh) V(id).ngPicked = true;
   if (locoOf(o)) { // rolled into the engine's train: it joins the train, which keeps its own orientation
     const kEnd = sign > 0 ? { veh: V(k.veh[0]), w: 'f' } : { veh: V(k.veh[k.veh.length - 1]), w: 'r' }, ds = (ob.veh.id === o.veh[0] && ob.w === 'f') ? 1 : -1;
-    const ov = o.v; merge(o, k, kEnd, ds); o.v = (ov * m2 - ds * mph * FTS * m1) / (m1 + m2); if (state.ap) state.ap = null;
-  } else { merge(k, o, ob, sign); k.v = sign * r.v * FTS; if (Math.abs(k.v) * MPH < KC.STOP_MPH) { k.v = 0; delete k.kick; } }
+    const ov = o.v; if (!merge(o, k, kEnd, ds)) { k.v = 0; delete k.kick; reindex(); return; } o.v = (ov * m2 - ds * mph * FTS * m1) / (m1 + m2); if (state.ap) state.ap = null;
+  } else { if (!merge(k, o, ob, sign)) { k.v = 0; delete k.kick; reindex(); return; } k.v = sign * r.v * FTS; if (Math.abs(k.v) * MPH < KC.STOP_MPH) { k.v = 0; delete k.kick; } }
   reindex(); KU.event('couple', ids, trk, mph, r.couple.cls, { onto: ob.veh ? ob.veh.id : null, tons: m2 });
 }
 function kickStopped(k, trk, hit) {
@@ -11898,7 +12371,7 @@ function showWaybill(id, go) { const v = V(id), loco = TYPES[v.type] && TYPES[v.
   const head = loco ? `<h2>${roadOf(v)} ${v.num}</h2>${wbCard(v).replace(' (caboose)', '')}<p style="font-size:13px">${mine ? '<b>This is your engine.</b>' : 'Tap Make this my engine to run this unit.'}</p>`
     : `<h2>Waybill: ${roadOf(v)} ${v.num}</h2>${wbCard(v)}<p style="font-size:13px">${loadLine(v) || (v.wb && v.wb.loaded ? 'Load' : 'Empty')} · ${carDest(v) === 'IC-INT' ? '<b>Ready for ICG</b>: put it on ICG Interchange 1 or 2.' : carDest(v) === 'NW-INT' ? '<b>Ready for N&amp;W</b>: take it to the N&amp;W Interchange at Neoga.' : carDest(v) === 'PC-INT' ? '<b>Ready for PC</b>: take it to the PC Interchange at Effingham.' : 'Tag: ' + esc(NII_SHARED.tagShow(carDest(v) || '-'))}${v.work ? ' · ' + workLine(v) : ''}${hireNote(v)}</p>`;
   showModal(head + `${NII_SHARED.maint ? NII_SHARED.maint.cardHtml(v, 'mattoon') : ''}
-  <div class="btns">${loco && !mine ? `<button data-act="makeEngine" data-id="${v.id}">Make this my engine</button>` : ''}${mine ? `<button data-act="giveUpEngine" data-id="${v.id}">Give up engine</button>` : ''}${go && !loco ? '<button data-act="tapGo">Move engine here</button>' : ''}${loco ? '' : '<button data-act="waybills" class="alt">All waybills</button>'}<button data-act="close" class="alt">Back to game</button></div>`); }
+  <div class="btns">${loco && !mine ? `<button data-act="makeEngine" data-id="${v.id}">Make this my engine</button>` : ''}${mine ? `<button data-act="giveUpEngine" data-id="${v.id}">Give up engine</button>` : ''}${(NII_SHARED.mu && NII_SHARED.mu.cardButton(v, (C(v.cid) && C(v.cid).veh || []).map(V), myEngineId())) || ''}${go && !loco ? '<button data-act="tapGo">Move engine here</button>' : ''}${loco ? '' : '<button data-act="waybills" class="alt">All waybills</button>'}<button data-act="close" class="alt">Back to game</button></div>`); }
 function showWaybills() { const isIx = d => /^(IC-INT|NW-INT|PC-INT)$/.test(d || ''); const vs = Object.values(state.veh).filter(v => TYPES[v.type].cap).sort((a, b) => (isIx(carDest(a)) ? 0 : 1) - (isIx(carDest(b)) ? 0 : 1) || roadOf(a).localeCompare(roadOf(b)));
   const row = v => { const w = waybillOf(v); return `<li><button class="alt wbrow" data-act="wbCar" data-id="${v.id}"><b>${roadOf(v)} ${v.num}</b> ${w.loaded ? esc(w.what) : 'empty'} → ${esc(w.toRoad === 'NI&I' ? w.cons : w.to + ' (' + w.toRoad + ')')}</button></li>`; };
   const rdy = vs.filter(v => isIx(carDest(v))), rest = vs.filter(v => !isIx(carDest(v)));
@@ -12114,7 +12587,7 @@ function migratePG() { // Nov 25 (mw59ef143): Prairie Grain is a full #10 runaro
 }
 function load() {
   try { localStorage.removeItem('nii-mattoon-test-v4'); localStorage.removeItem('nii-mattoon-test-v5'); localStorage.removeItem('nii-mattoon-test-v6'); localStorage.removeItem('nii-mattoon-test-v7'); } catch (e) { } // old saves can hold unapproved cars (Day 1 flour car)
-  try { const s = NII.loadTown('mattoon'); if (s && s.v === 1 && s.veh && s.cons) { state = s; if (window.NII_LEDGER && NII_LEDGER.migrate) NII_LEDGER.migrate(state); migrateICC(); migratePG(); migrateTasks(); try { NII_SHARED.migrateNiiEmpties && NII_SHARED.migrateNiiEmpties(state.veh); } catch (e) { } try { repairStackedM(); } catch (e) { } try { if (NII_SHARED.healNumSeries) NII_SHARED.healNumSeries(typeof NII !== 'undefined' && NII.env && NII.env(), Object.values(state.veh || {})); } catch (e) { } trainHome(); try { stripStraysM(); } catch (e) { } return true; } } catch (e) { }
+  try { const s = NII.loadTown('mattoon'); if (s && s.v === 1 && s.veh && s.cons) { state = s; if (window.NII_LEDGER && NII_LEDGER.migrate) NII_LEDGER.migrate(state); migrateICC(); migratePG(); migrateTasks(); try { NII_SHARED.migrateNiiEmpties && NII_SHARED.migrateNiiEmpties(state.veh); } catch (e) { } try { repairStackedM(); } catch (e) { } try { if (NII_SHARED.healNumSeries) NII_SHARED.healNumSeries(typeof NII !== 'undefined' && NII.env && NII.env(), Object.values(state.veh || {})); } catch (e) { } trainHome(); try { stripStraysM(); } catch (e) { } try { ensureTestF7s(); } catch (e) { } return true; } } catch (e) { }
   return false;
 }
 
@@ -12219,6 +12692,7 @@ document.addEventListener('click', e => {
   else if (a === 'tapGo') { hideModal(); if (TAP_PEND) { TAP_ASKED = true; sceneTap(TAP_PEND.sx, TAP_PEND.sy); } TAP_PEND = null; }
   else if (a === 'makeEngine') { hideModal(); { const bz = window.NII_CALLSHEET && NII_CALLSHEET.engineBusy && NII_CALLSHEET.engineBusy(b.dataset.id); if (bz) toast(bz, 'bad'); else claimEngine(b.dataset.id); } } // Nov 24 (mw59ef134): out of service for fuel and sand
   else if (a === 'giveUpEngine') { hideModal(); releaseEngine(); }
+  else if (a === 'muNow') { const v = V(b.dataset.id || (document.querySelector && (document.querySelector('#modal [data-id]') || {}).dataset.id)); const c = v && C(v.cid); if (v && c && NII_SHARED.mu) NII_SHARED.mu.muNow(v, c.veh.map(V), myEngineId(), { toast, save, hideModal, showModal }); }
   else if (a === 'callSheet') { if (window.NII_CALLSHEET) NII_CALLSHEET.open(); }
   else if (a === 'simTime') { if (window.NII_CALLSHEET && NII_CALLSHEET.openSimTime) NII_CALLSHEET.openSimTime(); }
   else if (a === 'dayDone') { if (window.NII_CALLSHEET && NII_CALLSHEET.pendingTieUps()) NII_CALLSHEET.showTieUps(); else { hideModal(); state.help = false; save(); } }
@@ -14447,7 +14921,7 @@ window.NII_F3D = (function () {
   'use strict';
   let Q; try { Q = new URLSearchParams(location.search); } catch (e) { Q = new URLSearchParams(''); }
   const TEST = /(?:^|[?&])test=(rep100|rep200|[a-z][a-z0-9]{2,15})(?:&|$)/i.test(location.search), OFF = Q.get('art') === '2d', TEST3D = Q.get('art') === '3d' && TEST, ANY_NUM = Q.get('num3d') === '1' || TEST3D, VER = 'f3', BASE = 'fleet3d/';
-  const META = {"hopper_ps2_4740_eje_3504":[300.4,279.8,0,128,601,203,27,83,574,275,72,47,529,346,147,24,386,394,231,16,212,417,144,25,389,398,70,45,531,354,28,82,573,285,0,128,601,203,28,83,573,276,72,47,529,347,146,24,387,394,231,16,212,417,145,25,388,397,70,45,531,354,26,82,575,285],"boxcar40_cnw":[255.7,261.1,0,0,512,392,0,0,512,392,0,0,512,392,0,0,512,392,0,0,512,392,0,0,512,392,0,0,512,392,0,0,512,392,0,0,512,392,0,0,512,392,0,0,512,392,0,0,512,392,0,0,512,392,0,0,512,392,0,0,512,392,0,0,512,392],"boxcar40_gtw":[255.7,261.1,0,0,512,392,0,0,512,392,0,0,512,392,0,0,512,392,0,0,512,392,0,0,512,392,0,0,512,392,0,0,512,392,0,0,512,392,0,0,512,392,0,0,512,392,0,0,512,392,0,0,512,392,0,0,512,392,0,0,512,392,0,0,512,392],"boxcar40_nii":[255.7,261.1,0,0,512,392,0,0,512,392,0,0,512,392,0,0,512,392,0,0,512,392,0,0,512,392,0,0,512,392,0,0,512,392,0,0,512,392,0,0,512,392,0,0,512,392,0,0,512,392,0,0,512,392,0,0,512,392,0,0,512,392,0,0,512,392],"boxcar40_nw":[255.7,261.1,0,0,512,392,0,0,512,392,0,0,512,392,0,0,512,392,0,0,512,392,0,0,512,392,0,0,512,392,0,0,512,392,0,0,512,392,0,0,512,392,0,0,512,392,0,0,512,392,0,0,512,392,0,0,512,392,0,0,512,392,0,0,512,392],"boxcar40_pc":[255.7,261.1,0,0,512,392,0,0,512,392,0,0,512,392,0,0,512,392,0,0,512,392,0,0,512,392,0,0,512,392,0,0,512,392,0,0,512,392,0,0,512,392,0,0,512,392,0,0,512,392,0,0,512,392,0,0,512,392,0,0,512,392,0,0,512,392],"boxcar50_up":[302.2,282.9,0,124,605,313,0,77,605,360,0,40,605,397,0,21,605,416,0,21,605,416,0,20,605,417,0,40,605,397,0,76,605,361,0,124,605,313,0,77,605,360,0,40,605,397,0,21,605,416,0,21,605,416,0,20,605,417,0,40,605,397,0,76,605,361],"boxcar50dd_bn":[302.2,282.9,0,124,605,313,0,77,605,360,0,40,605,397,0,21,605,416,0,21,605,416,0,20,605,417,0,39,605,398,0,76,605,361,0,124,605,313,0,77,605,360,0,40,605,397,0,21,605,416,0,21,605,416,0,20,605,417,0,39,605,398,0,76,605,361],"boxcar50dd_icg":[302.2,282.9,0,124,605,313,0,77,605,360,0,40,605,397,0,21,605,416,72,21,533,416,0,20,605,417,0,40,605,397,0,76,605,361,0,124,605,313,0,77,605,360,0,40,605,397,0,21,605,416,72,21,533,416,0,20,605,417,0,40,605,397,0,76,605,361],"boxcar50dd_np":[302.2,282.9,0,124,605,313,0,77,605,360,0,40,605,397,0,21,605,416,0,21,605,416,0,20,605,417,0,39,605,398,0,76,605,361,0,124,605,313,0,77,605,360,0,40,605,397,0,21,605,416,0,21,605,416,0,20,605,417,0,39,605,398,0,76,605,361],"boxcar50dd_npbrn":[302.2,282.9,0,124,605,313,0,77,605,360,0,40,605,397,0,21,605,416,0,21,605,416,0,20,605,417,0,40,605,397,0,76,605,361,0,124,605,313,0,77,605,360,0,40,605,397,0,21,605,416,0,21,605,416,0,20,605,417,0,40,605,397,0,76,605,361],"boxcar50plug2_css":[302.2,282.9,0,114,605,323,0,76,605,361,0,40,605,397,0,21,605,416,0,21,605,416,0,20,605,417,0,40,605,397,0,76,605,361,0,114,605,323,0,76,605,361,0,40,605,397,0,21,605,416,0,21,605,416,0,20,605,417,0,40,605,397,0,76,605,361],"boxcar50plug_ssw":[302.2,282.9,0,124,605,313,0,77,605,360,0,40,605,397,0,21,605,416,0,21,605,416,0,20,605,417,0,40,605,397,0,76,605,361,0,124,605,313,0,77,605,360,0,40,605,397,0,21,605,416,0,21,605,416,0,20,605,417,0,40,605,397,0,76,605,361],"boxcar50ps1_gmo":[302.2,282.9,0,124,605,313,0,77,605,360,0,40,605,397,0,21,605,416,0,21,605,416,0,20,605,417,0,40,605,397,0,76,605,361,0,124,605,313,0,77,605,360,0,40,605,397,0,21,605,416,0,21,605,416,0,20,605,417,0,40,605,397,0,76,605,361],"boxcar50ps1_mon":[302.2,282.9,0,124,605,313,0,77,605,360,0,40,605,397,0,21,605,416,0,21,605,416,0,20,605,417,0,40,605,397,0,76,605,361,0,124,605,313,0,77,605,360,0,40,605,397,0,21,605,416,0,21,605,416,0,20,605,417,0,40,605,397,0,76,605,361],"boxcar50ps1_rbox":[302.2,282.9,0,124,605,313,0,77,605,360,0,40,605,397,0,21,605,416,0,21,605,416,56,20,549,417,0,40,605,397,0,76,605,361,0,124,605,313,0,77,605,360,0,40,605,397,0,21,605,416,0,21,605,416,56,20,549,417,0,40,605,397,0,76,605,361],"boxcar50ps1_rdg":[302.2,282.9,0,124,605,313,0,77,605,360,0,40,605,397,0,21,605,416,0,21,605,416,0,20,605,417,0,39,605,398,0,76,605,361,0,124,605,313,0,77,605,360,0,40,605,397,0,21,605,416,0,21,605,416,0,20,605,417,0,40,605,397,0,76,605,361],"caboose":[254.2,257.9,0,3,509,385,0,68,509,320,0,40,509,348,0,26,509,362,52,45,457,343,0,26,509,362,0,40,509,348,0,3,509,385,0,3,509,385,0,68,509,320,0,40,509,348,0,26,509,362,53,45,456,343,0,26,509,362,0,40,509,348,0,3,509,385],"coal_hopper40_ic":[215.1,195.4,0,0,431,306,0,0,431,306,0,0,431,306,0,0,431,306,0,0,431,306,0,0,431,306,0,0,431,306,0,0,431,306,0,0,431,306,0,0,431,306,0,0,431,306,0,0,431,306,0,0,431,306,0,0,431,306,0,0,431,306,0,0,431,306],"coal_hopper40_ic-load-a":[215.1,198.4,0,0,431,309,0,0,431,309,0,26,431,283,0,16,431,293,0,11,431,298,0,17,431,292,0,0,431,309,0,0,431,309,0,0,431,309,0,0,431,309,0,26,431,283,0,16,431,293,0,11,431,298,0,17,431,292,0,0,431,309,0,0,431,309],"coal_hopper40_ic-load-b":[215.1,195.4,0,0,431,306,0,0,431,306,0,0,431,306,0,0,431,306,0,0,431,306,0,0,431,306,0,0,431,306,0,0,431,306,0,0,431,306,0,0,431,306,0,0,431,306,0,0,431,306,0,0,431,306,0,0,431,306,0,0,431,306,0,0,431,306],"coal_hopper40_ic-load-d":[215.1,195.4,0,0,431,306,0,0,431,306,0,0,431,306,0,0,431,306,0,0,431,306,0,0,431,306,0,0,431,306,0,0,431,306,0,0,431,306,0,0,431,306,0,0,431,306,0,0,431,306,0,0,431,306,0,0,431,306,0,0,431,306,0,0,431,306],"coal_hopper40_ns":[215.1,195.4,0,0,431,306,0,0,431,306,0,0,431,306,0,0,431,306,58,0,373,306,0,2,431,304,0,1,431,305,0,0,431,306,0,2,431,304,0,0,431,306,0,0,431,306,0,0,431,306,58,0,373,306,0,2,431,304,0,1,431,305,0,2,431,304],"coal_hopper40_ns-load-a":[215.1,198.4,0,0,431,309,0,0,431,309,0,26,431,283,0,16,431,293,58,11,373,298,0,17,431,292,0,25,431,284,0,0,431,309,0,0,431,309,0,0,431,309,0,26,431,283,0,16,431,293,58,11,373,298,0,17,431,292,0,25,431,284,0,0,431,309],"coal_hopper40_ns-load-b":[215.1,195.4,0,0,431,306,0,0,431,306,0,0,431,306,0,0,431,306,58,0,373,306,0,0,431,306,0,0,431,306,0,0,431,306,0,0,431,306,0,0,431,306,0,0,431,306,0,0,431,306,58,0,373,306,0,0,431,306,0,0,431,306,0,2,431,304],"coal_hopper40_ns-load-d":[215.1,195.4,0,0,431,306,0,0,431,306,0,0,431,306,0,0,431,306,58,0,373,306,0,0,431,306,0,0,431,306,0,0,431,306,0,2,431,304,0,0,431,306,0,0,431,306,0,0,431,306,58,0,373,306,0,0,431,306,0,0,431,306,0,0,431,306],"coal_hopper40_nw":[215.1,195.4,0,0,431,306,0,0,431,306,0,0,431,306,0,0,431,306,0,0,431,306,0,0,431,306,0,0,431,306,0,0,431,306,0,0,431,306,0,0,431,306,0,0,431,306,0,0,431,306,0,0,431,306,0,0,431,306,0,0,431,306,0,0,431,306],"coal_hopper40_nw-load-a":[215.1,198.4,0,0,431,309,0,0,431,309,0,26,431,283,0,16,431,293,0,11,431,298,0,17,431,292,0,0,431,309,0,0,431,309,0,0,431,309,0,0,431,309,0,26,431,283,0,16,431,293,0,11,431,298,0,17,431,292,0,0,431,309,0,0,431,309],"coal_hopper40_nw-load-b":[215.1,195.4,0,0,431,306,0,0,431,306,0,0,431,306,0,0,431,306,0,0,431,306,0,0,431,306,0,0,431,306,0,0,431,306,0,0,431,306,0,0,431,306,0,0,431,306,0,0,431,306,0,0,431,306,0,0,431,306,0,0,431,306,0,0,431,306],"coal_hopper40_nw-load-d":[215.1,195.4,0,0,431,306,0,0,431,306,0,0,431,306,0,0,431,306,0,0,431,306,0,0,431,306,0,0,431,306,0,0,431,306,0,0,431,306,0,0,431,306,0,0,431,306,0,0,431,306,0,0,431,306,0,0,431,306,0,0,431,306,0,0,431,306],"coal_hopper40_nyc":[215.1,195.4,0,0,431,306,0,0,431,306,0,0,431,306,0,0,431,306,0,0,431,306,0,0,431,306,0,0,431,306,0,0,431,306,0,0,431,306,0,0,431,306,0,0,431,306,0,0,431,306,0,0,431,306,0,0,431,306,0,0,431,306,0,0,431,306],"coal_hopper40_nyc-load-a":[215.1,198.4,0,0,431,309,0,0,431,309,0,26,431,283,0,16,431,293,0,11,431,298,0,17,431,292,0,0,431,309,0,0,431,309,0,0,431,309,0,0,431,309,0,26,431,283,0,16,431,293,0,11,431,298,0,17,431,292,0,0,431,309,0,0,431,309],"coal_hopper40_nyc-load-b":[215.1,195.4,0,0,431,306,0,0,431,306,0,0,431,306,0,0,431,306,0,0,431,306,0,0,431,306,0,0,431,306,0,0,431,306,0,0,431,306,0,0,431,306,0,0,431,306,0,0,431,306,0,0,431,306,0,0,431,306,0,0,431,306,0,0,431,306],"coal_hopper40_nyc-load-d":[215.1,195.4,0,0,431,306,0,0,431,306,0,0,431,306,0,0,431,306,0,0,431,306,0,0,431,306,0,0,431,306,0,0,431,306,0,0,431,306,0,0,431,306,0,0,431,306,0,0,431,306,0,0,431,306,0,0,431,306,0,0,431,306,0,0,431,306],"gondola_pc_576058":[307.0,234.5,0,0,615,330,0,77,615,277,0,0,615,391,67,19,548,372,119,19,496,372,69,0,546,391,0,39,615,352,0,0,615,354,0,0,615,330,0,77,615,278,0,0,615,391,67,19,548,372,119,18,496,373,69,0,546,391,0,39,615,352,0,77,615,277],"gondola_pc_576058-load-aluminum":[307.0,234.5,0,0,615,331,0,77,615,278,0,0,615,391,66,19,549,372,117,19,498,372,69,19,546,372,0,39,615,352,0,0,615,354,0,0,615,331,0,77,615,278,0,0,615,391,67,19,548,372,117,18,498,373,69,19,546,372,0,39,615,352,0,0,615,354],"gondola_pc_576058-load-steel":[307.0,234.5,0,0,615,331,0,77,615,277,0,0,615,391,67,19,548,372,117,19,498,372,69,19,546,372,0,39,615,352,0,0,615,354,0,0,615,331,0,77,615,278,0,0,615,391,67,19,548,372,117,18,498,373,69,19,546,372,0,39,615,352,0,0,615,354],"gondola_prr_387855":[307.0,234.5,0,0,615,332,0,77,615,279,0,39,615,352,67,19,548,372,115,0,500,391,68,19,547,372,0,39,615,352,0,0,615,354,0,0,615,332,0,77,615,279,0,39,615,352,67,19,548,372,115,0,500,391,68,0,547,391,0,39,615,352,0,0,615,354],"gondola_prr_387855-load-aluminum":[307.0,234.5,0,0,615,332,0,77,615,279,0,39,615,352,66,19,549,372,114,19,501,372,68,19,547,372,0,39,615,352,0,0,615,354,0,0,615,341,0,77,615,279,0,39,615,352,67,19,548,372,112,18,503,373,68,19,547,372,0,39,615,352,0,0,615,354],"gondola_prr_387855-load-steel":[307.0,234.5,0,0,615,332,0,77,615,279,0,39,615,352,67,19,548,372,113,19,502,372,68,19,547,372,0,39,615,352,0,0,615,354,0,0,615,332,0,77,615,279,0,39,615,352,67,19,548,372,114,18,501,373,68,19,547,372,0,39,615,352,0,0,615,354],"gp9":[303.2,283.4,0,0,607,438,0,0,607,438,0,0,607,438,0,0,607,438,0,0,607,438,0,0,607,438,0,0,607,438,0,0,607,438,0,0,607,438,0,0,607,438,0,0,607,438,0,0,607,438,0,0,607,438,0,0,607,438,0,0,607,438,0,0,607,438],"hopper_cf2_bn_435755":[226.4,228.8,0,0,453,345,0,0,453,345,0,0,453,345,0,20,453,325,0,20,453,325,0,20,453,325,0,33,453,312,0,26,453,319,0,0,453,345,0,0,453,345,0,0,453,345,0,20,453,325,0,20,453,325,0,20,453,325,0,33,453,312,0,57,453,288],"hopper_cf2_gn_173923":[226.4,228.8,0,0,453,345,0,57,453,288,0,0,453,345,0,20,453,325,43,20,410,325,0,20,453,325,0,33,453,312,0,57,453,288,0,0,453,345,0,57,453,288,0,0,453,345,0,20,453,325,45,20,408,325,0,20,453,325,0,33,453,312,0,57,453,288],"hopper_cf_acfx_46095":[296.5,266.7,0,123,593,214,0,79,593,278,57,42,536,346,125,22,468,390,213,16,218,402,131,22,386,396,58,42,535,376,0,79,593,297,0,123,593,214,0,79,593,278,58,42,535,345,125,0,468,409,213,16,218,402,130,22,463,396,57,42,536,348,0,79,593,296],"hopper_cf_acy_470":[296.5,266.7,0,123,593,216,0,79,593,295,0,42,593,376,86,22,507,396,164,16,314,402,94,22,499,396,0,42,593,376,0,79,593,297,0,123,593,216,0,79,593,295,0,42,593,362,88,0,505,418,164,16,314,402,94,22,499,396,0,42,593,376,0,79,593,297],"hopper_cf_kcs_300067":[296.5,266.7,0,120,593,262,0,74,593,344,0,39,593,379,0,20,593,398,70,1,523,417,0,20,593,398,0,39,593,379,0,74,593,344,0,120,593,262,0,74,593,344,0,39,593,379,0,20,593,398,70,1,523,417,0,20,593,398,0,39,593,379,0,74,593,344],"hopper_cf_ln_241450":[296.5,266.7,0,120,593,257,0,74,593,320,0,39,593,379,0,20,593,398,80,16,513,402,0,20,593,398,0,39,593,379,0,74,593,344,0,120,593,257,0,74,593,319,0,39,593,379,41,20,552,398,80,1,513,417,0,20,593,398,0,39,593,379,0,74,593,344],"hopper_cf_ln_241612":[296.5,266.7,0,120,593,217,0,74,593,287,0,39,593,353,124,20,469,398,210,16,383,402,129,20,464,398,58,39,535,379,0,74,593,302,0,120,593,217,0,74,593,287,56,39,537,353,124,20,469,398,210,16,383,402,129,20,464,398,58,39,535,352,0,74,593,302],"hopper_cf_pc_888242":[296.5,266.7,0,122,593,296,0,79,593,339,0,42,593,376,0,22,593,396,0,1,593,417,0,1,593,417,0,42,593,376,0,79,593,339,0,122,593,296,0,79,593,339,0,42,593,376,0,0,593,418,0,1,593,417,0,1,593,417,0,42,593,376,0,79,593,339],"hopper_cf_prr_259866":[296.5,266.7,0,123,593,214,0,79,593,289,0,42,593,359,101,22,492,396,185,16,279,402,112,22,481,396,0,42,593,376,0,79,593,297,0,123,593,214,0,79,593,289,0,42,593,359,102,0,491,418,187,16,277,402,111,22,482,396,0,42,593,376,0,79,593,296],"hopper_cf_prr_260806":[296.5,266.7,0,123,593,214,0,79,593,290,0,42,593,359,101,22,492,396,185,16,279,402,112,22,481,396,0,42,593,376,0,79,593,297,0,123,593,214,0,79,593,289,0,42,593,359,102,0,491,418,187,16,277,402,111,22,482,396,0,42,593,376,0,79,593,296],"hopper_cf_sp_496076":[296.5,266.7,0,123,593,226,0,79,593,298,0,42,593,376,83,22,510,396,145,16,448,402,92,22,501,396,0,42,593,376,0,79,593,297,0,123,593,226,0,79,593,298,0,42,593,376,83,0,510,418,145,16,448,402,91,22,502,396,0,42,593,376,0,79,593,297],"hopper_cf_up_21457":[296.5,266.7,0,123,593,244,0,79,593,338,0,42,593,376,59,22,534,396,104,16,489,402,68,22,525,396,0,42,593,376,0,79,593,304,0,123,593,244,0,79,593,338,0,42,593,376,62,0,531,418,104,1,489,417,67,22,526,396,0,42,593,376,0,79,593,303],"hopper_ic":[334.1,294.9,0,0,669,415,0,0,669,436,0,0,669,465,61,0,608,465,108,0,561,465,0,0,669,465,0,0,669,465,0,0,669,465,0,0,669,414,0,0,669,435,0,0,669,465,61,0,608,465,110,0,559,465,0,0,669,465,0,0,669,465,0,0,669,465],"hopper_itc":[334.1,294.9,0,0,669,393,0,0,669,425,0,0,669,465,80,0,589,465,146,0,523,465,89,0,580,465,0,0,669,465,0,0,669,465,0,0,669,405,0,0,669,425,0,0,669,465,80,0,589,465,146,0,523,465,88,0,581,465,0,0,669,465,0,0,669,465],"hopper_ps2_4000_mon_44015":[289.8,273.1,0,115,580,274,16,75,564,330,60,41,520,364,125,22,455,394,207,13,373,408,131,17,449,404,62,36,518,385,23,70,557,351,0,115,580,274,17,75,563,330,60,41,520,364,126,22,454,399,207,13,373,408,131,17,449,404,62,36,518,385,0,70,580,351],"hopper_ps2_4000_nkp_90505":[289.8,273.1,0,115,580,288,0,75,580,310,0,41,580,380,67,22,513,399,99,13,481,408,79,17,501,404,25,36,555,385,0,70,580,351,0,115,580,270,0,75,580,309,0,41,580,380,67,22,513,399,99,13,481,408,77,17,503,404,23,36,557,385,0,70,580,351],"hopper_ps2_4000_nw_290523":[289.8,273.1,15,115,565,306,32,75,548,341,72,41,508,375,139,22,441,394,220,13,360,400,140,17,440,404,71,36,509,385,29,70,551,347,14,115,566,306,31,75,549,341,72,41,508,375,139,22,441,394,220,13,360,400,140,17,440,400,71,36,509,385,30,70,550,347],"hopper_ps2_4000_wab_32010":[289.8,273.1,0,115,580,306,29,75,551,341,69,41,511,375,134,22,446,394,216,13,364,403,140,17,440,400,71,36,509,385,27,70,553,351,12,115,568,306,29,75,551,341,69,41,511,375,135,22,445,394,216,13,364,403,140,17,440,400,70,36,510,385,26,70,554,351],"hopper_ps2_ic_55038":[218.6,217.7,0,0,438,330,0,0,438,330,0,0,438,330,42,0,396,330,71,1,367,329,47,1,391,329,0,0,438,330,0,0,438,330,0,0,438,330,0,0,438,330,0,0,438,330,42,0,396,330,71,1,367,329,47,1,391,329,0,0,438,330,0,0,438,330],"hopper_ps2_pc_74204":[218.6,217.7,0,0,438,330,0,0,438,330,0,0,438,330,0,0,438,330,0,1,438,329,0,1,438,329,0,0,438,330,0,0,438,330,0,0,438,330,0,0,438,330,0,0,438,330,0,0,438,330,0,1,438,329,0,1,438,329,0,0,438,330,0,0,438,330],"hopper_ps2_pc_74214":[218.6,217.7,0,0,438,330,0,0,438,330,0,0,438,330,0,0,438,330,0,1,438,329,0,1,438,329,0,0,438,330,0,0,438,330,0,0,438,330,0,0,438,330,0,0,438,330,0,0,438,330,0,1,438,329,0,1,438,329,0,0,438,330,0,0,438,330],"tank_acfx":[237.0,250.5,0,108,475,264,0,92,475,280,0,69,475,303,0,58,475,314,0,0,475,372,0,57,475,315,0,69,475,303,0,92,475,280,0,108,475,264,0,92,475,280,0,69,475,303,0,58,475,314,0,0,475,372,0,57,475,315,0,69,475,303,0,92,475,280],"tank_gatx":[237.0,250.5,0,108,475,264,0,92,475,280,0,69,475,303,0,58,475,314,0,55,475,317,0,57,475,315,0,69,475,303,0,92,475,280,0,108,475,264,0,92,475,280,0,69,475,303,0,58,475,314,0,55,475,317,0,57,475,315,0,69,475,303,0,92,475,280],"tank_natx_32022":[355.1,317.4,0,153,711,267,0,98,711,327,61,52,650,414,143,28,568,470,233,32,478,466,145,25,566,473,60,50,651,416,0,97,711,355,0,153,711,236,0,98,711,328,58,52,653,415,140,28,452,470,233,34,478,464,146,25,565,473,62,50,649,417,0,97,711,400],"tank_natx_32136":[355.1,317.4,0,153,711,245,0,98,711,337,45,53,666,419,119,29,592,469,197,34,514,464,125,25,586,473,46,50,665,421,0,96,711,338,0,153,711,244,0,98,711,339,42,53,669,421,117,29,594,469,197,37,514,461,126,25,585,473,48,50,663,423,0,96,711,338],"tank_sunx_74300":[355.1,317.4,0,153,711,271,0,98,711,351,22,53,689,445,91,29,620,469,141,32,570,466,89,25,622,473,22,50,689,448,0,96,711,356,0,153,711,271,0,98,711,353,20,53,691,445,90,29,621,469,141,34,570,464,90,25,621,473,0,51,711,447,0,96,711,356],"tank_utlx":[237.0,250.5,0,108,475,264,0,92,475,280,0,69,475,303,0,58,475,314,0,0,475,372,0,57,475,315,0,69,475,303,0,92,475,280,0,108,475,264,0,92,475,280,0,69,475,303,0,58,475,314,0,0,475,372,0,57,475,315,0,69,475,303,0,92,475,280],"hopper_cf_kcs_300067_nn":[296.5,266.7,0,120,593,262,0,74,593,344,0,39,593,379,0,20,593,398,70,1,523,417,0,20,593,398,0,39,593,379,0,74,593,344,0,120,593,262,0,74,593,344,0,39,593,379,0,20,593,398,70,1,523,417,0,20,593,398,0,39,593,379,0,74,593,344],"hopper_cf_ln_241612_nn":[296.5,266.7,0,120,593,217,0,74,593,286,0,39,593,353,124,20,469,398,210,16,383,402,129,20,464,398,58,39,535,379,0,74,593,302,0,120,593,217,0,74,593,287,56,39,537,353,124,20,469,398,210,16,383,402,129,20,464,398,58,39,535,352,0,74,593,302],"hopper_ps2_4000_mon_44015_nn":[289.8,273.1,0,115,580,274,17,75,563,330,60,41,520,364,125,22,455,394,207,13,373,408,131,17,449,404,62,36,518,385,23,70,557,351,0,115,580,274,17,75,563,330,60,41,520,364,126,22,454,394,207,13,373,408,131,17,449,404,62,36,518,385,0,70,580,351],"hopper_ps2_4000_nkp_90505_nn":[289.8,273.1,0,115,580,288,0,75,580,311,0,41,580,380,67,22,513,399,99,13,481,408,75,17,505,404,22,36,558,385,0,70,580,351,0,115,580,270,0,75,580,311,0,41,580,380,67,22,513,399,99,13,481,408,75,17,505,404,22,36,558,385,0,70,580,351],"hopper_ps2_4000_nw_290523_nn":[289.8,273.1,15,115,565,306,32,75,548,341,72,41,508,375,139,22,441,394,220,13,360,400,140,17,440,404,71,36,509,385,29,70,551,347,14,115,566,306,31,75,549,341,72,41,508,375,139,22,441,394,220,13,360,400,140,17,440,400,71,36,509,385,30,70,550,347],"hopper_ps2_4000_wab_32010_nn":[289.8,273.1,0,115,580,306,29,75,551,341,69,41,511,375,134,22,446,394,216,13,364,403,140,17,440,400,71,36,509,385,27,70,553,351,12,115,568,306,29,75,551,341,69,41,511,375,135,22,445,394,216,13,364,403,140,17,440,400,70,36,510,385,26,70,554,351]}; // set -> [anchorX, anchorY, then x, y, w, h of each of the 16 trimmed frames in the 30 deg canvas]
+  const META = {"f7a":[283.6,262.1,0,0,568,407,0,0,568,407,0,0,568,407,0,0,568,407,0,0,568,407,0,0,568,407,0,0,568,407,0,0,568,407,0,0,568,407,0,0,568,407,0,0,568,407,0,0,568,407,0,0,568,407,0,0,568,407,0,0,568,407,0,0,568,407],"hopper_ps2_4740_eje_3504":[300.4,279.8,0,128,601,203,27,83,574,275,72,47,529,346,147,24,386,394,231,16,212,417,144,25,389,398,70,45,531,354,28,82,573,285,0,128,601,203,28,83,573,276,72,47,529,347,146,24,387,394,231,16,212,417,145,25,388,397,70,45,531,354,26,82,575,285],"boxcar40_cnw":[255.7,261.1,0,0,512,392,0,0,512,392,0,0,512,392,0,0,512,392,0,0,512,392,0,0,512,392,0,0,512,392,0,0,512,392,0,0,512,392,0,0,512,392,0,0,512,392,0,0,512,392,0,0,512,392,0,0,512,392,0,0,512,392,0,0,512,392],"boxcar40_gtw":[255.7,261.1,0,0,512,392,0,0,512,392,0,0,512,392,0,0,512,392,0,0,512,392,0,0,512,392,0,0,512,392,0,0,512,392,0,0,512,392,0,0,512,392,0,0,512,392,0,0,512,392,0,0,512,392,0,0,512,392,0,0,512,392,0,0,512,392],"boxcar40_nii":[255.7,261.1,0,0,512,392,0,0,512,392,0,0,512,392,0,0,512,392,0,0,512,392,0,0,512,392,0,0,512,392,0,0,512,392,0,0,512,392,0,0,512,392,0,0,512,392,0,0,512,392,0,0,512,392,0,0,512,392,0,0,512,392,0,0,512,392],"boxcar40_nw":[255.7,261.1,0,0,512,392,0,0,512,392,0,0,512,392,0,0,512,392,0,0,512,392,0,0,512,392,0,0,512,392,0,0,512,392,0,0,512,392,0,0,512,392,0,0,512,392,0,0,512,392,0,0,512,392,0,0,512,392,0,0,512,392,0,0,512,392],"boxcar40_pc":[255.7,261.1,0,0,512,392,0,0,512,392,0,0,512,392,0,0,512,392,0,0,512,392,0,0,512,392,0,0,512,392,0,0,512,392,0,0,512,392,0,0,512,392,0,0,512,392,0,0,512,392,0,0,512,392,0,0,512,392,0,0,512,392,0,0,512,392],"boxcar50_up":[302.2,282.9,0,124,605,313,0,77,605,360,0,40,605,397,0,21,605,416,0,21,605,416,0,20,605,417,0,40,605,397,0,76,605,361,0,124,605,313,0,77,605,360,0,40,605,397,0,21,605,416,0,21,605,416,0,20,605,417,0,40,605,397,0,76,605,361],"boxcar50dd_bn":[302.2,282.9,0,124,605,313,0,77,605,360,0,40,605,397,0,21,605,416,0,21,605,416,0,20,605,417,0,39,605,398,0,76,605,361,0,124,605,313,0,77,605,360,0,40,605,397,0,21,605,416,0,21,605,416,0,20,605,417,0,39,605,398,0,76,605,361],"boxcar50dd_icg":[302.2,282.9,0,124,605,313,0,77,605,360,0,40,605,397,0,21,605,416,72,21,533,416,0,20,605,417,0,40,605,397,0,76,605,361,0,124,605,313,0,77,605,360,0,40,605,397,0,21,605,416,72,21,533,416,0,20,605,417,0,40,605,397,0,76,605,361],"boxcar50dd_np":[302.2,282.9,0,124,605,313,0,77,605,360,0,40,605,397,0,21,605,416,0,21,605,416,0,20,605,417,0,39,605,398,0,76,605,361,0,124,605,313,0,77,605,360,0,40,605,397,0,21,605,416,0,21,605,416,0,20,605,417,0,39,605,398,0,76,605,361],"boxcar50dd_npbrn":[302.2,282.9,0,124,605,313,0,77,605,360,0,40,605,397,0,21,605,416,0,21,605,416,0,20,605,417,0,40,605,397,0,76,605,361,0,124,605,313,0,77,605,360,0,40,605,397,0,21,605,416,0,21,605,416,0,20,605,417,0,40,605,397,0,76,605,361],"boxcar50plug2_css":[302.2,282.9,0,114,605,323,0,76,605,361,0,40,605,397,0,21,605,416,0,21,605,416,0,20,605,417,0,40,605,397,0,76,605,361,0,114,605,323,0,76,605,361,0,40,605,397,0,21,605,416,0,21,605,416,0,20,605,417,0,40,605,397,0,76,605,361],"boxcar50plug_ssw":[302.2,282.9,0,124,605,313,0,77,605,360,0,40,605,397,0,21,605,416,0,21,605,416,0,20,605,417,0,40,605,397,0,76,605,361,0,124,605,313,0,77,605,360,0,40,605,397,0,21,605,416,0,21,605,416,0,20,605,417,0,40,605,397,0,76,605,361],"boxcar50ps1_gmo":[302.2,282.9,0,124,605,313,0,77,605,360,0,40,605,397,0,21,605,416,0,21,605,416,0,20,605,417,0,40,605,397,0,76,605,361,0,124,605,313,0,77,605,360,0,40,605,397,0,21,605,416,0,21,605,416,0,20,605,417,0,40,605,397,0,76,605,361],"boxcar50ps1_mon":[302.2,282.9,0,124,605,313,0,77,605,360,0,40,605,397,0,21,605,416,0,21,605,416,0,20,605,417,0,40,605,397,0,76,605,361,0,124,605,313,0,77,605,360,0,40,605,397,0,21,605,416,0,21,605,416,0,20,605,417,0,40,605,397,0,76,605,361],"boxcar50ps1_rbox":[302.2,282.9,0,124,605,313,0,77,605,360,0,40,605,397,0,21,605,416,0,21,605,416,56,20,549,417,0,40,605,397,0,76,605,361,0,124,605,313,0,77,605,360,0,40,605,397,0,21,605,416,0,21,605,416,56,20,549,417,0,40,605,397,0,76,605,361],"boxcar50ps1_rdg":[302.2,282.9,0,124,605,313,0,77,605,360,0,40,605,397,0,21,605,416,0,21,605,416,0,20,605,417,0,39,605,398,0,76,605,361,0,124,605,313,0,77,605,360,0,40,605,397,0,21,605,416,0,21,605,416,0,20,605,417,0,40,605,397,0,76,605,361],"caboose":[254.2,257.9,0,3,509,385,0,68,509,320,0,40,509,348,0,26,509,362,52,45,457,343,0,26,509,362,0,40,509,348,0,3,509,385,0,3,509,385,0,68,509,320,0,40,509,348,0,26,509,362,53,45,456,343,0,26,509,362,0,40,509,348,0,3,509,385],"coal_hopper40_ic":[215.1,195.4,0,0,431,306,0,0,431,306,0,0,431,306,0,0,431,306,0,0,431,306,0,0,431,306,0,0,431,306,0,0,431,306,0,0,431,306,0,0,431,306,0,0,431,306,0,0,431,306,0,0,431,306,0,0,431,306,0,0,431,306,0,0,431,306],"coal_hopper40_ic-load-a":[215.1,198.4,0,0,431,309,0,0,431,309,0,26,431,283,0,16,431,293,0,11,431,298,0,17,431,292,0,0,431,309,0,0,431,309,0,0,431,309,0,0,431,309,0,26,431,283,0,16,431,293,0,11,431,298,0,17,431,292,0,0,431,309,0,0,431,309],"coal_hopper40_ic-load-b":[215.1,195.4,0,0,431,306,0,0,431,306,0,0,431,306,0,0,431,306,0,0,431,306,0,0,431,306,0,0,431,306,0,0,431,306,0,0,431,306,0,0,431,306,0,0,431,306,0,0,431,306,0,0,431,306,0,0,431,306,0,0,431,306,0,0,431,306],"coal_hopper40_ic-load-d":[215.1,195.4,0,0,431,306,0,0,431,306,0,0,431,306,0,0,431,306,0,0,431,306,0,0,431,306,0,0,431,306,0,0,431,306,0,0,431,306,0,0,431,306,0,0,431,306,0,0,431,306,0,0,431,306,0,0,431,306,0,0,431,306,0,0,431,306],"coal_hopper40_ns":[215.1,195.4,0,0,431,306,0,0,431,306,0,0,431,306,0,0,431,306,58,0,373,306,0,2,431,304,0,1,431,305,0,0,431,306,0,2,431,304,0,0,431,306,0,0,431,306,0,0,431,306,58,0,373,306,0,2,431,304,0,1,431,305,0,2,431,304],"coal_hopper40_ns-load-a":[215.1,198.4,0,0,431,309,0,0,431,309,0,26,431,283,0,16,431,293,58,11,373,298,0,17,431,292,0,25,431,284,0,0,431,309,0,0,431,309,0,0,431,309,0,26,431,283,0,16,431,293,58,11,373,298,0,17,431,292,0,25,431,284,0,0,431,309],"coal_hopper40_ns-load-b":[215.1,195.4,0,0,431,306,0,0,431,306,0,0,431,306,0,0,431,306,58,0,373,306,0,0,431,306,0,0,431,306,0,0,431,306,0,0,431,306,0,0,431,306,0,0,431,306,0,0,431,306,58,0,373,306,0,0,431,306,0,0,431,306,0,2,431,304],"coal_hopper40_ns-load-d":[215.1,195.4,0,0,431,306,0,0,431,306,0,0,431,306,0,0,431,306,58,0,373,306,0,0,431,306,0,0,431,306,0,0,431,306,0,2,431,304,0,0,431,306,0,0,431,306,0,0,431,306,58,0,373,306,0,0,431,306,0,0,431,306,0,0,431,306],"coal_hopper40_nw":[215.1,195.4,0,0,431,306,0,0,431,306,0,0,431,306,0,0,431,306,0,0,431,306,0,0,431,306,0,0,431,306,0,0,431,306,0,0,431,306,0,0,431,306,0,0,431,306,0,0,431,306,0,0,431,306,0,0,431,306,0,0,431,306,0,0,431,306],"coal_hopper40_nw-load-a":[215.1,198.4,0,0,431,309,0,0,431,309,0,26,431,283,0,16,431,293,0,11,431,298,0,17,431,292,0,0,431,309,0,0,431,309,0,0,431,309,0,0,431,309,0,26,431,283,0,16,431,293,0,11,431,298,0,17,431,292,0,0,431,309,0,0,431,309],"coal_hopper40_nw-load-b":[215.1,195.4,0,0,431,306,0,0,431,306,0,0,431,306,0,0,431,306,0,0,431,306,0,0,431,306,0,0,431,306,0,0,431,306,0,0,431,306,0,0,431,306,0,0,431,306,0,0,431,306,0,0,431,306,0,0,431,306,0,0,431,306,0,0,431,306],"coal_hopper40_nw-load-d":[215.1,195.4,0,0,431,306,0,0,431,306,0,0,431,306,0,0,431,306,0,0,431,306,0,0,431,306,0,0,431,306,0,0,431,306,0,0,431,306,0,0,431,306,0,0,431,306,0,0,431,306,0,0,431,306,0,0,431,306,0,0,431,306,0,0,431,306],"coal_hopper40_nyc":[215.1,195.4,0,0,431,306,0,0,431,306,0,0,431,306,0,0,431,306,0,0,431,306,0,0,431,306,0,0,431,306,0,0,431,306,0,0,431,306,0,0,431,306,0,0,431,306,0,0,431,306,0,0,431,306,0,0,431,306,0,0,431,306,0,0,431,306],"coal_hopper40_nyc-load-a":[215.1,198.4,0,0,431,309,0,0,431,309,0,26,431,283,0,16,431,293,0,11,431,298,0,17,431,292,0,0,431,309,0,0,431,309,0,0,431,309,0,0,431,309,0,26,431,283,0,16,431,293,0,11,431,298,0,17,431,292,0,0,431,309,0,0,431,309],"coal_hopper40_nyc-load-b":[215.1,195.4,0,0,431,306,0,0,431,306,0,0,431,306,0,0,431,306,0,0,431,306,0,0,431,306,0,0,431,306,0,0,431,306,0,0,431,306,0,0,431,306,0,0,431,306,0,0,431,306,0,0,431,306,0,0,431,306,0,0,431,306,0,0,431,306],"coal_hopper40_nyc-load-d":[215.1,195.4,0,0,431,306,0,0,431,306,0,0,431,306,0,0,431,306,0,0,431,306,0,0,431,306,0,0,431,306,0,0,431,306,0,0,431,306,0,0,431,306,0,0,431,306,0,0,431,306,0,0,431,306,0,0,431,306,0,0,431,306,0,0,431,306],"gondola_pc_576058":[307.0,234.5,0,0,615,330,0,77,615,277,0,0,615,391,67,19,548,372,119,19,496,372,69,0,546,391,0,39,615,352,0,0,615,354,0,0,615,330,0,77,615,278,0,0,615,391,67,19,548,372,119,18,496,373,69,0,546,391,0,39,615,352,0,77,615,277],"gondola_pc_576058-load-aluminum":[307.0,234.5,0,0,615,331,0,77,615,278,0,0,615,391,66,19,549,372,117,19,498,372,69,19,546,372,0,39,615,352,0,0,615,354,0,0,615,331,0,77,615,278,0,0,615,391,67,19,548,372,117,18,498,373,69,19,546,372,0,39,615,352,0,0,615,354],"gondola_pc_576058-load-steel":[307.0,234.5,0,0,615,331,0,77,615,277,0,0,615,391,67,19,548,372,117,19,498,372,69,19,546,372,0,39,615,352,0,0,615,354,0,0,615,331,0,77,615,278,0,0,615,391,67,19,548,372,117,18,498,373,69,19,546,372,0,39,615,352,0,0,615,354],"gondola_prr_387855":[307.0,234.5,0,0,615,332,0,77,615,279,0,39,615,352,67,19,548,372,115,0,500,391,68,19,547,372,0,39,615,352,0,0,615,354,0,0,615,332,0,77,615,279,0,39,615,352,67,19,548,372,115,0,500,391,68,0,547,391,0,39,615,352,0,0,615,354],"gondola_prr_387855-load-aluminum":[307.0,234.5,0,0,615,332,0,77,615,279,0,39,615,352,66,19,549,372,114,19,501,372,68,19,547,372,0,39,615,352,0,0,615,354,0,0,615,341,0,77,615,279,0,39,615,352,67,19,548,372,112,18,503,373,68,19,547,372,0,39,615,352,0,0,615,354],"gondola_prr_387855-load-steel":[307.0,234.5,0,0,615,332,0,77,615,279,0,39,615,352,67,19,548,372,113,19,502,372,68,19,547,372,0,39,615,352,0,0,615,354,0,0,615,332,0,77,615,279,0,39,615,352,67,19,548,372,114,18,501,373,68,19,547,372,0,39,615,352,0,0,615,354],"gp9":[303.2,283.4,0,0,607,438,0,0,607,438,0,0,607,438,0,0,607,438,0,0,607,438,0,0,607,438,0,0,607,438,0,0,607,438,0,0,607,438,0,0,607,438,0,0,607,438,0,0,607,438,0,0,607,438,0,0,607,438,0,0,607,438,0,0,607,438],"hopper_cf2_bn_435755":[226.4,228.8,0,0,453,345,0,0,453,345,0,0,453,345,0,20,453,325,0,20,453,325,0,20,453,325,0,33,453,312,0,26,453,319,0,0,453,345,0,0,453,345,0,0,453,345,0,20,453,325,0,20,453,325,0,20,453,325,0,33,453,312,0,57,453,288],"hopper_cf2_gn_173923":[226.4,228.8,0,0,453,345,0,57,453,288,0,0,453,345,0,20,453,325,43,20,410,325,0,20,453,325,0,33,453,312,0,57,453,288,0,0,453,345,0,57,453,288,0,0,453,345,0,20,453,325,45,20,408,325,0,20,453,325,0,33,453,312,0,57,453,288],"hopper_cf_acfx_46095":[296.5,266.7,0,123,593,214,0,79,593,278,57,42,536,346,125,22,468,390,213,16,218,402,131,22,386,396,58,42,535,376,0,79,593,297,0,123,593,214,0,79,593,278,58,42,535,345,125,0,468,409,213,16,218,402,130,22,463,396,57,42,536,348,0,79,593,296],"hopper_cf_acy_470":[296.5,266.7,0,123,593,216,0,79,593,295,0,42,593,376,86,22,507,396,164,16,314,402,94,22,499,396,0,42,593,376,0,79,593,297,0,123,593,216,0,79,593,295,0,42,593,362,88,0,505,418,164,16,314,402,94,22,499,396,0,42,593,376,0,79,593,297],"hopper_cf_kcs_300067":[296.5,266.7,0,120,593,262,0,74,593,344,0,39,593,379,0,20,593,398,70,1,523,417,0,20,593,398,0,39,593,379,0,74,593,344,0,120,593,262,0,74,593,344,0,39,593,379,0,20,593,398,70,1,523,417,0,20,593,398,0,39,593,379,0,74,593,344],"hopper_cf_ln_241450":[296.5,266.7,0,120,593,257,0,74,593,320,0,39,593,379,0,20,593,398,80,16,513,402,0,20,593,398,0,39,593,379,0,74,593,344,0,120,593,257,0,74,593,319,0,39,593,379,41,20,552,398,80,1,513,417,0,20,593,398,0,39,593,379,0,74,593,344],"hopper_cf_ln_241612":[296.5,266.7,0,120,593,217,0,74,593,287,0,39,593,353,124,20,469,398,210,16,383,402,129,20,464,398,58,39,535,379,0,74,593,302,0,120,593,217,0,74,593,287,56,39,537,353,124,20,469,398,210,16,383,402,129,20,464,398,58,39,535,352,0,74,593,302],"hopper_cf_pc_888242":[296.5,266.7,0,122,593,296,0,79,593,339,0,42,593,376,0,22,593,396,0,1,593,417,0,1,593,417,0,42,593,376,0,79,593,339,0,122,593,296,0,79,593,339,0,42,593,376,0,0,593,418,0,1,593,417,0,1,593,417,0,42,593,376,0,79,593,339],"hopper_cf_prr_259866":[296.5,266.7,0,123,593,214,0,79,593,289,0,42,593,359,101,22,492,396,185,16,279,402,112,22,481,396,0,42,593,376,0,79,593,297,0,123,593,214,0,79,593,289,0,42,593,359,102,0,491,418,187,16,277,402,111,22,482,396,0,42,593,376,0,79,593,296],"hopper_cf_prr_260806":[296.5,266.7,0,123,593,214,0,79,593,290,0,42,593,359,101,22,492,396,185,16,279,402,112,22,481,396,0,42,593,376,0,79,593,297,0,123,593,214,0,79,593,289,0,42,593,359,102,0,491,418,187,16,277,402,111,22,482,396,0,42,593,376,0,79,593,296],"hopper_cf_sp_496076":[296.5,266.7,0,123,593,226,0,79,593,298,0,42,593,376,83,22,510,396,145,16,448,402,92,22,501,396,0,42,593,376,0,79,593,297,0,123,593,226,0,79,593,298,0,42,593,376,83,0,510,418,145,16,448,402,91,22,502,396,0,42,593,376,0,79,593,297],"hopper_cf_up_21457":[296.5,266.7,0,123,593,244,0,79,593,338,0,42,593,376,59,22,534,396,104,16,489,402,68,22,525,396,0,42,593,376,0,79,593,304,0,123,593,244,0,79,593,338,0,42,593,376,62,0,531,418,104,1,489,417,67,22,526,396,0,42,593,376,0,79,593,303],"hopper_ic":[334.1,294.9,0,0,669,415,0,0,669,436,0,0,669,465,61,0,608,465,108,0,561,465,0,0,669,465,0,0,669,465,0,0,669,465,0,0,669,414,0,0,669,435,0,0,669,465,61,0,608,465,110,0,559,465,0,0,669,465,0,0,669,465,0,0,669,465],"hopper_itc":[334.1,294.9,0,0,669,393,0,0,669,425,0,0,669,465,80,0,589,465,146,0,523,465,89,0,580,465,0,0,669,465,0,0,669,465,0,0,669,405,0,0,669,425,0,0,669,465,80,0,589,465,146,0,523,465,88,0,581,465,0,0,669,465,0,0,669,465],"hopper_ps2_4000_mon_44015":[289.8,273.1,0,115,580,274,16,75,564,330,60,41,520,364,125,22,455,394,207,13,373,408,131,17,449,404,62,36,518,385,23,70,557,351,0,115,580,274,17,75,563,330,60,41,520,364,126,22,454,399,207,13,373,408,131,17,449,404,62,36,518,385,0,70,580,351],"hopper_ps2_4000_nkp_90505":[289.8,273.1,0,115,580,288,0,75,580,310,0,41,580,380,67,22,513,399,99,13,481,408,79,17,501,404,25,36,555,385,0,70,580,351,0,115,580,270,0,75,580,309,0,41,580,380,67,22,513,399,99,13,481,408,77,17,503,404,23,36,557,385,0,70,580,351],"hopper_ps2_4000_nw_290523":[289.8,273.1,15,115,565,306,32,75,548,341,72,41,508,375,139,22,441,394,220,13,360,400,140,17,440,404,71,36,509,385,29,70,551,347,14,115,566,306,31,75,549,341,72,41,508,375,139,22,441,394,220,13,360,400,140,17,440,400,71,36,509,385,30,70,550,347],"hopper_ps2_4000_wab_32010":[289.8,273.1,0,115,580,306,29,75,551,341,69,41,511,375,134,22,446,394,216,13,364,403,140,17,440,400,71,36,509,385,27,70,553,351,12,115,568,306,29,75,551,341,69,41,511,375,135,22,445,394,216,13,364,403,140,17,440,400,70,36,510,385,26,70,554,351],"hopper_ps2_ic_55038":[218.6,217.7,0,0,438,330,0,0,438,330,0,0,438,330,42,0,396,330,71,1,367,329,47,1,391,329,0,0,438,330,0,0,438,330,0,0,438,330,0,0,438,330,0,0,438,330,42,0,396,330,71,1,367,329,47,1,391,329,0,0,438,330,0,0,438,330],"hopper_ps2_pc_74204":[218.6,217.7,0,0,438,330,0,0,438,330,0,0,438,330,0,0,438,330,0,1,438,329,0,1,438,329,0,0,438,330,0,0,438,330,0,0,438,330,0,0,438,330,0,0,438,330,0,0,438,330,0,1,438,329,0,1,438,329,0,0,438,330,0,0,438,330],"hopper_ps2_pc_74214":[218.6,217.7,0,0,438,330,0,0,438,330,0,0,438,330,0,0,438,330,0,1,438,329,0,1,438,329,0,0,438,330,0,0,438,330,0,0,438,330,0,0,438,330,0,0,438,330,0,0,438,330,0,1,438,329,0,1,438,329,0,0,438,330,0,0,438,330],"tank_acfx":[237.0,250.5,0,108,475,264,0,92,475,280,0,69,475,303,0,58,475,314,0,0,475,372,0,57,475,315,0,69,475,303,0,92,475,280,0,108,475,264,0,92,475,280,0,69,475,303,0,58,475,314,0,0,475,372,0,57,475,315,0,69,475,303,0,92,475,280],"tank_gatx":[237.0,250.5,0,108,475,264,0,92,475,280,0,69,475,303,0,58,475,314,0,55,475,317,0,57,475,315,0,69,475,303,0,92,475,280,0,108,475,264,0,92,475,280,0,69,475,303,0,58,475,314,0,55,475,317,0,57,475,315,0,69,475,303,0,92,475,280],"tank_natx_32022":[355.1,317.4,0,153,711,267,0,98,711,327,61,52,650,414,143,28,568,470,233,32,478,466,145,25,566,473,60,50,651,416,0,97,711,355,0,153,711,236,0,98,711,328,58,52,653,415,140,28,452,470,233,34,478,464,146,25,565,473,62,50,649,417,0,97,711,400],"tank_natx_32136":[355.1,317.4,0,153,711,245,0,98,711,337,45,53,666,419,119,29,592,469,197,34,514,464,125,25,586,473,46,50,665,421,0,96,711,338,0,153,711,244,0,98,711,339,42,53,669,421,117,29,594,469,197,37,514,461,126,25,585,473,48,50,663,423,0,96,711,338],"tank_sunx_74300":[355.1,317.4,0,153,711,271,0,98,711,351,22,53,689,445,91,29,620,469,141,32,570,466,89,25,622,473,22,50,689,448,0,96,711,356,0,153,711,271,0,98,711,353,20,53,691,445,90,29,621,469,141,34,570,464,90,25,621,473,0,51,711,447,0,96,711,356],"tank_utlx":[237.0,250.5,0,108,475,264,0,92,475,280,0,69,475,303,0,58,475,314,0,0,475,372,0,57,475,315,0,69,475,303,0,92,475,280,0,108,475,264,0,92,475,280,0,69,475,303,0,58,475,314,0,0,475,372,0,57,475,315,0,69,475,303,0,92,475,280],"hopper_cf_kcs_300067_nn":[296.5,266.7,0,120,593,262,0,74,593,344,0,39,593,379,0,20,593,398,70,1,523,417,0,20,593,398,0,39,593,379,0,74,593,344,0,120,593,262,0,74,593,344,0,39,593,379,0,20,593,398,70,1,523,417,0,20,593,398,0,39,593,379,0,74,593,344],"hopper_cf_ln_241612_nn":[296.5,266.7,0,120,593,217,0,74,593,286,0,39,593,353,124,20,469,398,210,16,383,402,129,20,464,398,58,39,535,379,0,74,593,302,0,120,593,217,0,74,593,287,56,39,537,353,124,20,469,398,210,16,383,402,129,20,464,398,58,39,535,352,0,74,593,302],"hopper_ps2_4000_mon_44015_nn":[289.8,273.1,0,115,580,274,17,75,563,330,60,41,520,364,125,22,455,394,207,13,373,408,131,17,449,404,62,36,518,385,23,70,557,351,0,115,580,274,17,75,563,330,60,41,520,364,126,22,454,394,207,13,373,408,131,17,449,404,62,36,518,385,0,70,580,351],"hopper_ps2_4000_nkp_90505_nn":[289.8,273.1,0,115,580,288,0,75,580,311,0,41,580,380,67,22,513,399,99,13,481,408,75,17,505,404,22,36,558,385,0,70,580,351,0,115,580,270,0,75,580,311,0,41,580,380,67,22,513,399,99,13,481,408,75,17,505,404,22,36,558,385,0,70,580,351],"hopper_ps2_4000_nw_290523_nn":[289.8,273.1,15,115,565,306,32,75,548,341,72,41,508,375,139,22,441,394,220,13,360,400,140,17,440,404,71,36,509,385,29,70,551,347,14,115,566,306,31,75,549,341,72,41,508,375,139,22,441,394,220,13,360,400,140,17,440,400,71,36,509,385,30,70,550,347],"hopper_ps2_4000_wab_32010_nn":[289.8,273.1,0,115,580,306,29,75,551,341,69,41,511,375,134,22,446,394,216,13,364,403,140,17,440,400,71,36,509,385,27,70,553,351,12,115,568,306,29,75,551,341,69,41,511,375,135,22,445,394,216,13,364,403,140,17,440,400,70,36,510,385,26,70,554,351]}; // set -> [anchorX, anchorY, then x, y, w, h of each of the 16 trimmed frames in the 30 deg canvas]
   // Dec 2 (mw59ef155, Stephen: "We did it on the 2D. We should be able to on the 3D."): per-car numbers. These sets are rendered WITHOUT their painted number (fleet3d4/, VER f4);
   // NUMB[set][heading] = affine (a,b,c,d,e,f) from the NUMSPEC picture's pixels (the same pictures + fonts the 2D cars use) onto the trimmed frame, 0 when the side faces away. The game paints the car's own number there.
   const NUMB = {"boxcar40_nii":[[0.8417,0.0,0.0,0.7289,-11.24,141.69],[0.7776,-0.161,0.0,0.7289,29.04,190.79],[0.5951,-0.2976,0.0,0.7289,103.84,228.44],[0.3221,-0.3888,0.0,0.7289,201.77,248.92],0,[0.3221,0.3888,0.0,0.7289,105.38,2.25],[0.5951,0.2976,0.0,0.7289,30.07,39.65],[0.7776,0.161,0.0,0.7289,-10.88,88.61],[0.8417,0.0,0.0,0.7289,-11.24,141.69],[0.7776,-0.161,0.0,0.7289,29.04,190.79],[0.5951,-0.2976,0.0,0.7289,103.84,228.44],[0.3221,-0.3888,0.0,0.7289,201.77,248.92],0,[0.3221,0.3888,0.0,0.7289,105.38,2.25],[0.5951,0.2976,0.0,0.7289,30.07,39.65],[0.7776,0.161,0.0,0.7289,-10.88,88.61]],"boxcar40_pc":[[0.8417,0.0,0.0,0.7289,-11.24,141.69],[0.7776,-0.161,0.0,0.7289,29.04,190.79],[0.5951,-0.2976,0.0,0.7289,103.84,228.44],[0.3221,-0.3888,0.0,0.7289,201.77,248.92],0,[0.3221,0.3888,0.0,0.7289,105.38,2.25],[0.5951,0.2976,0.0,0.7289,30.07,39.65],[0.7776,0.161,0.0,0.7289,-10.88,88.61],[0.8417,0.0,0.0,0.7289,-11.24,141.69],[0.7776,-0.161,0.0,0.7289,29.04,190.79],[0.5951,-0.2976,0.0,0.7289,103.84,228.44],[0.3221,-0.3888,0.0,0.7289,201.77,248.92],0,[0.3221,0.3888,0.0,0.7289,105.38,2.25],[0.5951,0.2976,0.0,0.7289,30.07,39.65],[0.7776,0.161,0.0,0.7289,-10.88,88.61]],"boxcar40_cnw":[[0.8417,0.0,0.0,0.7289,-11.24,141.69],[0.7776,-0.161,0.0,0.7289,29.04,190.79],[0.5951,-0.2976,0.0,0.7289,103.84,228.44],[0.3221,-0.3888,0.0,0.7289,201.77,248.92],0,[0.3221,0.3888,0.0,0.7289,105.38,2.25],[0.5951,0.2976,0.0,0.7289,30.07,39.65],[0.7776,0.161,0.0,0.7289,-10.88,88.61],[0.8417,0.0,0.0,0.7289,-11.24,141.69],[0.7776,-0.161,0.0,0.7289,29.04,190.79],[0.5951,-0.2976,0.0,0.7289,103.84,228.44],[0.3221,-0.3888,0.0,0.7289,201.77,248.92],0,[0.3221,0.3888,0.0,0.7289,105.38,2.25],[0.5951,0.2976,0.0,0.7289,30.07,39.65],[0.7776,0.161,0.0,0.7289,-10.88,88.61]],"boxcar40_nw":[[0.8417,0.0,0.0,0.7289,-11.24,141.69],[0.7776,-0.161,0.0,0.7289,29.04,190.79],[0.5951,-0.2976,0.0,0.7289,103.84,228.44],[0.3221,-0.3888,0.0,0.7289,201.77,248.92],0,[0.3221,0.3888,0.0,0.7289,105.38,2.25],[0.5951,0.2976,0.0,0.7289,30.07,39.65],[0.7776,0.161,0.0,0.7289,-10.88,88.61],[0.8417,0.0,0.0,0.7289,-11.24,141.69],[0.7776,-0.161,0.0,0.7289,29.04,190.79],[0.5951,-0.2976,0.0,0.7289,103.84,228.44],[0.3221,-0.3888,0.0,0.7289,201.77,248.92],0,[0.3221,0.3888,0.0,0.7289,105.38,2.25],[0.5951,0.2976,0.0,0.7289,30.07,39.65],[0.7776,0.161,0.0,0.7289,-10.88,88.61]],"boxcar40_gtw":[[0.8417,0.0,0.0,0.7289,-11.24,141.69],[0.7776,-0.161,0.0,0.7289,29.04,190.79],[0.5951,-0.2976,0.0,0.7289,103.84,228.44],[0.3221,-0.3888,0.0,0.7289,201.77,248.92],0,[0.3221,0.3888,0.0,0.7289,105.38,2.25],[0.5951,0.2976,0.0,0.7289,30.07,39.65],[0.7776,0.161,0.0,0.7289,-10.88,88.61],[0.8417,0.0,0.0,0.7289,-11.24,141.69],[0.7776,-0.161,0.0,0.7289,29.04,190.79],[0.5951,-0.2976,0.0,0.7289,103.84,228.44],[0.3221,-0.3888,0.0,0.7289,201.77,248.92],0,[0.3221,0.3888,0.0,0.7289,105.38,2.25],[0.5951,0.2976,0.0,0.7289,30.07,39.65],[0.7776,0.161,0.0,0.7289,-10.88,88.61]],"boxcar50_up":[[0.4591,0.0,0.0,0.3976,9.47,32.83],[0.4241,-0.0878,0.0,0.3976,52.43,133.78],[0.3246,-0.1623,0.0,0.3976,133.41,212.4],[0.1757,-0.2121,0.0,0.3976,240.08,254.36],0,[0.1757,0.2121,0.0,0.3976,140.24,-15.06],[0.3246,0.1623,0.0,0.3976,56.99,5.43],[0.4241,0.0878,0.0,0.3976,11.08,22.77],[0.4591,0.0,0.0,0.3976,9.47,32.83],[0.4241,-0.0878,0.0,0.3976,52.43,133.78],[0.3246,-0.1623,0.0,0.3976,133.41,212.4],[0.1757,-0.2121,0.0,0.3976,240.08,254.36],0,[0.1757,0.2121,0.0,0.3976,140.24,-15.06],[0.3246,0.1623,0.0,0.3976,56.99,5.43],[0.4241,0.0878,0.0,0.3976,11.08,22.77]],"boxcar50dd_bn":[[0.4591,0.0,0.0,0.3976,9.47,32.83],[0.4241,-0.0878,0.0,0.3976,52.43,133.78],[0.3246,-0.1623,0.0,0.3976,133.41,212.4],[0.1757,-0.2121,0.0,0.3976,240.08,254.36],0,[0.1757,0.2121,0.0,0.3976,140.24,-15.06],[0.3246,0.1623,0.0,0.3976,56.99,6.43],[0.4241,0.0878,0.0,0.3976,11.08,22.77],[0.4591,0.0,0.0,0.3976,9.47,32.83],[0.4241,-0.0878,0.0,0.3976,52.43,133.78],[0.3246,-0.1623,0.0,0.3976,133.41,212.4],[0.1757,-0.2121,0.0,0.3976,240.08,254.36],0,[0.1757,0.2121,0.0,0.3976,140.24,-15.06],[0.3246,0.1623,0.0,0.3976,56.99,6.43],[0.4241,0.0878,0.0,0.3976,11.08,22.77]],"boxcar50dd_np":[[0.4591,0.0,0.0,0.3976,9.47,32.83],[0.4241,-0.0878,0.0,0.3976,52.43,133.78],[0.3246,-0.1623,0.0,0.3976,133.41,212.4],[0.1757,-0.2121,0.0,0.3976,240.08,254.36],0,[0.1757,0.2121,0.0,0.3976,140.24,-15.06],[0.3246,0.1623,0.0,0.3976,56.99,6.43],[0.4241,0.0878,0.0,0.3976,11.08,22.77],[0.4591,0.0,0.0,0.3976,9.47,32.83],[0.4241,-0.0878,0.0,0.3976,52.43,133.78],[0.3246,-0.1623,0.0,0.3976,133.41,212.4],[0.1757,-0.2121,0.0,0.3976,240.08,254.36],0,[0.1757,0.2121,0.0,0.3976,140.24,-15.06],[0.3246,0.1623,0.0,0.3976,56.99,6.43],[0.4241,0.0878,0.0,0.3976,11.08,22.77]],"boxcar50dd_npbrn":[[0.4591,0.0,0.0,0.3976,9.47,32.83],[0.4241,-0.0878,0.0,0.3976,52.43,133.78],[0.3246,-0.1623,0.0,0.3976,133.41,212.4],[0.1757,-0.2121,0.0,0.3976,240.08,254.36],0,[0.1757,0.2121,0.0,0.3976,140.24,-15.06],[0.3246,0.1623,0.0,0.3976,56.99,5.43],[0.4241,0.0878,0.0,0.3976,11.08,22.77],[0.4591,0.0,0.0,0.3976,9.47,32.83],[0.4241,-0.0878,0.0,0.3976,52.43,133.78],[0.3246,-0.1623,0.0,0.3976,133.41,212.4],[0.1757,-0.2121,0.0,0.3976,240.08,254.36],0,[0.1757,0.2121,0.0,0.3976,140.24,-15.06],[0.3246,0.1623,0.0,0.3976,56.99,5.43],[0.4241,0.0878,0.0,0.3976,11.08,22.77]],"boxcar50dd_icg":[[0.4591,0.0,0.0,0.3976,9.47,32.83],[0.4241,-0.0878,0.0,0.3976,52.43,133.78],[0.3246,-0.1623,0.0,0.3976,133.41,212.4],[0.1757,-0.2121,0.0,0.3976,240.08,254.36],0,[0.1757,0.2121,0.0,0.3976,140.24,-15.06],[0.3246,0.1623,0.0,0.3976,56.99,5.43],[0.4241,0.0878,0.0,0.3976,11.08,22.77],[0.4591,0.0,0.0,0.3976,9.47,32.83],[0.4241,-0.0878,0.0,0.3976,52.43,133.78],[0.3246,-0.1623,0.0,0.3976,133.41,212.4],[0.1757,-0.2121,0.0,0.3976,240.08,254.36],0,[0.1757,0.2121,0.0,0.3976,140.24,-15.06],[0.3246,0.1623,0.0,0.3976,56.99,5.43],[0.4241,0.0878,0.0,0.3976,11.08,22.77]],"boxcar50plug_ssw":[[0.4591,0.0,0.0,0.3976,9.47,32.83],[0.4241,-0.0878,0.0,0.3976,52.43,133.78],[0.3246,-0.1623,0.0,0.3976,133.41,212.4],[0.1757,-0.2121,0.0,0.3976,240.08,254.36],0,[0.1757,0.2121,0.0,0.3976,140.24,-15.06],[0.3246,0.1623,0.0,0.3976,56.99,5.43],[0.4241,0.0878,0.0,0.3976,11.08,22.77],[0.4591,0.0,0.0,0.3976,9.47,32.83],[0.4241,-0.0878,0.0,0.3976,52.43,133.78],[0.3246,-0.1623,0.0,0.3976,133.41,212.4],[0.1757,-0.2121,0.0,0.3976,240.08,254.36],0,[0.1757,0.2121,0.0,0.3976,140.24,-15.06],[0.3246,0.1623,0.0,0.3976,56.99,5.43],[0.4241,0.0878,0.0,0.3976,11.08,22.77]],"boxcar50plug2_css":[[0.4591,0.0,0.0,0.3976,9.47,42.83],[0.4241,-0.0878,0.0,0.3976,52.43,134.78],[0.3246,-0.1623,0.0,0.3976,133.41,212.4],[0.1757,-0.2121,0.0,0.3976,240.08,254.36],0,[0.1757,0.2121,0.0,0.3976,140.24,-15.06],[0.3246,0.1623,0.0,0.3976,56.99,5.43],[0.4241,0.0878,0.0,0.3976,11.08,22.77],[0.4591,0.0,0.0,0.3976,9.47,42.83],[0.4241,-0.0878,0.0,0.3976,52.43,134.78],[0.3246,-0.1623,0.0,0.3976,133.41,212.4],[0.1757,-0.2121,0.0,0.3976,240.08,254.36],0,[0.1757,0.2121,0.0,0.3976,140.24,-15.06],[0.3246,0.1623,0.0,0.3976,56.99,5.43],[0.4241,0.0878,0.0,0.3976,11.08,22.77]],"boxcar50ps1_gmo":[[0.4591,0.0,0.0,0.3976,9.47,32.83],[0.4241,-0.0878,0.0,0.3976,52.43,133.78],[0.3246,-0.1623,0.0,0.3976,133.41,212.4],[0.1757,-0.2121,0.0,0.3976,240.08,254.36],0,[0.1757,0.2121,0.0,0.3976,140.24,-15.06],[0.3246,0.1623,0.0,0.3976,56.99,5.43],[0.4241,0.0878,0.0,0.3976,11.08,22.77],[0.4591,0.0,0.0,0.3976,9.47,32.83],[0.4241,-0.0878,0.0,0.3976,52.43,133.78],[0.3246,-0.1623,0.0,0.3976,133.41,212.4],[0.1757,-0.2121,0.0,0.3976,240.08,254.36],0,[0.1757,0.2121,0.0,0.3976,140.24,-15.06],[0.3246,0.1623,0.0,0.3976,56.99,5.43],[0.4241,0.0878,0.0,0.3976,11.08,22.77]],"boxcar50ps1_mon":[[0.4591,0.0,0.0,0.3976,9.47,32.83],[0.4241,-0.0878,0.0,0.3976,52.43,133.78],[0.3246,-0.1623,0.0,0.3976,133.41,212.4],[0.1757,-0.2121,0.0,0.3976,240.08,254.36],0,[0.1757,0.2121,0.0,0.3976,140.24,-15.06],[0.3246,0.1623,0.0,0.3976,56.99,5.43],[0.4241,0.0878,0.0,0.3976,11.08,22.77],[0.4591,0.0,0.0,0.3976,9.47,32.83],[0.4241,-0.0878,0.0,0.3976,52.43,133.78],[0.3246,-0.1623,0.0,0.3976,133.41,212.4],[0.1757,-0.2121,0.0,0.3976,240.08,254.36],0,[0.1757,0.2121,0.0,0.3976,140.24,-15.06],[0.3246,0.1623,0.0,0.3976,56.99,5.43],[0.4241,0.0878,0.0,0.3976,11.08,22.77]],"boxcar50ps1_rbox":[[0.4591,0.0,0.0,0.3976,9.47,32.83],[0.4241,-0.0878,0.0,0.3976,52.43,133.78],[0.3246,-0.1623,0.0,0.3976,133.41,212.4],[0.1757,-0.2121,0.0,0.3976,240.08,254.36],0,[0.1757,0.2121,0.0,0.3976,84.24,-15.06],[0.3246,0.1623,0.0,0.3976,56.99,5.43],[0.4241,0.0878,0.0,0.3976,11.08,22.77],[0.4591,0.0,0.0,0.3976,9.47,32.83],[0.4241,-0.0878,0.0,0.3976,52.43,133.78],[0.3246,-0.1623,0.0,0.3976,133.41,212.4],[0.1757,-0.2121,0.0,0.3976,240.08,254.36],0,[0.1757,0.2121,0.0,0.3976,84.24,-15.06],[0.3246,0.1623,0.0,0.3976,56.99,5.43],[0.4241,0.0878,0.0,0.3976,11.08,22.77]],"boxcar50ps1_rdg":[[0.4591,0.0,0.0,0.3976,9.47,32.83],[0.4241,-0.0878,0.0,0.3976,52.43,133.78],[0.3246,-0.1623,0.0,0.3976,133.41,212.4],[0.1757,-0.2121,0.0,0.3976,240.08,254.36],0,[0.1757,0.2121,0.0,0.3976,140.24,-15.06],[0.3246,0.1623,0.0,0.3976,56.99,6.43],[0.4241,0.0878,0.0,0.3976,11.08,22.77],[0.4591,0.0,0.0,0.3976,9.47,32.83],[0.4241,-0.0878,0.0,0.3976,52.43,133.78],[0.3246,-0.1623,0.0,0.3976,133.41,212.4],[0.1757,-0.2121,0.0,0.3976,240.08,254.36],0,[0.1757,0.2121,0.0,0.3976,140.24,-15.06],[0.3246,0.1623,0.0,0.3976,56.99,5.43],[0.4241,0.0878,0.0,0.3976,11.08,22.77]],"tank_gatx":[[0.8417,0.0,0.0,0.7289,-9.99,17.48],[0.7776,-0.161,0.0,0.7289,24.51,79.18],[0.5951,-0.2976,0.0,0.7289,91.35,137.8],[0.3221,-0.3888,0.0,0.7289,180.38,168.92],0,[0.3221,0.3888,0.0,0.7289,104.59,-58.28],[0.5951,0.2976,0.0,0.7289,33.35,-36.85],[0.7776,0.161,0.0,0.7289,-6.89,-15.34],[0.8417,0.0,0.0,0.7289,-9.99,17.48],[0.7776,-0.161,0.0,0.7289,24.51,79.18],[0.5952,-0.2976,0.0,0.7289,91.35,137.8],[0.3221,-0.3888,0.0,0.7289,180.38,168.92],0,[0.3221,0.3888,0.0,0.7289,104.59,-58.28],[0.5951,0.2976,0.0,0.7289,33.35,-36.85],[0.7776,0.161,0.0,0.7289,-6.89,-15.34]],"tank_acfx":[[0.8417,0.0,0.0,0.7289,-9.99,17.48],[0.7776,-0.161,0.0,0.7289,24.51,79.18],[0.5951,-0.2976,0.0,0.7289,91.35,137.8],[0.3221,-0.3888,0.0,0.7289,180.38,168.92],0,[0.3221,0.3888,0.0,0.7289,104.59,-58.28],[0.5951,0.2976,0.0,0.7289,33.35,-36.85],[0.7776,0.161,0.0,0.7289,-6.89,-15.34],[0.8417,0.0,0.0,0.7289,-9.99,17.48],[0.7776,-0.161,0.0,0.7289,24.51,79.18],[0.5952,-0.2976,0.0,0.7289,91.35,137.8],[0.3221,-0.3888,0.0,0.7289,180.38,168.92],0,[0.3221,0.3888,0.0,0.7289,104.59,-58.28],[0.5951,0.2976,0.0,0.7289,33.35,-36.85],[0.7776,0.161,0.0,0.7289,-6.89,-15.34]],"tank_utlx":[[0.8417,0.0,0.0,0.7289,-9.99,17.48],[0.7776,-0.161,0.0,0.7289,24.51,79.18],[0.5951,-0.2976,0.0,0.7289,91.35,137.8],[0.3221,-0.3888,0.0,0.7289,180.38,168.92],0,[0.3221,0.3888,0.0,0.7289,104.59,-58.28],[0.5951,0.2976,0.0,0.7289,33.35,-36.85],[0.7776,0.161,0.0,0.7289,-6.89,-15.34],[0.8417,0.0,0.0,0.7289,-9.99,17.48],[0.7776,-0.161,0.0,0.7289,24.51,79.18],[0.5952,-0.2976,0.0,0.7289,91.35,137.8],[0.3221,-0.3888,0.0,0.7289,180.38,168.92],0,[0.3221,0.3888,0.0,0.7289,104.59,-58.28],[0.5951,0.2976,0.0,0.7289,33.35,-36.85],[0.7776,0.161,0.0,0.7289,-6.89,-15.34]],"hopper_ic":[[0.8665,0.0,-0.0007,0.7289,-15.94,175.82],[0.8007,-0.1658,-0.0007,0.729,30.9,240.79],[0.6127,-0.3064,-0.0005,0.7291,123.9,291.85],[0.3316,-0.4003,-0.0003,0.7292,187.89,321.22],0,[0.3317,0.4003,-0.0002,0.7285,151.38,-2.16],[0.6128,0.3064,-0.0005,0.7286,49.26,44.34],[0.8007,0.1658,-0.0007,0.7288,-9.5,106.84],[0.8667,0.0,-0.0007,0.7289,-15.95,175.82],[0.8007,-0.1658,-0.0007,0.7291,30.89,240.79],[0.6128,-0.3064,-0.0005,0.7292,123.89,291.85],[0.3316,-0.4003,-0.0003,0.7292,187.89,321.23],0,[0.3316,0.4003,-0.0002,0.7285,151.38,-2.16],[0.6128,0.3064,-0.0005,0.7286,49.26,44.34],[0.8005,0.1658,-0.0007,0.7287,-9.49,106.84]],"hopper_itc":[[0.8664,0.0,-0.0007,0.7289,-15.94,175.82],[0.8004,-0.1658,-0.0007,0.729,30.9,240.79],[0.6127,-0.3063,-0.0005,0.7291,123.9,291.84],[0.3316,-0.4002,-0.0003,0.7292,168.89,321.22],0,[0.3317,0.4004,-0.0002,0.7286,62.38,-2.16],[0.6128,0.3064,-0.0006,0.7286,49.26,44.34],[0.8007,0.1658,-0.0007,0.7288,-9.5,106.84],[0.8667,0.0,-0.0008,0.7289,-15.95,175.82],[0.8007,-0.1658,-0.0007,0.7291,30.89,240.79],[0.6128,-0.3064,-0.0006,0.7292,123.89,291.85],[0.3317,-0.4003,-0.0003,0.7293,168.89,321.23],0,[0.3316,0.4002,-0.0003,0.7285,63.38,-2.16],[0.6127,0.3064,-0.0005,0.7286,49.27,44.34],[0.8004,0.1657,-0.0007,0.7287,-9.49,106.84]]}, NVER = 'f4', BASE4 = 'fleet3d4/';
@@ -14474,6 +14948,8 @@ window.NII_F3D = (function () {
   }
   const ready = (set, h) => { const e = entry(set, h, true); return e && e.ok ? e.im : null; };
   function setOf(v) {
+    const typ = v && v.type, art0 = v && (v.art || v.type);
+    if (typ === 'f7a' || art0 === 'f7a' || art0 === 'f7a_nii_blue' || (art0 && /^f7a/.test(art0))) return (META && META.f7a) ? 'f7a' : null;
     const art = v.art || v.type; if (!art || !META || !META[art]) return null;
     if (!ANY_NUM && !NUMB[art] && !NUM3[art] && !(TEST && /^coal_hopper40_/.test(art))) {
       if (SKIP.test(art)) return null;
@@ -14571,11 +15047,16 @@ function paintPlate3(g, plate, num) {
     const wa = H.xy(A.s, A.d), wb = H.xy(B.s, B.d), mx = (wa[0] + wb[0]) / 2, my = (wa[1] + wb[1]) / 2;
     const C = H.pr(mx, my), kh = C[2], kx = Math.abs(H.pr(mx + 1, my)[0] - C[0]) || kh; if (!(kh > 0)) return false;
     const sa = H.pr(wa[0], wa[1]), sb = H.pr(wb[0], wb[1]), T = [sa[0] - sb[0], sa[1] - sb[1]];
-    const flip = (v.art || v.type) === 'gp9' ? Math.PI : 0; // GP9 frames: short hood (front = B end) right at h00; freight: B end left
+    const flip = (v.art || v.type) === 'gp9' || (v.type === 'f7a' || (v.art && /^f7a/.test(v.art))) ? Math.PI : 0; // GP9/F7A: nose / short hood (front = B end) right at h00; freight: B end left
     let th = Math.atan2(-T[1] / (kh * TE), T[0] / kx) + flip; th = ((th % (2 * Math.PI)) + 2 * Math.PI) % (2 * Math.PI);
     let h = Math.round(th / STEP) % 16; const key = v.id || v, ph = LASTH.get(key);
     if (ph != null && ph !== h) { let d = Math.abs(th - ph * STEP); d = Math.min(d, 2 * Math.PI - d); if (d < STEP / 2 + 0.05) h = ph; } // hysteresis: no flicker at a heading boundary
     let im = ready(set, h), hf = h;
+    if (set === 'f7a' && window.NII_SHARED && NII_SHARED.f7) {
+      const pim = NII_SHARED.f7.sprite(v, h);
+      if (pim) { im = pim; hf = h; }
+      else { NII_SHARED.f7.prefetch(v); }
+    }
     if (!im) { for (const o of [ph, (h + 1) % 16, (h + 15) % 16]) { if (o == null) continue; const e = entry(set, o, false); if (e && e.ok) { im = e.im; hf = o; LRU.delete(set + '/' + o); LRU.set(set + '/' + o, e); break; } } }
     if (!im) { stats.fallback++; return false; }
     if (LRU.size < CAP * 0.6) { ready(set, (h + 1) % 16); ready(set, (h + 15) % 16); } // neighbours, for curves (only while there is room)
