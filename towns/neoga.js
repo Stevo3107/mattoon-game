@@ -1400,7 +1400,7 @@ function carModal(q) { const v = q.v, c = q.c, live = c.veh.some(isLoco), i = c.
   const canL = left === 'tail' ? i > 0 : i < n - 1, canR = left === 'tail' ? i < n - 1 : i > 0;
   const locoNote = isLoco(v) ? (mine ? '<b>This is your engine.</b>' : 'Tap Make this my engine to run this unit.') : '';
   showModal(`<h2>${roadOf(v)} ${v.num}</h2>${wbCard(v)}<p style="font-size:13px">${locoNote || (v.type === 'caboose' || isLoco(v) ? '' : (SH.liveLoadLine(v, E.time) || (v.loaded ? 'Load' : 'Empty')) + ' · ')}${(!isLoco(v) && v.type !== 'caboose') ? (v.dest === 'IC-INT' ? '<b>Ready for ICG</b>: take it to Mattoon.' : v.dest === 'NW-INT' ? '<b>Ready for N&amp;W</b>: leave it on the N&amp;W Interchange.' : v.dest === 'PC-INT' ? '<b>Ready for PC</b>: take it to Effingham.' : v.dest === 'RA' || v.idle ? '<b>Hold</b>: company empty, leave it on the run-around.' : 'Tag: ' + esc(carTag(v).code)) : ''}${v.work && !isLoco(v) ? (v.work.until ? ` · spotted, done about ${clock(v.work.until)}` : ' · at the spot') : ''}${SH.hireLine && SH.hireLine(v, winterNow()) ? ' · ' + SH.hireLine(v, winterNow()) : ''}</p>${SH.maint ? SH.maint.cardHtml(v, 'neoga') : ''}
-  <div class="btns">${isLoco(v) && !mine ? '<button data-a="makeEngine">Make this my engine</button>' : ''}${(SH.mu && SH.mu.engineChoices(v, myEngineId(), (liveCut() && liveCut().veh) || [])) || ''}${mine ? '<button data-a="giveUpEngine">Give up engine</button>' : ''}${canL ? '<button data-a="uncL">Uncouple ◀ side</button>' : ''}${canR ? '<button data-a="uncR">Uncouple ▶ side</button>' : ''}${!live && !isLoco(v) ? '<button data-a="apCar">Run engine here</button>' : ''}<button data-a="close" class="alt">Back</button></div>`);
+  <div class="btns">${isLoco(v) && !mine ? '<button data-a="makeEngine">Make this my engine</button>' : ''}${(SH.mu && SH.mu.engineChoices(v, myEngineId(), (liveCut() && liveCut().veh) || [])) || ''}${mine ? '<button data-a="giveUpEngine">Give up engine</button>' : ''}${canL ? '<button data-a="uncL">Uncouple ◀ side</button>' : ''}${canR ? '<button data-a="uncR">Uncouple ▶ side</button>' : ''}${!live && !isLoco(v) ? '<button data-a="apCar">Couple</button>' : ''}${(SH.kick && SH.kick.hbButton) ? SH.kick.hbButton(v) : ''}<button data-a="close" class="alt">Back</button></div>`);
   carModal.q = q; }
 let UNC_ON = false; // Nov 3: the UN-COUPLE button works as in Mattoon: press it, tap a car, the cut is made on the engine side of that car (it and the cars beyond it stay)
 function setUncouple(on) { UNC_ON = on; const b = $('uncBtn'); if (b) { b.classList.toggle('on', on); b.setAttribute('aria-pressed', on); } if (on) toast('Uncouple: tap the car to cut off (it and the cars beyond it stay).'); }
@@ -1461,7 +1461,8 @@ function build() {
           other: v, myVehs: mine && mine.veh, otherVehs: other && other.veh,
           myEnds: endsOf(mine), otherEnds: endsOf(other),
           toast, save, hideModal, showModal, myEngine: myEngineId(),
-          join: () => { if (!mine || !other || mine === other) return false; couple(mine, other, coupleSgn(mine, other)); return true; }
+          join: () => { if (!mine || !other || mine === other) return false; couple(mine, other, coupleSgn(mine, other)); return true; },
+          approach: () => { const q = carModal.q; if (q && q.pm) apTo(q.pm.t, q.pm.d); } // mw186: drive over and couple, like the car's Couple
         };
         if (a === 'muEng') SH.mu.tryCardMu(ui);
         else SH.mu.tryCardCouple(ui);
