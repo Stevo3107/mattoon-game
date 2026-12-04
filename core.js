@@ -227,6 +227,29 @@ window.NII_SHARED = (() => {
     if (v.loaded) return { c: 'Freight', t: Math.round((v.wt || 0) - (v.tare != null ? v.tare : 0)) };
     return null;
   }
+  // mw59ef179: grain elevator hours (per-town data). 15% of cars are delayed; roll from the same seeded rng as the base hours, never Math.random.
+  const ELEV_DELAY = {
+    GRAIN: { chance: 0.15, extra: [15 / 60, 45 / 60] },
+    'EF GRAIN': { chance: 0.15, extra: [30 / 60, 90 / 60] }
+  };
+  function jobHours(opts) {
+    opts = opts || {};
+    const r = opts.rand;
+    const [a, b] = opts.range || [2, 3];
+    let hours = a + (b - a) * (r ? r() : 0);
+    let delayed = false, extra = 0;
+    const cfg = ELEV_DELAY[opts.dest];
+    if (cfg && r && r() < cfg.chance) {
+      delayed = true;
+      extra = cfg.extra[0] + (cfg.extra[1] - cfg.extra[0]) * r();
+      hours += extra;
+    }
+    if (opts.car && delayed) opts.car._elevDelay = true;
+    return { hours: hours, delayed: delayed, extra: extra };
+  }
+  function elevDelayNote(v) {
+    return (v && ((v.work && v.work.elevDelay) || v._elevDelay)) ? ' (elevator delay)' : '';
+  }
   function workKind(v) {
     const w = v && v.work;
     if (w && w.what) return w.what;
@@ -3619,7 +3642,7 @@ window.NII_SHARED = (() => {
     capMph: mtCapMph, departBlock: mtDepartBlock, tagNote: mtTagNote, drawPill: mtDrawPill, cardHtml: mtCardHtml, act: mtAct,
     bill: mtBill, netTable: mtNetTable, ledgerKey: mtKey
   };
-  return { kick: KICK_API, shop: SHOP_API, maint: MAINT_API, f7: F7_API, mu: MU_API, seeThrough: SEE_THROUGH_API, ART_L, carLen, syncCarLen, tagShow, tagColors, CUST, repairRoute, ROUTE_DIRECT, ROAD_ROUTE, normRoad, TOWN_IX, setPlacePicker, ownerRoad, farRoadOf, routeMain, routeAlt, pickRoute, routeRelease, nwPickup, nwMsg, NW_REP_CUT, NW_WRONG_FEE, numSeries, seriesOf, seriesKind, inSeries, seriesBlocks, healNumSeries, firstFreeNum, collectVehs, carRoad, usedNums, freeNum, PS1, NG, ngRng, ngRelease, ngRoll, ngAway, CABOOSE_RULE, cabOK, CABOOSE_TOAST, hopperArt, BLUE_FLAG, SPOT_REP, HOUSE_DOOR_FLAGS, blueFlags, wbCard, wbStamp, STOP_DEC, AP_MOVES, AP, PLAN, apVdes, apAccel, PICK, standHitR, audioOn, sfx, SUBDIVS, drawTags, tagLoad, liveLoad, liveLoadLine, workFrac, workKind, ECON, STORAGE_DAY, PHY, FUEL_CAP, TRUCK_GAL, TRUCK_COST, isLease, switchFee, hireRate, hireSpecOf, hireLine, demurrage, crewFuel, driveStep, consume, fuelGph, RESTART_HTML, VIEW_CARS, LPG_ART, GON_ART, PS2_ART, CF_ART, CF_GRAIN_ART, PS2K_GRAIN_ART, PS2K_GRAIN_SHARE, beamFree, LIME_ART, CF_GRAIN_SHARE, OWNER_VIA, ownerVia, biasVia, isNii, isCaboose, isLocoUnit, isRevenueFreight, cabooseMarks, cabooseTag, CABOOSE_TAG, markCaboose, healNonRevenue, openVias, openTowns, viaToDest, destToVia, townOfCustomer, townOfIx, haulMiles, HAUL_MILES, freightPay, roadToVia, pickNiiOutbound, flipVia, emptyNiiDest, parkNiiEmpty, migrateNiiEmpties, stampRelease, niiGoAway, niiKind, niiKindFits, NII_REQ_CUST, niiEligibleCustomers, niiPickOutLoad, isIdleNiiEmpty, collectIdleNii, assignNiiRequest, runNiiRequests, isPropaneDest, isIfsDest, isLpgTank, isOtherTank, carDestOk, pickViewCar, isScrapDest, isGon, isGlassDest, isGrainDest, isPs2, isCf, isCf2, cfGrainOk, GLASS_MOVES, pickGlassMove, pickGrainCar, SAND_ART, ACF_2BAY_ART, SODA_OUTSTANDING_CAP, isSodaAshCar, sodaOutstandingCount, LIME_OUTSTANDING_CAP, isLimeCar, limeOutstandingCount, BURGESS_LUMBER, BURGESS_MATERIALS, BURGESS_SHIPPER_GAP, pickBurgessMove, stencilOf, stencilTareT, stencilCapT, applyStencil, clampLoadToStencil, GLASS_SHIPPERS, SODA_GREEN_RIVER, SODA_SP, SODA_OTHER, BOTTLE_CONSIGNEES, pickGlassShipper, pickBottleConsignee, EF_WEEK, efWeekPlan, efSeason, BEAM, beamFleet, blockTogether, isBeamArt, isBeamMeta, scrapKindOf, scrapLoadOf, scrapOverlayKey, withScrapLoad, prefetchScrapLoads, armScrapGon, prepareScrapGons, efRoll, EF };
+  return { kick: KICK_API, shop: SHOP_API, maint: MAINT_API, f7: F7_API, mu: MU_API, seeThrough: SEE_THROUGH_API, ART_L, carLen, syncCarLen, tagShow, tagColors, CUST, repairRoute, ROUTE_DIRECT, ROAD_ROUTE, normRoad, TOWN_IX, setPlacePicker, ownerRoad, farRoadOf, routeMain, routeAlt, pickRoute, routeRelease, nwPickup, nwMsg, NW_REP_CUT, NW_WRONG_FEE, numSeries, seriesOf, seriesKind, inSeries, seriesBlocks, healNumSeries, firstFreeNum, collectVehs, carRoad, usedNums, freeNum, PS1, NG, ngRng, ngRelease, ngRoll, ngAway, CABOOSE_RULE, cabOK, CABOOSE_TOAST, hopperArt, BLUE_FLAG, SPOT_REP, HOUSE_DOOR_FLAGS, blueFlags, wbCard, wbStamp, STOP_DEC, AP_MOVES, AP, PLAN, apVdes, apAccel, PICK, standHitR, audioOn, sfx, SUBDIVS, drawTags, tagLoad, liveLoad, liveLoadLine, workFrac, workKind, ECON, STORAGE_DAY, PHY, FUEL_CAP, TRUCK_GAL, TRUCK_COST, isLease, switchFee, hireRate, hireSpecOf, hireLine, demurrage, crewFuel, driveStep, consume, fuelGph, RESTART_HTML, VIEW_CARS, LPG_ART, GON_ART, PS2_ART, CF_ART, CF_GRAIN_ART, PS2K_GRAIN_ART, PS2K_GRAIN_SHARE, beamFree, LIME_ART, CF_GRAIN_SHARE, OWNER_VIA, ownerVia, biasVia, isNii, isCaboose, isLocoUnit, isRevenueFreight, cabooseMarks, cabooseTag, CABOOSE_TAG, markCaboose, healNonRevenue, openVias, openTowns, viaToDest, destToVia, townOfCustomer, townOfIx, haulMiles, HAUL_MILES, freightPay, roadToVia, pickNiiOutbound, flipVia, emptyNiiDest, parkNiiEmpty, migrateNiiEmpties, stampRelease, niiGoAway, niiKind, niiKindFits, NII_REQ_CUST, niiEligibleCustomers, niiPickOutLoad, isIdleNiiEmpty, collectIdleNii, assignNiiRequest, runNiiRequests, isPropaneDest, isIfsDest, isLpgTank, isOtherTank, carDestOk, pickViewCar, isScrapDest, isGon, isGlassDest, isGrainDest, jobHours, elevDelayNote, ELEV_DELAY, isPs2, isCf, isCf2, cfGrainOk, GLASS_MOVES, pickGlassMove, pickGrainCar, SAND_ART, ACF_2BAY_ART, SODA_OUTSTANDING_CAP, isSodaAshCar, sodaOutstandingCount, LIME_OUTSTANDING_CAP, isLimeCar, limeOutstandingCount, BURGESS_LUMBER, BURGESS_MATERIALS, BURGESS_SHIPPER_GAP, pickBurgessMove, stencilOf, stencilTareT, stencilCapT, applyStencil, clampLoadToStencil, GLASS_SHIPPERS, SODA_GREEN_RIVER, SODA_SP, SODA_OTHER, BOTTLE_CONSIGNEES, pickGlassShipper, pickBottleConsignee, EF_WEEK, efWeekPlan, efSeason, BEAM, beamFleet, blockTogether, isBeamArt, isBeamMeta, scrapKindOf, scrapLoadOf, scrapOverlayKey, withScrapLoad, prefetchScrapLoads, armScrapGon, prepareScrapGons, efRoll, EF };
 })();
 
 // Nov 25: finance ledger lives in src/ledger.js (NII_LEDGER). Hang it on NII_SHARED when the file has already loaded.
@@ -11144,7 +11167,7 @@ const monthOf = day => new Date(START_DATE + (day - 1) * 864e5).getUTCMonth(); /
 const dateOf = day => new Date(START_DATE + (day - 1) * 864e5).toLocaleDateString('en-US', { timeZone: 'UTC', month: 'short', day: 'numeric', year: 'numeric' });
 function season(day) { const m = monthOf(day), dd = new Date(START_DATE + (day - 1) * 864e5).getUTCDate();
   if ((m === 8 && dd >= 15) || m === 9 || m === 10) return 'harvest'; if (m >= 2 && m <= 4) return 'spring'; if (m >= 5 && m <= 8) return 'summer'; return 'winter'; }
-const cicDay = day => [0, 2, 4].includes((day - 1) % 7); // the box plant is switched Mon / Wed / Fri only
+const cicDay = day => true; // mw59ef179: the box plant is switched any day of the week (same as other customers)
 // ---- what each customer gets and ships: tons per car drawn from a range, then capped by the car's load limit
 const FREIGHT = {
   houseIn: [['Appliances', 15, 25], ['Furniture', 15, 25], ['Groceries', 30, 42], ['Canned goods', 30, 42], ['Paper goods', 30, 42], ['Beer', 40, 50], ['Soft drinks', 40, 50],
@@ -11165,7 +11188,7 @@ const FREIGHT = {
 const tons = (lo, hi, cap, r) => Math.min(cap, lo + Math.floor(r * (hi - lo + 1)));
 const pickLoad = (list, cap, r) => { const [c, lo, hi] = list[Math.floor(r() * list.length)]; return { c, t: tons(lo, hi, cap, r()) }; };
 // ---- hours a customer takes to work a spotted car (unload or load); the car isn't released (tagged IC-INT) until it's done
-const WORK_H = { 'IFS NH3': [4, 6], 'IFS UAN': [3, 4], HOUSE: [2, 3], CIC: [2, 2], 'IFS DOCK': [2, 3], GRAIN: [0.75, 0.75] };
+const WORK_H = { 'IFS NH3': [4, 6], 'IFS UAN': [3, 4], HOUSE: [2, 3], CIC: [2, 2], 'IFS DOCK': [2, 3], GRAIN: [0.5, 0.5] }; // mw59ef179: Prairie Grain 30 min/car
 const IC_NUMS = ['204517', '204533', '204588', '204612', '204541', '204559', '204566', '204574', '204591', '204605', '204627', '204639', '204650', '204668', '204673', '204686']; // keep in step with art-build-ic.js
 const TANK_ART = [['tank_gatx', 'GATX', '8561'], ['tank_acfx', 'ACFX', '92838'], ['tank_utlx', 'UTLX', '96437']]; // one painted car each; never the LPG cars
 const LPG_ART = [['tank_natx_32136', 'NATX', '32136'], ['tank_natx_32022', 'NATX', '32022'], ['tank_sunx_74300', 'SUNX', '74300']]; // Nov 10: propane only
@@ -11274,12 +11297,17 @@ const ICI_N = 2 * DX8 + ICS8 + 20; // IC Inbound's north end: clear of switch IN
 const ICI_ROOM = 780; // feet of IC Inbound IC fills (the track is a little longer; the rest waits for the next set-out)
 // a week's traffic, by customer: [{ dow (0 = Mon), kind, dest, load }]; deterministic per week number and season
 function weekPlan(week) {
-  const day0 = week * 7 + 1, r = seeded((7919 * (week + 1)) ^ NII.gameSeed(day0)), sea = season(day0 + 3), out = [], rnd = (a, b) => a + Math.floor(r() * (b - a + 1)), wd = () => rnd(0, 6); // Nov 1: every customer but CIC works any day of the week
+  const day0 = week * 7 + 1, r = seeded((7919 * (week + 1)) ^ NII.gameSeed(day0)), sea = season(day0 + 3), out = [], rnd = (a, b) => a + Math.floor(r() * (b - a + 1)), wd = () => rnd(0, 6); // Nov 1 / mw59ef179: every customer, including CIC, works any day of the week
   // freight house: 3-4 boxcars a week (two can come the same day); mostly inbound loads, now and then an empty to load outbound
   for (let i = rnd(3, 4); i-- > 0;) { const outb = r() < 0.2, b40 = r() < B40_ODDS, cap = b40 ? 45 : 50; out.push({ dow: wd(), kind: b40 ? 'box40' : 'box', dest: 'HOUSE', load: outb ? null : pickLoad(FREIGHT.houseIn, cap, r), out: outb ? pickLoad(FREIGHT.houseOut, cap, r) : null }); }
-  // box plant: 4-6 boxcars of paper rolls a week (held until Mon / Wed / Fri)
-  for (let i = rnd(4, 6); i-- > 0;) out.push({ dow: rnd(0, 5), kind: 'box', dest: 'CIC', load: pickLoad(FREIGHT.cic, 50, r) });
-  { const q = r(), o = pickLoad(FREIGHT.cicOut, 50, r), dw = rnd(0, 5); if (q < 0.25) out.push({ dow: dw, kind: 'box', dest: 'CIC', load: null, out: o }); } // rare: about one empty a month comes from IC to ship boxes
+  // box plant: 4-6 boxcars of paper rolls a week, spread one per day (steady daily flow; weekly volume unchanged)
+  { const nCic = rnd(4, 6), days = [0, 1, 2, 3, 4, 5, 6];
+    for (let i = days.length - 1; i > 0; i--) { const j = Math.floor(r() * (i + 1)), tmp = days[i]; days[i] = days[j]; days[j] = tmp; }
+    for (let i = 0; i < nCic; i++) out.push({ dow: days[i], kind: 'box', dest: 'CIC', load: pickLoad(FREIGHT.cic, 50, r) });
+    { const q = r(), o = pickLoad(FREIGHT.cicOut, 50, r); if (q < 0.25) {
+      const free = days.slice(nCic);
+      out.push({ dow: free.length ? free[0] : days[0], kind: 'box', dest: 'CIC', load: null, out: o });
+    } } } // rare: about one empty a month comes from IC to ship boxes
   // farm supply: inbound only, seasonal. Small tanks of anhydrous (NH3) or UAN; the odd boxcar of bagged goods.
   // Nov 10: LPG whale-bellies never appear here (propane is Crossroads Propane in Effingham only).
   const ifsN = { spring: rnd(4, 6), harvest: rnd(2, 4), summer: rnd(0, 1), winter: r() < 0.3 ? 1 : 0 }[sea];
@@ -11975,9 +12003,9 @@ function cicPick() { const cars = Object.values(state.veh).filter(v => TYPES[v.t
   const used = cars.filter(v => carWhere(v).spot('CIC') || (v.work && v.dest === 'CIC')).length;
   const wait = cars.filter(v => v.dest === 'CIC' && !v.work && !carWhere(v).spot('CIC')).sort((a, b) => { const A = cicAge(a), B = cicAge(b); return A[0] - B[0] || A[1] - B[1]; });
   return new Set(wait.slice(0, Math.max(0, n - used)).map(v => v.id)); }
-// Nov 24 (mw59ef137, Stephen): CIC cars stay HOLD unless it's their switch day. At 6:00 AM on Mon / Wed / Fri CIC releases its oldest
-// waiting cars, one per door spot free at that moment (cicPick); that is all it asks for that day. Every other CIC car stays HOLD (storage
-// on CIC, never car hire on us alone) until the next switch day. A hot switch the player takes can release CIC cars on any day (state.cicHot).
+// Nov 24 (mw59ef137) / mw59ef179 (Stephen): CIC is switched any day. At 6:00 AM each day CIC releases its oldest
+// waiting cars, one per door spot free at that moment (cicPick). Extra cars beyond the two doors stay HOLD (storage
+// on CIC, never car hire on us alone) until a door is free. A hot switch the player takes can also release CIC cars (state.cicHot).
 const CIC_REL_H = 6;
 function cicRelease() { const d = dayNo(), r = state.cicRel; if (cicDay(d) && state.time >= (d - 1) * 86400 + CIC_REL_H * 3600 && !(r && r.day === d)) state.cicRel = { day: d, ids: [...cicPick()] };
   const ids = new Set(), R = state.cicRel; if (R && R.day === d && cicDay(d)) R.ids.forEach(i => ids.add(i)); const h = state.cicHot; if (h && state.time <= h.until) h.ids.forEach(i => ids.add(i)); else if (h) delete state.cicHot; return ids; }
@@ -12193,8 +12221,8 @@ function paySpotOnLeave(K) { // Dec 2 (mw59ef152, Stephen): +2 per car spotted, 
 // rep watch: released cars pulled in time (+1) or left past the free time (railroad pays demurrage, -3); cars left on someone else's spot (-2)
 const SPOT_KEYS = () => [...Object.keys(SPOTS), 'HOUSE'];
 const atKey = (v, k) => k === 'HOUSE' ? carWhere(v).house : carWhere(v).spot(k);
-// when our free time on a released car starts: right away, except at CIC, which we can only switch Mon / Wed / Fri,
-// so there the clock starts on the morning of the next switch day after the release
+// when our free time on a released car starts: right away (mw59ef179: CIC is switched any day, same as the others)
+//
 // Nov 2 (Stephen): the railroad pays only once it skips a switch: the customer's next switch day after the release ends with the car still there
 const swDay = (k, d) => k === 'CIC' ? cicDay(d) : true;
 function relStart(v) { let d = Math.floor(v.relT / 86400) + 2; while (!swDay(v.relK, d)) d++; return d * 86400; }
@@ -12234,7 +12262,7 @@ const DEST = {
   'PC-INT': { sub: 'EFF', name: 'To the Penn Central: take it to the PC Interchange at Effingham' },
   HOLD: { sub: 'MAT', name: 'No orders yet: hold it in the Mattoon yard' },
   CIC: { sub: 'MAT', name: 'Central Illinois Corrugated (box plant): spot inside the plant' },
-  'CIC HOLD': { sub: 'MAT', name: 'Central Illinois Corrugated: on hold until its next switch day (Mon / Wed / Fri at 6 AM CIC releases its oldest cars, one per free door spot)' },
+  'CIC HOLD': { sub: 'MAT', name: 'Central Illinois Corrugated: on hold until a door is free (each morning at 6 AM CIC releases its oldest cars, one per free door spot)' },
   'IFS NH3': { sub: 'MAT', name: 'Illini Farm Supply: anhydrous ammonia (NH3) spot' },
   'IFS UAN': { sub: 'MAT', name: 'Illini Farm Supply: UAN spot' },
   'IFS DOCK': { sub: 'MAT', name: 'Illini Farm Supply: boxcar dock (ramp)' },
@@ -12257,14 +12285,11 @@ function carTag(v) { const tagSty = c => (NII_SHARED.tagColors && NII_SHARED.tag
   if (!d && /^(EF|NG) /.test(code)) { const ef = code[0] === 'E', s2 = SUBDIVS[ef ? 'EFF' : 'NEO'] || SUBDIVS.MAT; return { code, load: loadLine(v), sub: ef ? 'EFF' : 'NEO', subName: s2.name, color: sty.color, ink: sty.ink, name: `${(NII_SHARED.CUST[code] && NII_SHARED.CUST[code][1]) || (ef ? 'Effingham' : 'Neoga') + ' customer'} (${ef ? 'Effingham' : 'Neoga'}): ${v.efHold ? 'held here, the Effingham yard was full; take it south' : 'goes south'}` }; } /* Nov 16: cars for other towns' customers (Effingham overflow held here) */
   if (!d || !sd) return null; /* Nov 16 fix: a car for another town's customer has no Mattoon tag (it froze the picture) */ return { code, load: loadLine(v), sub: d.sub, subName: sd.name, color: sty.color, ink: sty.ink, name: d.name }; }
 // ---- customers working spotted cars: unloading (inbound loads pay their freight when done) or loading; released to IC when done
-function workHours(v) { const [a, b] = WORK_H[v.dest] || [2, 3], r = seeded(state.icSeq * 131 + (+v.num || 7) + Math.round(state.time)); return a + (b - a) * r(); }
-const CIC_HOLD_ODDS = 0.15; // now and then the box plant keeps one of the pair until the next switch day
-function nextCicMorning() { let d = dayNo() + 1; while (!cicDay(d)) d++; return (d - 1) * 86400 + 8 * 3600; }
-function startWork(v) { if (v.work) return; { const fee = switchFee(v); book('earn', fee); IND(v.dest, 'in'); IND(v.dest, 'inc', fee); toast(`Switching fee: $${fee} for ${roadOf(v)} ${v.num}`, 'good'); } if (v.spotT == null) v.spotT = state.time; const h = workHours(v); v.work = { from: state.time, until: state.time + h * 3600, what: v.dest === 'GRAIN' ? 'loading' : v.out ? 'loading' : 'unloading', hrs: h };
+function workHours(v) { const range = WORK_H[v.dest] || [2, 3], r = seeded(state.icSeq * 131 + (+v.num || 7) + Math.round(state.time)); if (NII_SHARED && NII_SHARED.jobHours) { const rec = NII_SHARED.jobHours({ dest: v.dest, range: range, rand: r, car: v }); return rec.hours; } return range[0] + (range[1] - range[0]) * r(); }
+function startWork(v) { if (v.work) return; { const fee = switchFee(v); book('earn', fee); IND(v.dest, 'in'); IND(v.dest, 'inc', fee); toast(`Switching fee: $${fee} for ${roadOf(v)} ${v.num}`, 'good'); } if (v.spotT == null) v.spotT = state.time; const h = workHours(v); v.work = { from: state.time, until: state.time + h * 3600, what: v.dest === 'GRAIN' ? 'loading' : v.out ? 'loading' : 'unloading', hrs: h, elevDelay: !!v._elevDelay }; if (v._elevDelay) delete v._elevDelay;
   { const T = TYPES[v.type] || {}, cap = (v.cap != null ? Math.floor(v.cap) : T.cap); if (v.work.what === 'loading') { if (v.dest === 'GRAIN') { const r = seeded(+v.num + state.icSeq * 17 + Math.round(v.work.until)); v.work.target = pickLoad(v.beam ? FREIGHT.grain.filter(x => x[0] === 'Corn') : FREIGHT.grain, cap, r); } else if (v.out) v.work.target = { c: v.out.c, t: Math.min(cap, v.out.t) }; } else { const l0 = carLoad(v); if (l0) v.work.fromLoad = { c: l0.c, t: l0.t }; } }
-  if (v.dest === 'CIC' && Object.values(state.veh).some(o => o !== v && o.work && o.dest === 'CIC' && !o.work.hold) && seeded(+v.num * 3 + Math.round(state.time))() < CIC_HOLD_ODDS) {
-    v.work.until = nextCicMorning(); v.work.hold = true; toast(`CIC is keeping ${roadOf(v)} ${v.num} until the next switch day.`); } }
-const workLine = v => `${v.dest === 'GRAIN' ? 'Prairie Grain is loading it' : v.dest === 'HOUSE' ? `The freight agent is ${v.work.what} it` : `The customer is ${v.work.what} it`} (${loadLine(v)}, done about ${clockStr(v.work.until)})`;
+}
+const workLine = v => `${v.dest === 'GRAIN' ? 'Prairie Grain is loading it' + ((NII_SHARED.elevDelayNote && NII_SHARED.elevDelayNote(v)) || '') : v.dest === 'HOUSE' ? `The freight agent is ${v.work.what} it` : `The customer is ${v.work.what} it`} (${loadLine(v)}, done about ${clockStr(v.work.until)})`;
 const clockStr = t => { const h = Math.floor(t % 86400 / 3600), m = Math.floor(t / 60) % 60; return `${((h + 11) % 12) + 1}:${String(m).padStart(2, '0')} ${h < 12 ? 'AM' : 'PM'}`; };
 function doneWork(v) { // finish one car: returns a summary line
   const name = `${roadOf(v)} ${v.num}`, T = TYPES[v.type], l = carLoad(v); let pay = 0, what;
@@ -12737,7 +12762,7 @@ const HELP = `<h2>NI&amp;I at Mattoon, IL (test yard)</h2>
 <li><b>Drive mode:</b> set the reverser to F or R, release the brake, and notch the throttle up. F runs short hood first.</li>
 <li><b>Tap mode:</b> tap the track (or a car) in the picture or on the Map and the engine goes there at yard speed. Tapping a car couples to it. The engine lines the switches itself (you'll see the stands flip) and makes any reversing move it needs, pulling the whole cut clear of the switch first. If a car is in the way it tells you which one. In Drive mode you throw every switch yourself.</li>
 <li><b>Yard limits and speed:</b> the white YARD LIMIT boards stand at each end of town (Mattoon and Neoga, same rule). Once the rear of your move passes one, your train must have a caboose in it, anywhere in the train (1970s rule). The front can go past freely, so you can shove or run around partway. A light engine (engines only, no cars) is exempt and can run past the boards. Break the rule and you're stopped and fined $100 and 5 rep. Track speed is 25 mph on the main and 10 mph on every other track.</li>
-<li><b>Blue flags:</b> when you've spotted cars at a customer and left, they put a blue flag on their track and work the cars behind it. It's usually down by their next switch window (CIC: Mon / Wed / Fri; the others daily), but now and then they leave it up: tap the building and Request removal (5-10 min). Running past a blue flag costs $250 and 20 rep.</li>
+<li><b>Blue flags:</b> when you've spotted cars at a customer and left, they put a blue flag on their track and work the cars behind it. It's usually down by their next switch window (daily, including CIC), but now and then they leave it up: tap the building and Request removal (5-10 min). Running past a blue flag costs $250 and 20 rep.</li>
 <li><b>Waybills:</b> every car has a waybill. Tap a car's tag (or any car in Drive mode) to read it; the menu's Waybills list shows where every car is going and which are ready for ICG.</li>
 <li><b>Coupling:</b> ease into a car under 4 mph. Faster costs you money and reputation.</li>
 <li><b>Uncoupling:</b> stop, then tap the &#9986; between two cars in the picture.</li>
