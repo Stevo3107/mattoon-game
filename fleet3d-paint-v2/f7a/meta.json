@@ -1,0 +1,57 @@
+{
+ "ppf": 10.1,
+ "regions": [
+  "body",
+  "nose",
+  "nose_front",
+  "roof",
+  "wing",
+  "stripe_a",
+  "stripe_b",
+  "stripe_c",
+  "handrails",
+  "step_rails",
+  "running",
+  "roof_grabs",
+  "logo_side",
+  "name_side",
+  "number_side",
+  "logo_nose",
+  "number_board"
+ ],
+ "slots": [
+  "logo_side",
+  "name_side",
+  "number_side",
+  "logo_nose",
+  "number_board"
+ ],
+ "elevations": {
+  "e20": {
+   "elev_deg": 20.0,
+   "canvas": [
+    568,
+    332
+   ],
+   "anchor_px": [
+    283.6,
+    231.0
+   ]
+  },
+  "e30": {
+   "elev_deg": 30.0,
+   "canvas": [
+    568,
+    407
+   ],
+   "anchor_px": [
+    283.6,
+    262.1
+   ]
+  }
+ },
+ "shade_norm_srgb": {
+  "e20": 0.8055523633956909,
+  "e30": 0.8049811720848083
+ }
+}

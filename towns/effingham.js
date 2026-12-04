@@ -635,8 +635,8 @@ const PCL = { at: [PC.x, -276], name: 'PC connection (locked)' }; // never throw
     // A real nominal #8 branch: R640 through the frog at ~78ft, not a
     // smoothed polynomial that silently changes it to a much longer turnout.
     // Opposing curves are separated by ≥60ft straight, and every joint is tangent.
-    function facilityShifted(id,start,dy,stationDx,name,tangentFirst=false) {
-      const alpha=Math.atan(1/8),sg=Math.sign(dy),theta=sg*alpha;
+    function facilityShifted(id,start,dy,stationDx,name,tangentFirst=false,turnoutNo=8) {
+      const alpha=Math.atan(1/turnoutNo),sg=Math.sign(dy),theta=sg*alpha;
       const straight=(Math.abs(dy)-2*Rmin*(1-Math.cos(alpha)))/Math.sin(alpha);
       if(straight<60)throw Error('Facility reverse curves require at least 60ft tangent');
       function arc(a,h0,h1) {
@@ -654,7 +654,7 @@ const PCL = { at: [PC.x, -276], name: 'PC connection (locked)' }; // never throw
       const target=[start[0]+stationDx,start[1]+dy],gap=target[0]-p.at(-1)[0];
       if(gap<-1e-6)throw Error('Nominal #8 / R640 needs more longitudinal spacing');
       if(gap>1e-6)p=cat(p,densify(p.at(-1),target,2.5));
-      track(id,p,'yard',name);specs[id]={kind:'#8 tangent R640 arcs + intervening straight + landing tangent',radiusLowerBoundFt:Rmin,nominalTurnoutNumber:8,turnoutAngleDeg:alpha*180/Math.PI,interveningStraightFt:straight,landingStraightFt:Math.max(0,extra),extraTangentLocation:tangentFirst?'before profile':'after profile',endpointHeadingDeg:0};return p;
+      track(id,p,'yard',name);specs[id]={kind:'#'+turnoutNo+' tangent R640 arcs + intervening straight + landing tangent',radiusLowerBoundFt:Rmin,nominalTurnoutNumber:turnoutNo,turnoutAngleDeg:alpha*180/Math.PI,interveningStraightFt:straight,landingStraightFt:Math.max(0,extra),extraTangentLocation:tangentFirst?'before profile':'after profile',endpointHeadingDeg:0};return p;
     }
     put('S_YW',mainW,['M4','b'],['M5','a'],['YLW','a'],-1,true,'Yard lead west');
     put('S_YE',mainE,['M6','a'],['M5','b'],['YLE','b'],1,true,'Yard lead east');
@@ -767,14 +767,15 @@ const PCL = { at: [PC.x, -276], name: 'PC connection (locked)' }; // never throw
     put('S_F1',sf1,['YLMIDW','b'],['YLF12','a'],['FEW','a'],1,false,'SW1 engine lead');
     // mw59ef172: Car Shop at Matt Mapper's east pocket. #8 right-hand on the Runner at (5780,-118), 131 ft east of SW3; points face east; two R640 curves at 7.125° (facilityShifted). Indoor dock to a bumper. Stand on the main (south) side.
     const shopDy = 38, shopStationDx = 457.69;
-    const shopShift = facilityShifted('CS', shopAtSw, shopDy, shopStationDx, 'Car Shop');
+    const shopShift = facilityShifted('CS', shopAtSw, shopDy, shopStationDx, 'Car Shop', false, 6); // mw59ef182 (Stephen: the lead did not line up with the indoor track): #6 lead, ~124 ft of dead-straight track into the door, tangent at the door, R640 arcs unchanged
     const shopDoor = shopShift.at(-1).slice();
+    const shopLand = (specs.CS && specs.CS.landingStraightFt) || 0, shopStraight = (specs.CS && specs.CS.interveningStraightFt) || 0;
     const shopBumper = [shopDoor[0] + 136.67, shopDoor[1]];
     track('CS', cat(shopShift, densify(shopDoor, shopBumper, 3)), 'yard', 'Car Shop');
-    specs.CS = {kind:'#8 tangent R640 arcs + intervening straight + landing tangent + indoor',start:shopAtSw.slice(),door:shopDoor.slice(),bumper:shopBumper.slice(),radiusLowerBoundFt:640,nominalTurnoutNumber:8,offsetFt:shopDy,stationDx:shopStationDx,indoorFt:136.67,spotsX:[6271.86,6338.86],endpointHeadingDeg:0};
+    specs.CS = {kind:'#6 tangent R640 arcs + intervening straight + landing tangent + indoor',start:shopAtSw.slice(),door:shopDoor.slice(),bumper:shopBumper.slice(),radiusLowerBoundFt:640,nominalTurnoutNumber:6,landingStraightFt:shopLand,interveningStraightFt:shopStraight,offsetFt:shopDy,stationDx:shopStationDx,indoorFt:136.67,spotsX:[6271.86,6338.86],endpointHeadingDeg:0};
     ENDS.CSb = 'bumper';
     put('S_FCS',shopAtSw,['YLMIDE','b'],['YLCS','a'],['CS','a'],1,false,'Car shop');
-    globalThis.EF_SHOP_LAYOUT = {switchId:'S_FCS',switchAt:shopAtSw.slice(),trackId:'CS',runnerSeg:'YLCS',door:shopDoor.slice(),bumper:shopBumper,clY:shopDoor[1],indoorFt:136.67,offsetFt:shopDy,stationDx:shopStationDx,radiusFt:640,lenFt:Math.round(T.CS.len),spots:[{x:6271.86,y:-80},{x:6338.86,y:-80}],building:{placeholder:false,artHook:'shop-building',art:{back:'shop-building-back',front:'shop-building-front'},bldImg:{ox:0,railY:187,pxPerFt:5.05,imageLeftWorldX:6225.69,imageRightWorldX:6411.83,roofFadeY:-114,runnerFadePadFt:50},seeThrough:true,seeThroughTracks:['CS'],seeThroughSwitch:'S_FCS',seeThroughOpacity:0.18,x:6237.69,y:-98,w:6383.63-6237.69,d:36,h:24,door:{x:6237.69,y:-80,w:16,h:18.5,face:'west'},annex:{x:6383.63,y:-92,w:24,d:24,h:20},label:'Car shop'},clearanceNote:'East pocket: points at (5780,-118), 131 ft east of SW3; CL 38 ft south of the Runner, 80 ft north of the ICG main; door outer face (6237.69,-80); bumper face (6374.36,-80); shell x 6237.69..6383.63 y -98..-62; annex to 6407.63 y -92..-68; switch stand south (main side).'};
+    globalThis.EF_SHOP_LAYOUT = {turnoutNo:6,landingFt:shopLand,switchId:'S_FCS',switchAt:shopAtSw.slice(),trackId:'CS',runnerSeg:'YLCS',door:shopDoor.slice(),bumper:shopBumper,clY:shopDoor[1],indoorFt:136.67,offsetFt:shopDy,stationDx:shopStationDx,radiusFt:640,lenFt:Math.round(T.CS.len),spots:[{x:6271.86,y:-80},{x:6338.86,y:-80}],building:{placeholder:false,artHook:'shop-building',art:{back:'shop-building-back',front:'shop-building-front'},bldImg:{ox:0,railY:187,pxPerFt:5.05,imageLeftWorldX:6225.69,imageRightWorldX:6411.83,roofFadeY:-114,runnerFadePadFt:50},seeThrough:true,seeThroughTracks:['CS'],seeThroughSwitch:'S_FCS',seeThroughOpacity:0.18,x:6237.69,y:-98,w:6383.63-6237.69,d:36,h:24,door:{x:6237.69,y:-80,w:16,h:18.5,face:'west'},annex:{x:6383.63,y:-92,w:24,d:24,h:20},label:'Car shop'},clearanceNote:'East pocket: points at (5780,-118), 131 ft east of SW3; CL 38 ft south of the Runner, 80 ft north of the ICG main; door outer face (6237.69,-80); bumper face (6374.36,-80); shell x 6237.69..6383.63 y -98..-62; annex to 6407.63 y -92..-68; switch stand south (main side).'};
 
     put('S_F2',sf2,['YLF12','b'],['YLF23','a'],['CBW','a'],1,false,'SW2 caboose west');
     put('S_F3',sf3,['YLMIDE','a'],['YLF23','b'],['CBE','b'],1,false,'SW3 caboose east');
@@ -1838,7 +1839,7 @@ const kindOf = v => v.coal ? 'coal' : ({ boxcar: 'box', boxcarIC: 'box', boxcar5
 const cutLen = c => c.veh.reduce((a, v) => a + vL(v), 0);
 function myEngineId() { try { return NII.env().myEngine || null; } catch (e) { return null; } }
 function setMyEngine(id) { try { const e = NII.env(); e.myEngine = id || null; NII.write(); } catch (e) { } }
-function locoLabel(v) { if (!v) return 'the engine'; return 'GP9 ' + v.num; }
+function locoLabel(v) { if (!v) return 'the engine'; return (SH && SH.locoLabel) ? SH.locoLabel(v) : 'engine ' + (v.num || ''); } // mw59ef182: shared label (was 'GP9 ' + num for every unit)
 function claimEngine(id) {
   const q = standingCars().find(o => o.v && o.v.id === id && isLoco(o.v)); if (!q) return false;
   const cur = myEngineId(), oldC = liveCut();
@@ -4198,14 +4199,53 @@ function addEFFacilityUprights(items) {
 // Actual game renderer: unmodified native industry PNG bytes, feet-based transforms.
 function drawEFIndustryFlat(r){
  const i=img(BA(r.asset+'@2x'));if(!ok(i))return false;
- const at=r.at||[r.x+r.w/2,r.y+r.d/2];g.save();g.translate(sx(at[0]),sy(at[1]));g.scale(cam.z,cam.z*K);g.rotate(r.rotation||0);if(r.flipY)g.scale(1,-1);
+ const at=r.at||[r.x+r.w/2,r.y+r.d/2];g.save();if(r.alpha!=null)g.globalAlpha=r.alpha;g.translate(sx(at[0]),sy(at[1])-(r.liftFt?hz(r.liftFt):0));g.scale(cam.z,cam.z*K);g.rotate(r.rotation||0);if(r.flipY)g.scale(1,-1);
  if(r.sourceCropWidthFt)g.drawImage(i,0,0,i.naturalWidth*r.sourceCropWidthFt/100,i.naturalHeight,-r.w/2,-r.d/2,r.w,r.d);
  else g.drawImage(i,-r.w/2,-r.d/2,r.w,r.d);g.restore();return true;
 }
 function drawEFIndustryGround(){const I=globalThis.EF_INDUSTRY_LAYOUT;if(!I)return;for(const r of I.roads)rectW(r.x,r.y,r.x+r.w,r.y+r.d,'#777875');for(const r of I.grounds)drawEFIndustryFlat(r);}
 function drawEFIndustryOverlays(){const I=globalThis.EF_INDUSTRY_LAYOUT;if(I)for(const r of I.overlays)drawEFIndustryFlat(r);}
-function drawEFIndustryRoofs(){const I=globalThis.EF_INDUSTRY_LAYOUT;if(I)for(const r of I.roof)drawEFIndustryFlat(r);}
-function addEFIndustryUprights(items){const I=globalThis.EF_INDUSTRY_LAYOUT;if(I)for(const r of I.uprights)items.push({y:r.at[1],f:()=>drawEFSprite([r.asset+'@2x'],r.at[0],r.at[1],r.w,r.h)});}
+function drawEFIndustryRoofs(){const I=globalThis.EF_INDUSTRY_LAYOUT;if(I)for(const r of I.roof){if(r.asset==='effingham-glass-warehouse-roof')continue;drawEFIndustryFlat(r);}} // mw59ef184: the old flat warehouse roof is replaced by Danny's upright roof layer
+// mw59ef184: Midstate upright layers (Danny; Stephen approved the art). The ground stays the flat glass-top-back; these pictures stand on their south edge and cover the old painted-in buildings. Layer data is EF_MIDSTATE_VIEW; drawing goes through NII_SHARED.oblique so other towns can reuse it.
+const EF_MIDSTATE_VIEW = globalThis.EF_MIDSTATE_VIEW = {
+  assetBase: 'art/handoff/midstate-oblique-2026-12/',
+  pxPerFt2x: 10.1,
+  fadeId: 'midstate-warehouse-roof',
+  opacity: 0.2,
+  occupy: { tracks: ['GW'], indoorFt: 181, rect: { x0: 12925, x1: 13106, y0: 544, y1: 560 }, pad: 2 },
+  layers: [
+    { file: 'glass-obl-batch-house', worldX0: 12730, baselineWorldY: 440, baselineRow2x: 899, sizeFt: [114, 90], sortY: 440 },
+    { file: 'glass-obl-furnace-stacks', worldX0: 12841, baselineWorldY: 454, baselineRow2x: 1868, sizeFt: [131, 186.04], sortY: 454 },
+    { file: 'glass-obl-lehr', worldX0: 12968, baselineWorldY: 454, baselineRow2x: 636, sizeFt: [60, 63.96], sortY: 454.1 },
+    { file: 'glass-obl-silos-elevators', worldX0: 12732, baselineWorldY: 482, baselineRow2x: 1162, sizeFt: [110, 116.04], sortY: 482 },
+    { file: 'glass-obl-office', worldX0: 13116, baselineWorldY: 508, baselineRow2x: 414, sizeFt: [40, 41.98], sortY: 508 },
+    { file: 'glass-obl-warehouse-back', worldX0: 12924, baselineWorldY: 567, baselineRow2x: 899, sizeFt: [187, 90], sortY: 551.4 },
+    { file: 'glass-obl-warehouse-front', worldX0: 12923, baselineWorldY: 567, baselineRow2x: 323, sizeFt: [189, 32.97], sortY: 567 },
+    { file: 'glass-obl-warehouse-roof', worldX0: 12923, baselineWorldY: 567, baselineRow2x: 909, sizeFt: [189, 90.99], sortY: 568, fade: 'roof' }
+  ]
+};
+const EF_GLASS_VIEW = globalThis.EF_GLASS_VIEW = { asset: 'effingham-glass-warehouse-roof' }; // old flat roof, not drawn
+// mw59ef185: Danny's NI&I car shop upright layers (Stephen approved the art). Placement uses each file's worldX0/baselineWorldY, not the old imageLeftWorldX 6225.69. Uprights share baselineWorldY -62, so sortY is explicit. Floor is a flat overlay like glass-boxcar-floor (squash y by K=0.6) drawn after the rails. Front and roof fade to ~0.18 only while the player's own engine or cut is near the shop entrance, fouling S_FCS toward the shop, or inside — parked units do not fade the wall (Stephen, 12:54 PM Dec 4). Midstate keeps its occupy rule.
+const EF_SHOP_VIEW = globalThis.EF_SHOP_VIEW = {
+  assetBase: 'art/handoff/carshop-oblique-2026-12/',
+  pxPerFt2x: 10.1,
+  fadeId: 'carshop-obl',
+  fadeWhen: 'playerEntrance',
+  opacity: 0.18,
+  occupy: { tracks: ['CS'], indoorFt: 136.67, switchId: 'S_FCS', doorPadFt: 55 },
+  layers: [
+    { file: 'shop-obl-floor', kind: 'groundOverlay', worldX0: 6237.69, worldX1: 6374.36, worldYNorth: -97.33, worldYSouth: -62.67, sizeFt: [136.67, 34.66], px2x: [1380, 350] },
+    { file: 'shop-obl-back', worldX0: 6236, baselineWorldY: -62, baselineRow2x: 495, sizeFt: [174, 50.99], sortY: -80.6 },
+    { file: 'shop-obl-front', worldX0: 6236, baselineWorldY: -62, baselineRow2x: 263, sizeFt: [150, 27.03], sortY: -61.5, fade: 'front' },
+    { file: 'shop-obl-roof', worldX0: 6236, baselineWorldY: -62, baselineRow2x: 515, sizeFt: [150, 51.98], sortY: -60.5, fade: 'roof' }
+  ]
+};
+function efAllVehPoints() { const out = []; try { for (const cc of S.cuts) for (const q of vehPos(cc)) { for (const e of [q.p0, q.p1, q.pm]) { if (!e || !T[e.t]) continue; const p = ptAt(e.t, e.d); if (p) out.push([p[0], p[1]]); } } } catch (e) { } return out; }
+function addEFIndustryUprights(items){
+  const I=globalThis.EF_INDUSTRY_LAYOUT;
+  if(I){for(const r of I.uprights)items.push({y:r.at[1],f:()=>drawEFSprite([r.asset+'@2x'],r.at[0],r.at[1],r.w,r.h)});}
+  if (SH.oblique && globalThis.EF_MIDSTATE_VIEW) SH.oblique.addItems(items, globalThis.EF_MIDSTATE_VIEW, { sx, sy, cam, K, HK, hz, g, DPR, cuts: () => S.cuts, trackLen: id => T[id] && T[id].len, points: efAllVehPoints });
+}
 function efIndustryBurgessPad(x,y){const I=globalThis.EF_INDUSTRY_LAYOUT;if(!I)return false;const p=I.burgess.pad;return x>=p.x&&x<=p.x+p.w&&y>=p.y&&y<=p.y+p.d;}
 
 function drawEFIndustryDiamondFrogs(){for(const D of EF_PC2.beltDiamonds)for(const p of D.frogPoints)rectW(p[0]-.9,p[1]-.9,p[0]+.9,p[1]+.9,'#4d4944');}
@@ -4395,7 +4435,7 @@ function draw0() { if (!resize()) { if (g.reset) g.reset(); else { g.setTransfor
     if (ok(i)) { const w = i.naturalWidth / i.naturalHeight * h; g.drawImage(i, sx(x) - w / 2 * cam.z, sy(y) - hz(h), w * cam.z, hz(h)); } else { g.fillStyle = '#2fa34f'; g.fillRect(sx(x) - 1.5 * cam.z, sy(y) - hz(h), 3 * cam.z, hz(1.5)); }
     HIT.stands.push({ k: 'PCL', lock: true, x: sx(x), y: sy(y) - hz(h / 2), r: Math.max(14, 3 * cam.z) }); } }
   const items = []; // depth-sorted scenery + cars
-  if (globalThis.EF_TOWN) EF_TOWN.uprights(items); addEFFacilityUprights(items); addEFIndustryUprights(items); try { SH.shop && SH.shop.addDrawItems && SH.shop.addDrawItems(items, { sx, sy, cam, K, HK, hz, g, DPR, liveCut: liveCut(), ptAt, switches: SWITCHES, lined: S.sw, trackLen: id => T[id] && T[id].len, switchOf: k => SWITCHES[k], switchLined: k => S.sw && S.sw[k] }); } catch (e) { }
+  if (globalThis.EF_TOWN) EF_TOWN.uprights(items); addEFFacilityUprights(items); addEFIndustryUprights(items); try { SH.shop && SH.shop.addDrawItems && SH.shop.addDrawItems(items, { sx, sy, cam, K, HK, hz, g, DPR, liveCut: liveCut(), cuts: () => S.cuts, ptAt, switches: SWITCHES, lined: S.sw, trackLen: id => T[id] && T[id].len, switchOf: k => SWITCHES[k], switchLined: k => S.sw && S.sw[k] }); } catch (e) { }
   items.push({ y: -26, f: drawTower }); // Nov 13 (Stephen): tower stays visible in phase-1 review and in the normal game
   if (!globalThis.EF_PHASE1_REVIEW) {
     items.push({ y: ELEV.y, f: drawElevator }); items.push({ y: POLE_Y, f: drawPoles });
@@ -4448,7 +4488,7 @@ function hud() { const c = liveCut(), l = locoV(c) || {}, has = !!(c && locoV(c)
   let w = ''; if (!has) w = ''; else if (l.fuel != null && l.fuel <= 0) w = 'OUT OF FUEL: engine shut down.'; else if (ctl.slip) w = 'WHEEL SLIP! Ease off the throttle or use sand.'; else if (ctl.slide) w = 'WHEELS SLIDING! Sand helps you stop.'; else if (mph > lim + 0.5) w = `Over the ${lim} mph track speed.`;
   else if (mode === 'drive' && ctl.rev !== 0 && ctl.notch > 0 && ctl.brake > 0.3 && mph < 0.1) w = 'Brake is on. Release the independent brake to move.'; else if (S.crossWait) w = 'Request the route from the tower to continue.'; else if (l.fuel != null && l.fuel < FUEL_CAP * 0.08) w = 'Fuel is low. Head to the fuel rack at the engine house.'; $('warn').textContent = w;
   const L = jobs(), nd = L.filter(j => j.done).length, nx = L.find(j => !j.done); $('jobText').innerHTML = (nx ? '📋 ' + esc(nx.text) : L.length ? '✅ All Effingham cars worked' : ngOpen() ? '📋 No cars to work. End the day for new cars.' : '📋 Effingham customers open at 200 reputation');
-  const eng = l && l.num ? ' · GP9 ' + l.num : '';
+  const eng = l && (l.num || l.type) ? ' · ' + locoLabel(l) : ''; // mw59ef182: the real unit type (an F7A is not a GP9)
   $('jobStatus').className = ''; $('jobStatus').textContent = `Effingham · Day ${dayNo()} · ${nd} of ${L.length} customers done · tap for the list${eng}`; }
 const clock = t => { const h = Math.floor(t % 86400 / 3600), m = Math.floor(t / 60) % 60; return `${((h + 11) % 12) + 1}:${String(m).padStart(2, '0')} ${h < 12 ? 'AM' : 'PM'}`; };
 // ================================================================= UI
@@ -4838,7 +4878,8 @@ function efHomePower() {
   return made.length;
 }
 
-function isSpot180() { try { return !!(NII.TEST && /^spot180/i.test(NII.TEST)); } catch (e) { return false; } }
+function isSpot180() { try { return !!(NII.TEST && /^spot18\d/i.test(NII.TEST)); } catch (e) { return false; } } // mw59ef182: spot182ef is spot180ef plus the shop F7 and the Midstate dock cars
+function isSpot182() { try { return !!(NII.TEST && /^spot18[2-9]/i.test(NII.TEST)); } catch (e) { return false; } } // mw59ef184: spot184ef uses the same shop-F7 + Midstate dock seed
 function efPutSpot(cars, t, dHead) {
   cars = (cars || []).filter(Boolean); if (!cars.length || !T[t]) return 0;
   const L = cars.reduce((a, v) => a + vL(v), 0);
@@ -4910,6 +4951,31 @@ function efSpot180Seed() { // mw59ef180: ?test=spot180 / spot180ef only. Cars al
   S.spot180 = 1;
   try { save(); } catch (e) { }
   note('Test spotting: cars are already at Illini Grain (IGCX), Midstate Glass, Burgess, the scrap yard and Crossroads Propane.');
+}
+
+function efSpot182Seed() { // mw59ef182: ?test=spot182ef only. F7A 49 parked inside the car shop (it must stay drawn inside after you pull your own engine away) and boxcars in the Midstate warehouse dock.
+  if (S.spot182) return;
+  if (!isSpot182()) return;
+  const R0 = R; R = seeded(0x5b0182);
+  try {
+    const oc = S.cuts.find(c => (c.veh || []).some(v => v.id === 'f7a49'));
+    if (oc && T.CS) {
+      const veh = oc.veh.slice(), head = T.CS.len - 36;
+      S.cuts = S.cuts.filter(c => c !== oc);
+      const c = placeCut(veh, veh.map(() => true), 'CS', head, 1);
+      if (c && c.path && c.path.length && !S.cuts.some(o => segsOverlap(o, c, 1.5))) { c.id = oc.id; S.cuts.push(c); } else S.cuts.push(oc);
+    }
+    for (const id of ['GLASS-BOXCAR-1', 'GLASS-BOXCAR-2']) {
+      const v = newCar('EF GLASS', id === 'GLASS-BOXCAR-1' ? 'IC' : 'PC', { glass: 'Bottles in cartons', fix: 1 });
+      v.dest = 'EF GLASS'; v.forLoad = v.forLoad || { c: 'Bottles in cartons', t: 22 };
+      const sp = SPOTS.find(s => s.id === id);
+      efPutSpot([v], 'GW', sp && (sp.d + vL(v) / 2));
+    }
+  } catch (e) { console.warn('spot182ef', e); }
+  finally { R = R0; }
+  S.spot182 = 1;
+  try { save(); } catch (e) { }
+  note('Test spotting: F7A 49 is parked inside the car shop and boxcars are in the Midstate warehouse dock.');
 }
 
 function efTestSeed() {
@@ -5235,7 +5301,7 @@ const EF_REPAIR_SITES = [
   { id: 'ESV', kind: 'engine', track: 'FELEAD', name: 'the Effingham engine service track', engines: true, cars: false }
 ];
 try { if (SH.maint) SH.maint.register('effingham', { name: 'Effingham', time: () => E.time, money: () => M.money || 0, book: (k, a, x) => book(k, a, x), toast: (m, k) => toast(m, k), save: () => save(), hideModal: () => hideModal(), visit: () => !!VISIT, townState: () => S, isLoco: v => isLoco(v), allCars: () => (S.cuts || []).flatMap(c => c.veh || []), hasTrack: id => !!T[id], carTrack: v => { for (const c of (S.cuts || [])) { if (!(c.veh || []).includes(v)) continue; const q = vehPos(c).find(o => o.v === v); return q && q.pm ? q.pm.t : (c.path && c.path[0] ? c.path[0].t : ''); } return ''; }, sites: () => EF_REPAIR_SITES }); } catch (e) { } // mw59ef173: maintenance host (shared logic in NII_SHARED.maint)
-build(); nwiClear(); if (!VISIT) { try { let n = 0; for (const c of S.cuts) { const ix = (c.path || []).length && onWyeInterchange(c); for (const v of c.veh || []) if (!isLoco(v) && v.type !== 'caboose' && SH.repairRoute(v, 'effingham', ix)) n++; } if (n) console.log('route repair (effingham): ' + n + ' car(s)'); } catch (e) { console.warn('route repair', e); } /* Nov 17: old saves' released cars get today's routing */ try { efCatchUp(); } catch (e) { console.warn('catch-up', e); } try { if (SH.migrateNiiEmpties) SH.migrateNiiEmpties((S.cuts || []).flatMap(c => c.veh || [])); } catch (e) { } try { if (typeof NII !== 'undefined' && NII.TEST && SH.maint && SH.maint.clearTestEngineHolds) SH.maint.clearTestEngineHolds({ state: S, cars: (S.cuts || []).flatMap(c => c.veh || []) }); } catch (e) { } if (S.day < 0) { S.day = dayNo() - 1; newDay(); } arrive(); newDay(); try { efTestSeed(); } catch (e) { } try { efIgcxHomeSeed(); } catch (e) { console.warn('igcx home', e); } try { efSpot180Seed(); } catch (e) { console.warn('spot180ef', e); } try { efHomePower(); } catch (e) { console.warn('home power', e); } releaseDue(); crossArrive(); { S.fix1103 = 1; const c = liveCut(); const n = c ? stripStrays(c) : 0; if (clampPCX() || n) save(); } /* Nov 3 (late): every load, not once */ NII.setOnLeave(save); setTimeout(() => { const x = NII.takeCross(); if (x && x.to !== 'effingham') crossStart(x); }, 300); }
+build(); nwiClear(); if (!VISIT) { try { let n = 0; for (const c of S.cuts) { const ix = (c.path || []).length && onWyeInterchange(c); for (const v of c.veh || []) if (!isLoco(v) && v.type !== 'caboose' && SH.repairRoute(v, 'effingham', ix)) n++; } if (n) console.log('route repair (effingham): ' + n + ' car(s)'); } catch (e) { console.warn('route repair', e); } /* Nov 17: old saves' released cars get today's routing */ try { efCatchUp(); } catch (e) { console.warn('catch-up', e); } try { if (SH.migrateNiiEmpties) SH.migrateNiiEmpties((S.cuts || []).flatMap(c => c.veh || [])); } catch (e) { } try { if (typeof NII !== 'undefined' && NII.TEST && SH.maint && SH.maint.clearTestEngineHolds) SH.maint.clearTestEngineHolds({ state: S, cars: (S.cuts || []).flatMap(c => c.veh || []) }); } catch (e) { } if (S.day < 0) { S.day = dayNo() - 1; newDay(); } arrive(); newDay(); try { efTestSeed(); } catch (e) { } try { efIgcxHomeSeed(); } catch (e) { console.warn('igcx home', e); } try { efSpot180Seed(); } catch (e) { console.warn('spot180ef', e); } try { efHomePower(); } catch (e) { console.warn('home power', e); } try { efSpot182Seed(); } catch (e) { console.warn('spot182ef', e); } /* mw59ef182: after the home power / test F7s exist */ releaseDue(); crossArrive(); { S.fix1103 = 1; const c = liveCut(); const n = c ? stripStrays(c) : 0; if (clampPCX() || n) save(); } /* Nov 3 (late): every load, not once */ NII.setOnLeave(save); setTimeout(() => { const x = NII.takeCross(); if (x && x.to !== 'effingham') crossStart(x); }, 300); }
 else { if (S.day >= 0) { VQ = 1; try { newDay(); } catch (e) { } VQ = 0; } // Nov 5 (Stephen): look-around shows the day's new interchange cars (same day rules; this copy is never saved, the real set-out happens on arrival)
   cam.follow = false; const c0 = S.cuts[0]; cam.x = 1600; cam.y = 20; cam.z = 0.6; if (!S.cuts.length) toast('Effingham has no cars yet: they come in on your first trip here.'); }
 resize(); draw(); requestAnimationFrame(frame);
