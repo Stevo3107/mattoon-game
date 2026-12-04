@@ -165,6 +165,35 @@ const $ = id => document.getElementById(id), C = window.NII_CORE, E = NII.env(),
 const TA = window.NII_TOWN_ART || {};
 const BA = k => TA[k] || (C.BART && C.BART[k]) || null;
 const SH = window.NII_SHARED, ECON = SH.ECON;
+  // mw59ef180: Illini Grain private fleet destinations (wheat converted to corn, including Pillsbury Buffalo).
+  const IGCX_PLACES = [
+    {"name": "Bunge Corp. (Destrehan export elevator)", "city": "Destrehan", "st": "LA", "wb": ["IC", "Destrehan", "LA", "Bunge Corp. (Destrehan export elevator)", ["hopper"], ["Corn", "Soybeans"]], "comm": ["Corn", "Soybeans"], "via": "IC", "viaAlt": "PC", "route": "NI&I–Mattoon–ICG–Destrehan", "routeAlt": "NI&I–Effingham–PC–East St. Louis–ICG–Destrehan", "ret": "Destrehan–ICG–Mattoon–NI&I–Effingham (Illini Grain)", "retAlt": "Destrehan–ICG–East St. Louis–PC–Effingham–NI&I (to Illini Grain spot)", "miles": 800, "share": 8, "cut": [6, 10], "cutAlt": [6, 10], "altOdds": 0.2},
+    {"name": "Public Elevator of New Orleans (Board of Commissioners of the Port)", "city": "New Orleans", "st": "LA", "wb": ["IC", "New Orleans", "LA", "Public Elevator of New Orleans (Board of Commissioners of the Port)", ["hopper"], ["Corn", "Soybeans"]], "comm": ["Corn", "Soybeans"], "via": "IC", "viaAlt": "PC", "route": "NI&I–Mattoon–ICG–New Orleans (NOPB)", "routeAlt": "NI&I–Effingham–PC–East St. Louis–ICG–New Orleans (NOPB)", "ret": "New Orleans (NOPB)–ICG–Mattoon–NI&I–Effingham (Illini Grain)", "retAlt": "New Orleans (NOPB)–ICG–East St. Louis–PC–Effingham–NI&I (to Illini Grain spot)", "miles": 800, "share": 5, "cut": [6, 10], "cutAlt": [6, 10], "altOdds": 0.2},
+    {"name": "Cargill, Inc. (Port Allen / Baton Rouge export terminal)", "city": "Port Allen", "st": "LA", "wb": ["IC", "Port Allen", "LA", "Cargill, Inc. (Port Allen / Baton Rouge export terminal)", ["hopper"], ["Corn", "Soybeans"]], "comm": ["Corn", "Soybeans"], "via": "IC", "viaAlt": "PC", "route": "NI&I–Mattoon–ICG–Port Allen", "routeAlt": "NI&I–Effingham–PC–East St. Louis–ICG–Port Allen", "ret": "Port Allen–ICG–Mattoon–NI&I–Effingham (Illini Grain)", "retAlt": "Port Allen–ICG–East St. Louis–PC–Effingham–NI&I (to Illini Grain spot)", "miles": 770, "share": 7, "cut": [6, 10], "cutAlt": [6, 10], "altOdds": 0.2},
+    {"name": "Houston Public Elevator (Port of Houston)", "city": "Houston", "st": "TX", "wb": ["MP", "Houston", "TX", "Houston Public Elevator (Port of Houston)", ["hopper"], ["Corn", "Soybeans"]], "comm": ["Corn", "Soybeans"], "via": "PC", "viaAlt": "IC", "route": "NI&I–Effingham–PC–East St. Louis–MP–Houston (PTRA)", "routeAlt": "NI&I–Mattoon–ICG–East St. Louis–MP–Houston (PTRA)", "ret": "Houston (PTRA)–MP–East St. Louis–PC–Effingham–NI&I (to Illini Grain spot)", "retAlt": "Houston (PTRA)–MP–East St. Louis–ICG–Mattoon–NI&I–Effingham (Illini Grain)", "miles": 940, "share": 5, "cut": [6, 10], "cutAlt": [6, 10], "altOdds": 0.2},
+    {"name": "Bunge Corp. (Galveston Wharves elevator)", "city": "Galveston", "st": "TX", "wb": ["ATSF", "Galveston", "TX", "Bunge Corp. (Galveston Wharves elevator)", ["hopper"], ["Corn", "Soybeans"]], "comm": ["Corn", "Soybeans"], "via": "IC", "viaAlt": "PC", "route": "NI&I–Mattoon–ICG–Chicago–ATSF–Galveston (Galveston Wharves Ry.)", "routeAlt": "NI&I–Effingham–PC–East St. Louis–ATSF–Galveston (Galveston Wharves Ry.)", "ret": "Galveston (Galveston Wharves Ry.)–ATSF–Chicago–ICG–Mattoon–NI&I–Effingham (Illini Grain)", "retAlt": "Galveston (Galveston Wharves Ry.)–ATSF–East St. Louis–PC–Effingham–NI&I (to Illini Grain spot)", "miles": 960, "share": 3, "cut": [6, 10], "cutAlt": [6, 10], "altOdds": 0.2},
+    {"name": "Alabama State Docks Public Grain Elevator", "city": "Mobile", "st": "AL", "wb": ["IC", "Mobile", "AL", "Alabama State Docks Public Grain Elevator", ["hopper"], ["Soybeans", "Corn"]], "comm": ["Soybeans", "Corn"], "via": "IC", "viaAlt": "PC", "route": "NI&I–Mattoon–ICG–Mobile (ASD Terminal Ry.)", "routeAlt": "NI&I–Effingham–PC–East St. Louis–ICG–Mobile (ASD Terminal Ry.)", "ret": "Mobile (ASD Terminal Ry.)–ICG–Mattoon–NI&I–Effingham (Illini Grain)", "retAlt": "Mobile (ASD Terminal Ry.)–ICG–East St. Louis–PC–Effingham–NI&I (to Illini Grain spot)", "miles": 730, "share": 6, "cut": [6, 10], "cutAlt": [6, 10], "altOdds": 0.2},
+    {"name": "Continental Grain Co. (N&W Sewells Point elevator)", "city": "Norfolk", "st": "VA", "wb": ["N&W", "Norfolk", "VA", "Continental Grain Co. (N&W Sewells Point elevator)", ["hopper"], ["Corn", "Soybeans"]], "comm": ["Corn", "Soybeans"], "via": "NW", "viaAlt": "IC", "route": "NI&I–Neoga–N&W–Norfolk", "routeAlt": "NI&I–Mattoon–ICG–Decatur–N&W–Norfolk", "ret": "Norfolk–N&W–Neoga–NI&I–Effingham (Illini Grain)", "retAlt": "Norfolk–N&W–Decatur–ICG–Mattoon–NI&I–Effingham (Illini Grain)", "miles": 850, "share": 4, "cut": [4, 8], "cutAlt": [4, 8], "altOdds": 0.2},
+    {"name": "Cargill, Inc. (South Norfolk export grain terminal)", "city": "Chesapeake", "st": "VA", "wb": ["N&W", "Chesapeake", "VA", "Cargill, Inc. (South Norfolk export grain terminal)", ["hopper"], ["Corn", "Soybeans"]], "comm": ["Corn", "Soybeans"], "via": "NW", "viaAlt": "IC", "route": "NI&I–Neoga–N&W–Chesapeake (Norfolk & Portsmouth Belt Line)", "routeAlt": "NI&I–Mattoon–ICG–Decatur–N&W–Chesapeake (Norfolk & Portsmouth Belt Line)", "ret": "Chesapeake (Norfolk & Portsmouth Belt Line)–N&W–Neoga–NI&I–Effingham (Illini Grain)", "retAlt": "Chesapeake (Norfolk & Portsmouth Belt Line)–N&W–Decatur–ICG–Mattoon–NI&I–Effingham (Illini Grain)", "miles": 860, "share": 3, "cut": [4, 8], "cutAlt": [4, 8], "altOdds": 0.2},
+    {"name": "Central Soya Co. (Canton elevator)", "city": "Baltimore", "st": "MD", "wb": ["PC", "Baltimore", "MD", "Central Soya Co. (Canton elevator)", ["hopper"], ["Corn", "Soybeans"]], "comm": ["Corn", "Soybeans"], "via": "PC", "viaAlt": "IC", "route": "NI&I–Effingham–PC–Baltimore", "routeAlt": "NI&I–Mattoon–ICG–Chicago–PC–Baltimore", "ret": "Baltimore–PC–Effingham–NI&I (to Illini Grain spot)", "retAlt": "Baltimore–PC–Chicago–ICG–Mattoon–NI&I–Effingham (Illini Grain)", "miles": 800, "share": 4, "cut": [6, 10], "cutAlt": [6, 10], "altOdds": 0.2},
+    {"name": "Louis Dreyfus Corp. (Port Covington elevator)", "city": "Baltimore", "st": "MD", "wb": ["B&O", "Baltimore", "MD", "Louis Dreyfus Corp. (Port Covington elevator)", ["hopper"], ["Corn", "Soybeans"]], "comm": ["Corn", "Soybeans"], "via": "PC", "viaAlt": "IC", "route": "NI&I–Effingham–PC–East St. Louis–B&O–Baltimore (WM, Chessie System)", "routeAlt": "NI&I–Mattoon–ICG–East St. Louis–B&O–Baltimore (WM, Chessie System)", "ret": "Baltimore (WM, Chessie System)–B&O–East St. Louis–PC–Effingham–NI&I (to Illini Grain spot)", "retAlt": "Baltimore (WM, Chessie System)–B&O–East St. Louis–ICG–Mattoon–NI&I–Effingham (Illini Grain)", "miles": 800, "share": 2, "cut": [6, 10], "cutAlt": [6, 10], "altOdds": 0.2},
+    {"name": "Tidewater Grain Co. (Girard Point elevator)", "city": "Philadelphia", "st": "PA", "wb": ["PC", "Philadelphia", "PA", "Tidewater Grain Co. (Girard Point elevator)", ["hopper"], ["Corn", "Soybeans"]], "comm": ["Corn", "Soybeans"], "via": "PC", "viaAlt": "IC", "route": "NI&I–Effingham–PC–Philadelphia", "routeAlt": "NI&I–Mattoon–ICG–Chicago–PC–Philadelphia", "ret": "Philadelphia–PC–Effingham–NI&I (to Illini Grain spot)", "retAlt": "Philadelphia–PC–Chicago–ICG–Mattoon–NI&I–Effingham (Illini Grain)", "miles": 890, "share": 3, "cut": [6, 10], "cutAlt": [6, 10], "altOdds": 0.2},
+    {"name": "Perdue Farms Inc. (Salisbury feed mill)", "city": "Salisbury", "st": "MD", "wb": ["PC", "Salisbury", "MD", "Perdue Farms Inc. (Salisbury feed mill)", ["hopper"], ["Corn"]], "comm": ["Corn"], "via": "PC", "viaAlt": "IC", "route": "NI&I–Effingham–PC–Salisbury", "routeAlt": "NI&I–Mattoon–ICG–Chicago–PC–Salisbury", "ret": "Salisbury–PC–Effingham–NI&I (to Illini Grain spot)", "retAlt": "Salisbury–PC–Chicago–ICG–Mattoon–NI&I–Effingham (Illini Grain)", "miles": 870, "share": 3, "cut": [4, 8], "cutAlt": [4, 8], "altOdds": 0.2},
+    {"name": "The Andersons (Maumee grain terminal)", "city": "Maumee", "st": "OH", "wb": ["N&W", "Maumee", "OH", "The Andersons (Maumee grain terminal)", ["hopper"], ["Corn", "Soybeans"]], "comm": ["Corn", "Soybeans"], "via": "NW", "viaAlt": "IC", "route": "NI&I–Neoga–N&W–Maumee", "routeAlt": "NI&I–Mattoon–ICG–Decatur–N&W–Maumee", "ret": "Maumee–N&W–Neoga–NI&I–Effingham (Illini Grain)", "retAlt": "Maumee–N&W–Decatur–ICG–Mattoon–NI&I–Effingham (Illini Grain)", "miles": 390, "share": 4, "cut": [4, 8], "cutAlt": [4, 8], "altOdds": 0.2},
+    {"name": "Cargill, Inc. (East Side elevator)", "city": "Toledo", "st": "OH", "wb": ["PC", "Toledo", "OH", "Cargill, Inc. (East Side elevator)", ["hopper"], ["Soybeans", "Corn"]], "comm": ["Soybeans", "Corn"], "via": "PC", "viaAlt": "IC", "route": "NI&I–Effingham–PC–Toledo", "routeAlt": "NI&I–Mattoon–ICG–Chicago–PC–Toledo", "ret": "Toledo–PC–Effingham–NI&I (to Illini Grain spot)", "retAlt": "Toledo–PC–Chicago–ICG–Mattoon–NI&I–Effingham (Illini Grain)", "miles": 400, "share": 3, "cut": [6, 10], "cutAlt": [6, 10], "altOdds": 0.2},
+    {"name": "Garvey Elevators (Chicago Calumet River elevator)", "city": "Chicago", "st": "IL", "wb": ["RI", "Chicago", "IL", "Garvey Elevators (Chicago Calumet River elevator)", ["hopper"], ["Corn", "Soybeans"]], "comm": ["Corn", "Soybeans"], "via": "IC", "viaAlt": "PC", "route": "NI&I–Mattoon–ICG–Chicago–RI–Chicago (Belt Ry. of Chicago)", "routeAlt": "NI&I–Effingham–PC–Chicago–RI–Chicago (Belt Ry. of Chicago)", "ret": "Chicago (Belt Ry. of Chicago)–RI–Chicago–ICG–Mattoon–NI&I–Effingham (Illini Grain)", "retAlt": "Chicago (Belt Ry. of Chicago)–RI–Chicago–PC–Effingham–NI&I (to Illini Grain spot)", "miles": 230, "share": 3, "cut": [6, 10], "cutAlt": [6, 10], "altOdds": 0.2},
+    {"name": "Corn Products Co. (Argo plant)", "city": "Summit", "st": "IL", "wb": ["IC", "Summit", "IL", "Corn Products Co. (Argo plant)", ["hopper"], ["Corn"]], "comm": ["Corn"], "via": "IC", "viaAlt": "PC", "route": "NI&I–Mattoon–ICG–Summit (Indiana Harbor Belt)", "routeAlt": "NI&I–Effingham–PC–East St. Louis–ICG–Summit (Indiana Harbor Belt)", "ret": "Summit (Indiana Harbor Belt)–ICG–Mattoon–NI&I–Effingham (Illini Grain)", "retAlt": "Summit (Indiana Harbor Belt)–ICG–East St. Louis–PC–Effingham–NI&I (to Illini Grain spot)", "miles": 230, "share": 5, "cut": [6, 10], "cutAlt": [6, 10], "altOdds": 0.2},
+    {"name": "Joseph E. Seagram & Sons (Lawrenceburg distillery)", "city": "Lawrenceburg", "st": "IN", "wb": ["PC", "Lawrenceburg", "IN", "Joseph E. Seagram & Sons (Lawrenceburg distillery)", ["hopper"], ["Corn"]], "comm": ["Corn"], "via": "PC", "viaAlt": "IC", "route": "NI&I–Effingham–PC–Lawrenceburg", "routeAlt": "NI&I–Mattoon–ICG–Chicago–PC–Lawrenceburg", "ret": "Lawrenceburg–PC–Effingham–NI&I (to Illini Grain spot)", "retAlt": "Lawrenceburg–PC–Chicago–ICG–Mattoon–NI&I–Effingham (Illini Grain)", "miles": 250, "share": 2, "cut": [3, 6], "cutAlt": [3, 6], "altOdds": 0.2},
+    {"name": "Anheuser-Busch, Inc. (St. Louis brewery)", "city": "St. Louis", "st": "MO", "wb": ["PC", "St. Louis", "MO", "Anheuser-Busch, Inc. (St. Louis brewery)", ["hopper"], ["Corn"]], "comm": ["Corn"], "via": "PC", "viaAlt": "IC", "route": "NI&I–Effingham–PC–St. Louis (Manufacturers Ry.)", "routeAlt": "NI&I–Mattoon–ICG–Chicago–PC–St. Louis (Manufacturers Ry.)", "ret": "St. Louis (Manufacturers Ry.)–PC–Effingham–NI&I (to Illini Grain spot)", "retAlt": "St. Louis (Manufacturers Ry.)–PC–Chicago–ICG–Mattoon–NI&I–Effingham (Illini Grain)", "miles": 120, "share": 2, "cut": [3, 6], "cutAlt": [3, 6], "altOdds": 0.2},
+    {"name": "Pillsbury Co. (Ganson Street flour mill)", "city": "Buffalo", "st": "NY", "wb": ["PC", "Buffalo", "NY", "Pillsbury Co. (Ganson Street flour mill)", ["hopper"], ["Corn"]], "comm": ["Corn"], "via": "PC", "viaAlt": "IC", "route": "NI&I–Effingham–PC–Buffalo (Buffalo Creek RR)", "routeAlt": "NI&I–Mattoon–ICG–Chicago–PC–Buffalo (Buffalo Creek RR)", "ret": "Buffalo (Buffalo Creek RR)–PC–Effingham–NI&I (to Illini Grain spot)", "retAlt": "Buffalo (Buffalo Creek RR)–PC–Chicago–ICG–Mattoon–NI&I–Effingham (Illini Grain)", "miles": 710, "share": 2, "cut": [3, 6], "cutAlt": [3, 6], "altOdds": 0.2},
+    {"name": "Gold Kist Inc. (Gainesville, GA feed mill)", "city": "Gainesville", "st": "GA", "wb": ["SOU", "Gainesville", "GA", "Gold Kist Inc. (Gainesville, GA feed mill)", ["hopper"], ["Corn"]], "comm": ["Corn"], "via": "PC", "viaAlt": "IC", "route": "NI&I–Effingham–PC–East St. Louis–SOU–Gainesville", "routeAlt": "NI&I–Mattoon–ICG–Birmingham–SOU–Gainesville", "ret": "Gainesville–SOU–East St. Louis–PC–Effingham–NI&I (to Illini Grain spot)", "retAlt": "Gainesville–SOU–Birmingham–ICG–Mattoon–NI&I–Effingham (Illini Grain)", "miles": 530, "share": 5, "cut": [4, 8], "cutAlt": [4, 8], "altOdds": 0.2},
+    {"name": "Goldsboro Milling Co.", "city": "Goldsboro", "st": "NC", "wb": ["NS", "Goldsboro", "NC", "Goldsboro Milling Co.", ["hopper"], ["Corn"]], "comm": ["Corn"], "via": "PC", "viaAlt": "IC", "route": "NI&I–Effingham–PC–East St. Louis–NS–Goldsboro", "routeAlt": "NI&I–Mattoon–ICG–Birmingham–NS–Goldsboro", "ret": "Goldsboro–NS–East St. Louis–PC–Effingham–NI&I (to Illini Grain spot)", "retAlt": "Goldsboro–NS–Birmingham–ICG–Mattoon–NI&I–Effingham (Illini Grain)", "miles": 790, "share": 3, "cut": [4, 8], "cutAlt": [4, 8], "altOdds": 0.2},
+    {"name": "Friona Industries (Friona feedyard / Santa Fe grain loop)", "city": "Friona", "st": "TX", "wb": ["ATSF", "Friona", "TX", "Friona Industries (Friona feedyard / Santa Fe grain loop)", ["hopper"], ["Corn"]], "comm": ["Corn"], "via": "IC", "viaAlt": "PC", "route": "NI&I–Mattoon–ICG–Chicago–ATSF–Friona", "routeAlt": "NI&I–Effingham–PC–East St. Louis–ATSF–Friona", "ret": "Friona–ATSF–Chicago–ICG–Mattoon–NI&I–Effingham (Illini Grain)", "retAlt": "Friona–ATSF–East St. Louis–PC–Effingham–NI&I (to Illini Grain spot)", "miles": 1050, "share": 4, "cut": [6, 10], "cutAlt": [6, 10], "altOdds": 0.2},
+    {"name": "Wallace Poultry Feeds, Inc. (FICTIONAL)", "city": "Cullman", "st": "AL", "wb": ["L&N", "Cullman", "AL", "Wallace Poultry Feeds, Inc. (FICTIONAL)", ["hopper"], ["Corn"]], "comm": ["Corn"], "via": "IC", "viaAlt": "PC", "route": "NI&I–Mattoon–ICG–Evansville–L&N–Cullman", "routeAlt": "NI&I–Effingham–PC–East St. Louis–L&N–Cullman", "ret": "Cullman–L&N–Evansville–ICG–Mattoon–NI&I–Effingham (Illini Grain)", "retAlt": "Cullman–L&N–East St. Louis–PC–Effingham–NI&I (to Illini Grain spot)", "miles": 440, "share": 2, "cut": [3, 6], "cutAlt": [3, 6], "altOdds": 0.2},
+    {"name": "Deaf Smith Feeders Co. (FICTIONAL)", "city": "Hereford", "st": "TX", "wb": ["ATSF", "Hereford", "TX", "Deaf Smith Feeders Co. (FICTIONAL)", ["hopper"], ["Corn"]], "comm": ["Corn"], "via": "IC", "viaAlt": "PC", "route": "NI&I–Mattoon–ICG–Chicago–ATSF–Hereford", "routeAlt": "NI&I–Effingham–PC–East St. Louis–ATSF–Hereford", "ret": "Hereford–ATSF–Chicago–ICG–Mattoon–NI&I–Effingham (Illini Grain)", "retAlt": "Hereford–ATSF–East St. Louis–PC–Effingham–NI&I (to Illini Grain spot)", "miles": 1020, "share": 3, "cut": [6, 10], "cutAlt": [6, 10], "altOdds": 0.2},
+    {"name": "Eastern Shore Broiler Feeds, Inc. (FICTIONAL)", "city": "Seaford", "st": "DE", "wb": ["PC", "Seaford", "DE", "Eastern Shore Broiler Feeds, Inc. (FICTIONAL)", ["hopper"], ["Corn"]], "comm": ["Corn"], "via": "PC", "viaAlt": "IC", "route": "NI&I–Effingham–PC–Seaford", "routeAlt": "NI&I–Mattoon–ICG–Chicago–PC–Seaford", "ret": "Seaford–PC–Effingham–NI&I (to Illini Grain spot)", "retAlt": "Seaford–PC–Chicago–ICG–Mattoon–NI&I–Effingham (Illini Grain)", "miles": 870, "share": 2, "cut": [3, 6], "cutAlt": [3, 6], "altOdds": 0.2},
+  ];
+if (SH && SH.setIgcxPlaces) SH.setIgcxPlaces(IGCX_PLACES);
 const SPEED = { main: 25, other: 10 };
 const RED_FINE = 500, RED_REP = 15;
 const PC_ROUTE_ODDS = 0.20; // mixed-cut reassignment IC <-> PC (same rule as Neoga N&W)
@@ -1874,6 +1903,11 @@ function newCar(dest, via, o) { // an interchange car for a Effingham customer (
     const fl = SH.beamFleet(), f = o.beamCar || fl[Math.floor(R() * fl.length)], t = f.ldlmt ? Math.min(100, Math.floor(f.ldlmt / 2000)) : (f.L > 50 ? 100 : 70);
     v = { id, type: f.type, art: f.art, road: SH.normRoad(f.road), L: f.L || TYPE_L[f.type] || 62.8, num: f.painted || String(4600 + Math.floor(R() * 99)), forLoad: { c: 'Corn', t }, beam: o.beam };
   }
+  else if (dest === 'EF GRAIN' && o.igcx && SH.igcxReady && SH.igcxReady()) { // mw59ef180: Illini Grain private IGCX hoppers, empty at home to load corn or soy
+    const f = o.igcxCar || ((SH.igcxFree && SH.igcxFree()) || [])[0] || { num: '77700', art: 'hopper_cf_igcx_blue', type: 'hopper_cf', L: 54.74 };
+    const t = f.ldlmt ? Math.min(100, Math.floor(f.ldlmt / 2000)) : 100;
+    v = { id, type: f.type || 'hopper', art: f.art, road: 'IGCX', L: f.L || 62.8, num: f.num, forLoad: { c: o.igcxComm || 'Corn', t }, igcx: o.igcx, igcxPlace: o.igcxPlace, igcxVia: o.via, igcxMiles: o.igcxMiles, igcxRt: o.igcxRt, igcxRoute: o.igcxRoute, igcxRet: o.igcxRet, inCut: o.cut };
+  }
   else if (dest === 'EF GRAIN') {
     // Nov 11: mostly the existing PS-4750s; about 20% are the five grain-capable Center Flows. Never PS-2s, never UP/SP.
     const pick = (NII_SHARED.pickGrainCar && NII_SHARED.pickGrainCar(R)) || (R()<0.75 ? {art:'hopper_ic',road:'IC',type:'hopper',L:62.8} : {art:'hopper_itc',road:'ITC',type:'hopper',L:62.8});
@@ -2071,7 +2105,8 @@ function newDay() { // PC works the interchange; tomorrow's IC cars for Effingha
     if (r.fee) { book('crew', r.fee); IND('PC', 'cost', r.fee); }
     if (r.cuts) note(SH.nwMsg(r, v => roadOf(v) + ' ' + v.num).replace(/^./, x => x.toUpperCase()) + '.'); }
   if (ngOpen()) { const bl = BFNX.newDay(d); if (bl.length) note(bl.join('. ') + '.'); }
-  ngCheckUnlock(); const nw = (S.pcPend || []).splice(0); delete S.pcPend; let viaIC = 0, viaNW = 0; // Nov 4: PC cars for Mattoon customers (from Mattoon's set-out plan)
+  if (SH.igcxTick) SH.igcxTick(d);
+  ngCheckUnlock(); const nw = (S.pcPend || []).splice(0); delete S.pcPend; let viaIC = 0, viaNW = 0, homeIgcx = []; // Nov 4: PC cars for Mattoon customers (from Mattoon's set-out plan)
   { const specs = (S.awayIn || []).splice(0); delete S.awayIn; // Nov 4: days rolled by Mattoon while the crew was away (shared.js ngAway), then any left
     if (ngOpen()) for (let dd = Math.max(d0 + 1, (S.rollDay || 0) + 1, d - 13); dd <= d; dd++) specs.push(...SH.ngRoll(dd, NII.gameSeed(dd)));
     S.rollDay = Math.max(S.rollDay || 0, d); if (S.efWait && S.efWait.length) { specs.unshift(...S.efWait); delete S.efWait; } // Nov 17: Midstate limestone / soda ash held at the cap wait a day
@@ -2079,17 +2114,43 @@ function newDay() { // PC works the interchange; tomorrow's IC cars for Effingha
     { const bm = {}, used = SH.usedNums(E, S.cuts.flatMap(c => c.veh).concat(S.pendIC || [], S.pcPend || [], nw), NEW_CARS); // Nov 17: Beam block = the real Beam cars not on the railroad, once each; under 3 free, no block
       for (let i = 0; i < specs.length; i++) { const o = specs[i]; if (!o.beam || !SH.beamFree) continue; if (!(o.beam in bm)) { const fr = SH.beamFree(used, R); bm[o.beam] = fr.length >= 3 ? fr : []; }
         const f = bm[o.beam].shift(); if (f) o.beamCar = f; else { specs.splice(i, 1); i--; } } }
+    if (SH.igcxReady && SH.igcxReady()) { // mw59ef180: assign home IGCX numbers (reuse idle home cars first); shrink or skip a cut if too few are at home
+      const used = SH.usedNums(E, S.cuts.flatMap(c => c.veh).concat(S.pendIC || [], S.pcPend || [], nw), NEW_CARS);
+      const idle = (SH.igcxIdleHome && SH.igcxIdleHome(E).slice()) || [];
+      const groups = {};
+      for (const o of specs) if (o.igcx) (groups[o.igcx] = groups[o.igcx] || []).push(o);
+      for (const id of Object.keys(groups)) {
+        const list = groups[id], n = list.length, min = list[0].igcxMin || 1, reuse = [];
+        while (reuse.length < n && idle.length) reuse.push(idle.shift());
+        const fr = (SH.igcxFree && SH.igcxFree(used, E)) || [], take = reuse.length + Math.min(n - reuse.length, fr.length);
+        if (take < min) { idle.unshift(...reuse); for (const o of list) { const i = specs.indexOf(o); if (i >= 0) specs.splice(i, 1); } continue; }
+        while (list.length > take) { const o = list.pop(); const i = specs.indexOf(o); if (i >= 0) specs.splice(i, 1); }
+        for (let i = 0; i < list.length; i++) {
+          if (i < reuse.length) list[i].igcxReuse = reuse[i];
+          else { const f = fr[i - reuse.length]; list[i].igcxCar = f; used.add('IGCX ' + f.num); }
+        }
+      }
+    }
     for (const o of specs) { if (o.glass === 'Soda Ash' || o.glass === 'Ground Limestone') { const n = o.glass === 'Soda Ash' ? SH.sodaOutstandingCount(gl()) : SH.limeOutstandingCount(gl()), cap = o.glass === 'Soda Ash' ? SH.SODA_OUTSTANDING_CAP : SH.LIME_OUTSTANDING_CAP;
         if (n >= cap) { (S.efWait = S.efWait || []).push(o); continue; } }
+      if (o.igcxReuse) { const v = o.igcxReuse; v.forLoad = { c: o.igcxComm || 'Corn', t: 100 }; v.dest = 'EF GRAIN'; v.igcx = o.igcx; v.igcxPlace = o.igcxPlace; v.igcxVia = o.via; v.igcxMiles = o.igcxMiles; v.igcxRt = o.igcxRt; v.igcxRoute = o.igcxRoute; v.igcxRet = o.igcxRet; v.inCut = o.cut; delete v.outVia; continue; }
       const v = newCar(o.dest, o.via, o); v.inDay = o.day; const via = v.via || o.via;
-      if (via === 'PC') nw.push(v);
+      if (o.igcxHome) homeIgcx.push(v);
+      else if (via === 'PC') nw.push(v);
       else if (via === 'NW' && E.towns) { const ng = E.towns.neoga = E.towns.neoga || { pendIC: [] }; (ng.nwPend = ng.nwPend || []).push(v); viaNW++; } // the N&W sets it out at Neoga; the crew brings it down
       else { (M.efIc = M.efIc || []).push(v); viaIC++; } } } // Nov 17 (Stephen): the ICG sets it out at Mattoon (ICG interchange); the NI&I hauls it to Effingham
   if (viaIC) note(`${viaIC} ICG car${viaIC > 1 ? 's' : ''} for Effingham ${viaIC > 1 ? 'are' : 'is'} coming by the ICG to Mattoon (ICG interchange); bring ${viaIC > 1 ? 'them' : 'it'} down from there.`);
   if (viaNW) note(`${viaNW} car${viaNW > 1 ? 's' : ''} for Effingham ${viaNW > 1 ? 'are' : 'is'} coming by the N&W to Neoga (N&W Interchange).`);
+  if (S.igcxYardPend && S.igcxYardPend.length) homeIgcx = (S.igcxYardPend.splice(0, S.igcxYardPend.length)).concat(homeIgcx);
+  if (homeIgcx.length) {
+    if (SH.blockTogether) SH.blockTogether(homeIgcx, v => v.igcx || v.inCut);
+    const pr = efPlaceYardCars(homeIgcx, false);
+    if (pr.left && pr.left.length) S.igcxYardPend = (S.igcxYardPend || []).concat(pr.left);
+    if (pr.placed && pr.placed.length) note(`Illini Grain has a ${pr.placed.length}-car IGCX cut in the yard, ready to spot at the elevator.`);
+  }
   { const due = (S.nwBack || []).filter(b => b.back <= d); if (due.length) { S.nwBack = S.nwBack.filter(b => b.back > d); nw.push(...due.map(b => b.v)); const hire = Math.round(due.reduce((a, b) => a + (b.back - b.out) * 24 * ECON.DEM[0][1], 0) * 100) / 100; if (hire) { book('hire', hire); IND('PC', 'cost', hire); }
       note(`The PC brought back ${due.length} car${due.length > 1 ? 's' : ''} it took by mistake (${due.map(b => roadOf(b.v) + ' ' + b.v.num + ', ' + (b.back - b.out) + ' day' + (b.back - b.out > 1 ? 's' : '')).join('; ')}): car hire $${hire.toFixed(2)}.`); } } // set out below, waiting for room like any PC car
-  NII.shuffle(nw, R); NII.shuffle(S.pendIC, R); if (SH.blockTogether) SH.blockTogether(nw, v => v.beam || v.inCut); // Nov 17: Beam blocks and planned grain cuts stay together
+  NII.shuffle(nw, R); NII.shuffle(S.pendIC, R); if (SH.blockTogether) SH.blockTogether(nw, v => v.beam || v.inCut || v.igcx); // Nov 17: Beam blocks and planned grain cuts stay together; mw59ef180 IGCX too
   if (nw.length) { let k = nw.length; while (k > 0 && !setOutPCX(nw.slice(0, k))) k--; // Nov 4: as many as fit; the rest wait (was all-or-nothing, so a big batch never came)
     if (k) { IND('PC', 'in', k); note(`The PC left ${k} car${k > 1 ? 's' : ''} on the PC Interchange.`); } if (k < nw.length) { S.pcPend = nw.slice(k); note(`The PC Interchange is full: ${nw.length - k} more car${nw.length - k > 1 ? 's' : ''} wait for room.`); } }
   dropIC();
@@ -4776,6 +4837,81 @@ function efHomePower() {
   if (made.length) { S.homePower = 1; console.log('Effingham home power: ' + made.join(', ')); save(); }
   return made.length;
 }
+
+function isSpot180() { try { return !!(NII.TEST && /^spot180/i.test(NII.TEST)); } catch (e) { return false; } }
+function efPutSpot(cars, t, dHead) {
+  cars = (cars || []).filter(Boolean); if (!cars.length || !T[t]) return 0;
+  const L = cars.reduce((a, v) => a + vL(v), 0);
+  let d = dHead != null ? dHead : null;
+  if (d == null) { const slot = efFreeSlot([t], L + 4); if (!slot) return 0; d = slot.d; t = slot.t; }
+  const c = placeCut(cars, cars.map(() => true), t, d, 1);
+  if (!c.path || !c.path.length || S.cuts.some(o => segsOverlap(o, c, 1.5))) return 0;
+  S.cuts.push(c); return cars.length;
+}
+function efIgcxHomeSeed() { // mw59ef180: when IGCX art is present, put a home cut at Illini Grain and a loaded cut ready to go out. Once per save.
+  if (S.igcxHomeSeed) return;
+  if (!(SH.igcxReady && SH.igcxReady())) return;
+  const roster = (SH.igcxRoster && SH.igcxRoster()) || [];
+  if (!roster.length) return;
+  const used = new Set((S.cuts || []).flatMap(c => c.veh || []).map(v => 'IGCX ' + v.num));
+  const take = roster.filter(c => !used.has('IGCX ' + c.num)).slice(0, 12);
+  if (take.length < 4) { S.igcxHomeSeed = 1; return; }
+  const mk = (c, extra) => Object.assign({ id: 'igcx' + c.num, type: c.type || 'hopper_cf', art: c.art, road: 'IGCX', num: c.num, L: c.L || 54.74, igcx: true, dest: 'EF GRAIN' }, extra || {});
+  const home = take.slice(0, 8).map((c, i) => mk(c, { forLoad: { c: i % 2 ? 'Soybeans' : 'Corn', t: 100 } }));
+  const places = (SH.igcxPlaces && SH.igcxPlaces()) || [];
+  const dest = places.find(p => /Anheuser-Busch/.test(p.name)) || places.find(p => p.via === 'PC') || places[0];
+  const out = take.slice(8, 12).map(c => mk(c, {
+    loaded: true, load: { c: 'Corn', t: 100 }, dest: dest && dest.via === 'PC' ? 'PC-INT' : 'IC-INT',
+    via: dest && dest.via, igcxVia: dest && dest.via, igcxPlace: dest, igcxMiles: dest && dest.miles, igcxRt: dest && SH.igcxRtDays && SH.igcxRtDays(dest.miles), igcxRoute: dest && dest.route, igcxRet: dest && dest.ret, forLoad: null
+  }));
+  const g1 = (SPOTS.find && SPOTS.find(s => s.id === 'GRAIN-1')) || { t: 'GLD', d: Math.min(800 - 60.54, (T.GLD && T.GLD.len || 900) - 40) };
+  let n = 0;
+  n += efPutSpot(home, g1.t || 'GLD', (g1.d || 700) + home.reduce((a, v) => a + vL(v), 0));
+  if (out.length) {
+    const left = efPutSpot(out, 'Y1') || efPutSpot(out, 'Y2') || efPutSpot(out, 'Y3');
+    n += left;
+  }
+  S.igcxHomeSeed = 1;
+  if (n) note('Illini Grain has ' + home.length + ' IGCX covered hoppers at the elevator' + (out.length ? ' and a ' + out.length + '-car loaded cut ready for the ' + ((dest && dest.via === 'PC') ? 'PC' : 'ICG') + '.' : '.'));
+}
+function efSpot180Seed() { // mw59ef180: ?test=spot180 / spot180ef only. Cars already spotted at glass, Burgess, scrap and propane (IGCX at grain are seeded by efIgcxHomeSeed).
+  if (S.spot180) return;
+  if (!isSpot180()) return;
+  try { efIgcxHomeSeed(); } catch (e) { }
+  const R0 = R; R = seeded(0x5b0180);
+  try {
+    const glassPlan = [
+      { glass: 'Glass Sand', t: 'GS' }, { glass: 'Ground Limestone', t: 'GL' }, { glass: 'Soda Ash', t: 'GAC' }
+    ];
+    for (const g of glassPlan) {
+      const v = newCar('EF GLASS', 'PC', { glass: g.glass, fix: 1 });
+      v.dest = 'EF GLASS';
+      const sp = SPOTS.find(s => s.t === g.t);
+      efPutSpot([v], g.t, sp && (sp.d + vL(v) / 2));
+    }
+    const box = newCar('EF GLASS', 'IC', { glass: 'Bottles in cartons', fix: 1 });
+    box.dest = 'EF GLASS'; box.forLoad = box.forLoad || { c: 'Bottles in cartons', t: 22 };
+    const gw = SPOTS.find(s => s.id === 'GLASS-BOX');
+    efPutSpot([box], 'GW', gw && (gw.d + vL(box) / 2));
+    const b1 = newCar('EF BURGESS', 'IC'), b2 = newCar('EF BURGESS', 'PC');
+    b1.dest = 'EF BURGESS'; b2.dest = 'EF BURGESS';
+    const sb1 = SPOTS.find(s => s.id === 'BURGESS-B1'), sb2 = SPOTS.find(s => s.id === 'BURGESS-B2');
+    efPutSpot([b1], 'B1', sb1 && (sb1.d + 40));
+    efPutSpot([b2], 'B2', sb2 && (sb2.d + 40));
+    const scraps = [newCar('EF SCRAP', 'IC'), newCar('EF SCRAP', 'PC'), newCar('EF SCRAP', 'IC')];
+    scraps.forEach((v, i) => { v.dest = 'EF SCRAP'; const sp = SPOTS.find(s => s.id === 'SCRAP-' + (i + 1)); efPutSpot([v], 'IM', sp && (sp.d + vL(v) / 2)); });
+    const p1 = newCar('EF PROPANE', 'IC'), p2 = newCar('EF PROPANE', 'PC');
+    p1.dest = 'EF PROPANE'; p2.dest = 'EF PROPANE';
+    const pr1 = SPOTS.find(s => s.id === 'PROPANE-1'), pr2 = SPOTS.find(s => s.id === 'PROPANE-2');
+    efPutSpot([p1], 'PR', pr1 && (pr1.d + vL(p1) / 2));
+    efPutSpot([p2], 'PR', pr2 && (pr2.d + vL(p2) / 2));
+  } catch (e) { console.warn('spot180ef', e); }
+  finally { R = R0; }
+  S.spot180 = 1;
+  try { save(); } catch (e) { }
+  note('Test spotting: cars are already at Illini Grain (IGCX), Midstate Glass, Burgess, the scrap yard and Crossroads Propane.');
+}
+
 function efTestSeed() {
   const ixOnly = /[?&]seed=efix(&|$)/.test(location.search); // Nov 15 (Stephen): blank yard, interchange cars only
   if (NII.TEST && /[?&]seed=efix2(&|$)/.test(location.search) && !S.efSeed1) { efTestSeed2(); return; } // Nov 16
@@ -5099,7 +5235,7 @@ const EF_REPAIR_SITES = [
   { id: 'ESV', kind: 'engine', track: 'FELEAD', name: 'the Effingham engine service track', engines: true, cars: false }
 ];
 try { if (SH.maint) SH.maint.register('effingham', { name: 'Effingham', time: () => E.time, money: () => M.money || 0, book: (k, a, x) => book(k, a, x), toast: (m, k) => toast(m, k), save: () => save(), hideModal: () => hideModal(), visit: () => !!VISIT, townState: () => S, isLoco: v => isLoco(v), allCars: () => (S.cuts || []).flatMap(c => c.veh || []), hasTrack: id => !!T[id], carTrack: v => { for (const c of (S.cuts || [])) { if (!(c.veh || []).includes(v)) continue; const q = vehPos(c).find(o => o.v === v); return q && q.pm ? q.pm.t : (c.path && c.path[0] ? c.path[0].t : ''); } return ''; }, sites: () => EF_REPAIR_SITES }); } catch (e) { } // mw59ef173: maintenance host (shared logic in NII_SHARED.maint)
-build(); nwiClear(); if (!VISIT) { try { let n = 0; for (const c of S.cuts) { const ix = (c.path || []).length && onWyeInterchange(c); for (const v of c.veh || []) if (!isLoco(v) && v.type !== 'caboose' && SH.repairRoute(v, 'effingham', ix)) n++; } if (n) console.log('route repair (effingham): ' + n + ' car(s)'); } catch (e) { console.warn('route repair', e); } /* Nov 17: old saves' released cars get today's routing */ try { efCatchUp(); } catch (e) { console.warn('catch-up', e); } try { if (SH.migrateNiiEmpties) SH.migrateNiiEmpties((S.cuts || []).flatMap(c => c.veh || [])); } catch (e) { } if (S.day < 0) { S.day = dayNo() - 1; newDay(); } arrive(); newDay(); try { efTestSeed(); } catch (e) { } try { efHomePower(); } catch (e) { console.warn('home power', e); } releaseDue(); crossArrive(); { S.fix1103 = 1; const c = liveCut(); const n = c ? stripStrays(c) : 0; if (clampPCX() || n) save(); } /* Nov 3 (late): every load, not once */ NII.setOnLeave(save); setTimeout(() => { const x = NII.takeCross(); if (x && x.to !== 'effingham') crossStart(x); }, 300); }
+build(); nwiClear(); if (!VISIT) { try { let n = 0; for (const c of S.cuts) { const ix = (c.path || []).length && onWyeInterchange(c); for (const v of c.veh || []) if (!isLoco(v) && v.type !== 'caboose' && SH.repairRoute(v, 'effingham', ix)) n++; } if (n) console.log('route repair (effingham): ' + n + ' car(s)'); } catch (e) { console.warn('route repair', e); } /* Nov 17: old saves' released cars get today's routing */ try { efCatchUp(); } catch (e) { console.warn('catch-up', e); } try { if (SH.migrateNiiEmpties) SH.migrateNiiEmpties((S.cuts || []).flatMap(c => c.veh || [])); } catch (e) { } if (S.day < 0) { S.day = dayNo() - 1; newDay(); } arrive(); newDay(); try { efTestSeed(); } catch (e) { } try { efIgcxHomeSeed(); } catch (e) { console.warn('igcx home', e); } try { efSpot180Seed(); } catch (e) { console.warn('spot180ef', e); } try { efHomePower(); } catch (e) { console.warn('home power', e); } releaseDue(); crossArrive(); { S.fix1103 = 1; const c = liveCut(); const n = c ? stripStrays(c) : 0; if (clampPCX() || n) save(); } /* Nov 3 (late): every load, not once */ NII.setOnLeave(save); setTimeout(() => { const x = NII.takeCross(); if (x && x.to !== 'effingham') crossStart(x); }, 300); }
 else { if (S.day >= 0) { VQ = 1; try { newDay(); } catch (e) { } VQ = 0; } // Nov 5 (Stephen): look-around shows the day's new interchange cars (same day rules; this copy is never saved, the real set-out happens on arrival)
   cam.follow = false; const c0 = S.cuts[0]; cam.x = 1600; cam.y = 20; cam.z = 0.6; if (!S.cuts.length) toast('Effingham has no cars yet: they come in on your first trip here.'); }
 resize(); draw(); requestAnimationFrame(frame);
