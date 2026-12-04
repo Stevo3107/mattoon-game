@@ -2489,8 +2489,10 @@ window.NII_SHARED = (() => {
     };
     if (root) root.addEventListener('click', on, true);
   }
+  let muQuietJoin = 0;
   function muAfterCouple(vehs, ui) {
     ui = ui || {};
+    if (muQuietJoin) return;
     muHeal(vehs);
     const locos = vehs.filter(muIsLoco);
     if (locos.length < 2) return;
@@ -2500,6 +2502,7 @@ window.NII_SHARED = (() => {
     if (!pending.length) return;
     muPrompt(lead, pending[0], ui);
   }
+
   function muCardButton(v, vehs, myId) {
     if (!v || !vehs || !muIsLoco(v)) return '';
     const lead = muControl(vehs, myId);
@@ -2507,11 +2510,108 @@ window.NII_SHARED = (() => {
     if (v.mu === lead.id || lead.mu === v.id) return '';
     return '<button type="button" data-a="muNow" data-act="muNow" data-id="' + String(v.id).replace(/"/g, '') + '">MU with ' + muLabel(lead).replace(/</g, '') + '</button>';
   }
+  // mw178: always show Couple when you control a different engine. No distance gate on the button.
+  const MU_COUPLE_PAD = 15;
+  function muCoupleChoice(v, myId, myVehs) {
+    if (!v || !muIsLoco(v) || !myId) return '';
+    if (v.id === myId) return '';
+    if (myVehs && myVehs.some(function (x) { return x && x.id === v.id; })) return '';
+    return '<button type="button" data-a="coupleEng" data-act="coupleEng" data-id="' + String(v.id).replace(/"/g, '') + '">Couple</button>';
+  }
+  function muEndsClose(a, b, pad) {
+    pad = pad == null ? MU_COUPLE_PAD : pad;
+    if (!a || !b) return false;
+    for (let i = 0; i < a.length; i++) {
+      const x = a[i];
+      if (!x) continue;
+      const tx = x.t != null ? x.t : x.s;
+      const dx = x.d != null ? x.d : 0;
+      for (let j = 0; j < b.length; j++) {
+        const y = b[j];
+        if (!y) continue;
+        const ty = y.t != null ? y.t : y.s;
+        if (tx == null || tx !== ty) continue;
+        const dy = y.d != null ? y.d : 0;
+        if (Math.abs(dx - dy) <= pad) return true;
+      }
+    }
+    return false;
+  }
+  function muTryCardCouple(ui) {
+    ui = ui || {};
+    const toast = ui.toast;
+    const myVehs = ui.myVehs;
+    const otherVehs = ui.otherVehs;
+    if (!myVehs || !otherVehs) {
+      if (toast) toast('Move closer to couple.');
+      return false;
+    }
+    const block = muCoupleBlock(myVehs, otherVehs);
+    if (block) { if (toast) toast(block, 'bad'); return false; }
+    const close = ui.adjacent ? !!ui.adjacent() : muEndsClose(ui.myEnds, ui.otherEnds, ui.pad != null ? ui.pad : MU_COUPLE_PAD);
+    if (!close) { if (toast) toast('Move closer to couple.'); return false; }
+    if (ui.hideModal) ui.hideModal();
+    const ok = ui.join && ui.join();
+    if (ok === false) return false;
+    return true;
+  }
+  function muUniqueVehs(ui) {
+    const out = [], seen = {};
+    ((ui && ui.myVehs) || []).concat((ui && ui.otherVehs) || []).forEach(function (v) {
+      if (v && v.id && !seen[v.id]) { seen[v.id] = 1; out.push(v); }
+    });
+    return out;
+  }
+  function muMenuButton(v, myId, myVehs) {
+    if (!v || !muIsLoco(v) || !myId || v.id === myId) return '';
+    const lead = (myVehs || []).find(function (x) { return x && x.id === myId && muIsLoco(x); }) || null;
+    const same = !!(myVehs && myVehs.some(function (x) { return x && x.id === v.id; }));
+    const id = String(v.id).replace(/"/g, '');
+    if (same && lead && (v.mu === lead.id || lead.mu === v.id)) {
+      return '<button type="button" data-a="cutMu" data-act="cutMu" data-id="' + id + '">Cut MU</button>';
+    }
+    return '<button type="button" data-a="muEng" data-act="muEng" data-id="' + id + '">MU</button>';
+  }
+  function muEngineChoices(v, myId, myVehs) {
+    if (!v || !muIsLoco(v) || !myId || v.id === myId) return '';
+    return muCoupleChoice(v, myId, myVehs) + muMenuButton(v, myId, myVehs);
+  }
+  function muCutNow(v, vehs, myId, ui) {
+    ui = ui || {};
+    const lead = muControl(vehs || [], myId);
+    if (!lead || !v || v === lead) return false;
+    if (v.mu === lead.id) v.mu = null;
+    if (lead.mu === v.id) lead.mu = null;
+    v.dit = true;
+    lead.muLead = !!(vehs || []).some(function (x) { return x && muIsLoco(x) && x !== lead && x.mu === lead.id; });
+    if (ui.toast) ui.toast(muLabel(lead) + ' and ' + muLabel(v) + " are no longer MU'd.");
+    if (ui.save) ui.save();
+    if (ui.hideModal) ui.hideModal();
+    return true;
+  }
+  function muTryCardMu(ui) {
+    ui = ui || {};
+    const other = ui.other;
+    const myVehs = ui.myVehs || [];
+    const lead = muControl(myVehs, ui.myEngine);
+    if (!lead || !other || lead.id === other.id) return false;
+    const same = myVehs.some(function (x) { return x && x.id === other.id; });
+    if (same) return muNow(other, myVehs, ui.myEngine, ui);
+    muQuietJoin++;
+    let ok = false;
+    try { ok = muTryCardCouple(ui); }
+    finally { muQuietJoin--; }
+    if (!ok) return false;
+    return muNow(other, muUniqueVehs(ui), ui.myEngine, ui);
+  }
   const MU_API = {
-    version: 'mw59ef177', isLoco: muIsLoco, isHeld: muHeld, label: muLabel, phy: muPhy,
+    version: 'mw59ef178', isLoco: muIsLoco, isHeld: muHeld, label: muLabel, phy: muPhy,
     heal: muHeal, control: muControl, powered: muPowered, tractive: muTractive,
     coupleBlock: muCoupleBlock, afterCouple: muAfterCouple, apply: muApply, prompt: muPrompt,
-    muNow: muNow, cardButton: muCardButton
+    muNow: muNow, cardButton: muCardButton, coupleChoice: muCoupleChoice,
+    menuButton: muMenuButton, engineChoices: muEngineChoices,
+    endsClose: muEndsClose, tryCardCouple: muTryCardCouple, tryCardMu: muTryCardMu,
+    cutMu: muCutNow, COUPLE_PAD: MU_COUPLE_PAD
   };
 
   const SHOP = {
@@ -12371,7 +12471,7 @@ function showWaybill(id, go) { const v = V(id), loco = TYPES[v.type] && TYPES[v.
   const head = loco ? `<h2>${roadOf(v)} ${v.num}</h2>${wbCard(v).replace(' (caboose)', '')}<p style="font-size:13px">${mine ? '<b>This is your engine.</b>' : 'Tap Make this my engine to run this unit.'}</p>`
     : `<h2>Waybill: ${roadOf(v)} ${v.num}</h2>${wbCard(v)}<p style="font-size:13px">${loadLine(v) || (v.wb && v.wb.loaded ? 'Load' : 'Empty')} · ${carDest(v) === 'IC-INT' ? '<b>Ready for ICG</b>: put it on ICG Interchange 1 or 2.' : carDest(v) === 'NW-INT' ? '<b>Ready for N&amp;W</b>: take it to the N&amp;W Interchange at Neoga.' : carDest(v) === 'PC-INT' ? '<b>Ready for PC</b>: take it to the PC Interchange at Effingham.' : 'Tag: ' + esc(NII_SHARED.tagShow(carDest(v) || '-'))}${v.work ? ' · ' + workLine(v) : ''}${hireNote(v)}</p>`;
   showModal(head + `${NII_SHARED.maint ? NII_SHARED.maint.cardHtml(v, 'mattoon') : ''}
-  <div class="btns">${loco && !mine ? `<button data-act="makeEngine" data-id="${v.id}">Make this my engine</button>` : ''}${mine ? `<button data-act="giveUpEngine" data-id="${v.id}">Give up engine</button>` : ''}${(NII_SHARED.mu && NII_SHARED.mu.cardButton(v, (C(v.cid) && C(v.cid).veh || []).map(V), myEngineId())) || ''}${go && !loco ? '<button data-act="tapGo">Move engine here</button>' : ''}${loco ? '' : '<button data-act="waybills" class="alt">All waybills</button>'}<button data-act="close" class="alt">Back to game</button></div>`); }
+  <div class="btns">${loco && !mine ? `<button data-act="makeEngine" data-id="${v.id}">Make this my engine</button>` : ''}${(NII_SHARED.mu && NII_SHARED.mu.engineChoices(v, myEngineId(), (locoCons() && locoCons().veh || []).map(V))) || ''}${mine ? `<button data-act="giveUpEngine" data-id="${v.id}">Give up engine</button>` : ''}${go && !loco ? '<button data-act="tapGo">Move engine here</button>' : ''}${loco ? '' : '<button data-act="waybills" class="alt">All waybills</button>'}<button data-act="close" class="alt">Back to game</button></div>`); }
 function showWaybills() { const isIx = d => /^(IC-INT|NW-INT|PC-INT)$/.test(d || ''); const vs = Object.values(state.veh).filter(v => TYPES[v.type].cap).sort((a, b) => (isIx(carDest(a)) ? 0 : 1) - (isIx(carDest(b)) ? 0 : 1) || roadOf(a).localeCompare(roadOf(b)));
   const row = v => { const w = waybillOf(v); return `<li><button class="alt wbrow" data-act="wbCar" data-id="${v.id}"><b>${roadOf(v)} ${v.num}</b> ${w.loaded ? esc(w.what) : 'empty'} → ${esc(w.toRoad === 'NI&I' ? w.cons : w.to + ' (' + w.toRoad + ')')}</button></li>`; };
   const rdy = vs.filter(v => isIx(carDest(v))), rest = vs.filter(v => !isIx(carDest(v)));
@@ -12693,6 +12793,43 @@ document.addEventListener('click', e => {
   else if (a === 'makeEngine') { hideModal(); { const bz = window.NII_CALLSHEET && NII_CALLSHEET.engineBusy && NII_CALLSHEET.engineBusy(b.dataset.id); if (bz) toast(bz, 'bad'); else claimEngine(b.dataset.id); } } // Nov 24 (mw59ef134): out of service for fuel and sand
   else if (a === 'giveUpEngine') { hideModal(); releaseEngine(); }
   else if (a === 'muNow') { const v = V(b.dataset.id || (document.querySelector && (document.querySelector('#modal [data-id]') || {}).dataset.id)); const c = v && C(v.cid); if (v && c && NII_SHARED.mu) NII_SHARED.mu.muNow(v, c.veh.map(V), myEngineId(), { toast, save, hideModal, showModal }); }
+  else if (a === 'coupleEng' || a === 'muEng' || a === 'cutMu') {
+    const v = V(b.dataset.id || (document.querySelector && (document.querySelector('#modal [data-id]') || {}).dataset.id));
+    const c = locoCons(), o = v && C(v.cid);
+    if (!v || !NII_SHARED.mu) return;
+    if (a === 'cutMu') {
+      const vehs = (c && c.veh.map(V)) || (o && o.veh.map(V)) || [v];
+      NII_SHARED.mu.cutMu(v, vehs, myEngineId(), { toast, save, hideModal });
+      return;
+    }
+    if (!c || !o) return;
+    const endsOf = cons => cons ? [front(cons), rear(cons)].map(p => ({ t: p.s, d: p.d })) : [];
+    const ui = {
+      other: v, myVehs: c.veh.map(V), otherVehs: o.veh.map(V), myEnds: endsOf(c), otherEnds: endsOf(o),
+      toast, save, hideModal, showModal, myEngine: myEngineId(),
+      join: () => {
+        const cf = front(c), cr = rear(c), of_ = front(o), or_ = rear(o);
+        const pts = [
+          { mine: cf, other: of_, dirSign: 1, hit: { veh: V(o.veh[0]), w: 'f' } },
+          { mine: cf, other: or_, dirSign: 1, hit: { veh: V(o.veh[o.veh.length - 1]), w: 'r' } },
+          { mine: cr, other: of_, dirSign: -1, hit: { veh: V(o.veh[0]), w: 'f' } },
+          { mine: cr, other: or_, dirSign: -1, hit: { veh: V(o.veh[o.veh.length - 1]), w: 'r' } }
+        ];
+        let best = null, bd = 1e9;
+        for (const p of pts) {
+          if (!p.mine || !p.other || p.mine.s !== p.other.s) continue;
+          const d = Math.abs(p.mine.d - p.other.d);
+          if (d < bd) { bd = d; best = p; }
+        }
+        if (!best) return false;
+        if (!merge(c, o, best.hit, best.dirSign)) return false;
+        c.v = 0; reindex();
+        return true;
+      }
+    };
+    if (a === 'muEng') NII_SHARED.mu.tryCardMu(ui);
+    else NII_SHARED.mu.tryCardCouple(ui);
+  }
   else if (a === 'callSheet') { if (window.NII_CALLSHEET) NII_CALLSHEET.open(); }
   else if (a === 'simTime') { if (window.NII_CALLSHEET && NII_CALLSHEET.openSimTime) NII_CALLSHEET.openSimTime(); }
   else if (a === 'dayDone') { if (window.NII_CALLSHEET && NII_CALLSHEET.pendingTieUps()) NII_CALLSHEET.showTieUps(); else { hideModal(); state.help = false; save(); } }
@@ -14588,7 +14725,7 @@ function boot() {
   requestAnimationFrame(frame);
 }
 // test hooks
-window.__game = { mapSnap, fixEnginePG, migratePG, migrateICC, showTasks, neogaStatus, cabExempt, icSetOut, endDayM: () => endDay(), BFX, bfTick, inBF, bfAhead, carDest, cicNext, needOf, paySpotOnLeave, checkJob, syncTasks, placedDest, onGrainTrack, buildCustJobs, doneWork, startWork, finishWork, carTag, bfNear: K => trainNearBF(K, locoCons()), BF, segName: i => SEG[i].name, segLen: i => SEG[i].len, segEnds: i => [SEG[i].a, SEG[i].b], icCut, crossStart, get crossGo() { return state.crossGo; },
+window.__game = { showWaybill, merge, mapSnap, fixEnginePG, migratePG, migrateICC, showTasks, neogaStatus, cabExempt, icSetOut, endDayM: () => endDay(), BFX, bfTick, inBF, bfAhead, carDest, cicNext, needOf, paySpotOnLeave, checkJob, syncTasks, placedDest, onGrainTrack, buildCustJobs, doneWork, startWork, finishWork, carTag, bfNear: K => trainNearBF(K, locoCons()), BF, segName: i => SEG[i].name, segLen: i => SEG[i].len, segEnds: i => [SEG[i].a, SEG[i].b], icCut, crossStart, get crossGo() { return state.crossGo; },
   get state() { return state; }, myEngineId, setMyEngine, claimEngine, releaseEngine, startJSON: () => START, restart, carTag: id => carTag(V(id)), carLoad: id => carLoad(V(id)), FH_FREIGHT, tagsDrawn: () => TAGS_DRAWN.slice(), get tagsOn() { return tagsOn; }, setTags, SUBDIVS, DEST, SEG, SI, tapTarget, covered: n => !!(COVER[n] && COVER[n].size), planRoute: (car) => planRoute(locoCons(), { car: V(car).cid }), planEnd: (car, end) => { const t0 = performance.now(), r = planRoute(locoCons(), { car: V(car).cid, end: end === 'f' ? 'A' : 'B' }); return { ms: performance.now() - t0, n: r.legs ? r.legs.length : 0, hit: r.hit, msg: r.msg, segs: r.legs && r.legs.map(L => L.segs.map(i => SEG[i].name).join('>')) }; }, bestEnd: car => { const r = planRoute(locoCons(), { car: V(car).cid }); return r.hit === 'A' ? 'f' : r.hit === 'B' ? 'r' : null; }, sideName: (car, end) => sideName(V(car).cid, end === 'f' ? 'A' : 'B'), setMode, NODES, P, FH, PAD, TYPES, MPH,
   pause(p) { paused = p; }, advance(sec) { advanceTime(sec); sceneCam(1); drawMap(); drawScene(0); updateUI(); },
   w2s, xy, locoCons, jobStatus, atPad, scan: (p, d, s) => scan(p, d, s), front, rear, reindex, save, load: () => { load(); reindex(); },
