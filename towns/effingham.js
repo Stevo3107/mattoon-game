@@ -171,7 +171,7 @@ const PC_ROUTE_ODDS = 0.20; // mixed-cut reassignment IC <-> PC (same rule as Ne
 const ROUTE_CLEAR_ODDS = 0.80; // tower usually lines us; otherwise we hold for a PC train (same odds as Neoga)
 const INBOUND_ODDS = { HOUSE: 0.18, GRAIN: 0.35, BURGESS: 0.12, SCRAP: 0.10, PROPANE: 0.08, GLASS: 0.15 };
 const PC_SHARE = 0.35; // share of inbound cars PC sets on the PC Interchange
-const WORK_H = { 'EF HOUSE': [2, 3], 'EF GRAIN': [3, 5], 'EF BURGESS': [2, 4], 'EF SCRAP': [2, 3], 'EF PROPANE': [24, 48], 'EF GLASS': [3, 5] };
+const WORK_H = { 'EF HOUSE': [2, 3], 'EF GRAIN': [20 / 60, 30 / 60], 'EF BURGESS': [2, 4], 'EF SCRAP': [2, 3], 'EF PROPANE': [24, 48], 'EF GLASS': [3, 5] }; // mw59ef179: Illini Grain 20-30 min/car
 // Nov 12 (Stephen): loaded soda-ash on GAC releases in 20-48 game hours; ground limestone on GLC in 12-16 (uniform integer, inclusive). Other Midstate tracks keep 3-5 h.
 const SODA_WORK_H = [20, 48];
 const LIME_WORK_H = [12, 16];
@@ -189,8 +189,9 @@ function workH(v) {
   if (isSodaAsh(v)) return rollWorkHrs(v, SODA_WORK_H);
   if (isLime(v)) return rollWorkHrs(v, LIME_WORK_H);
   if (v.workHrs != null) return v.workHrs;
-  const [a, b] = WORK_H[v.dest] || [2, 3];
-  return a + (b - a) * seeded((+v.num || 7) * 131 + Math.round(E.time))();
+  const range = WORK_H[v.dest] || [2, 3], r = seeded((+v.num || 7) * 131 + Math.round(E.time));
+  if (SH.jobHours) { const rec = SH.jobHours({ dest: v.dest, range: range, rand: r, car: v }); return rec.hours; }
+  return range[0] + (range[1] - range[0]) * r();
 }
 function clockWhen(t) {
   const tod = clock(t), d0 = Math.floor((E.time || 0) / 86400), d1 = Math.floor(t / 86400);
@@ -2034,7 +2035,7 @@ const pickVia = v => { const back = v.via || 'IC'; if (R() < PC_ROUTE_ODDS) { v.
 // startWork / doneWork. The clock time counts even while the crew is in Mattoon (releaseDue runs on arrival and every advance).
 function startWorkN(v, sp) { if (typeof v.work === 'number') v.work = { until: E.time + Math.max(0, workH(v) - v.work) * 3600 }; // old saves: hours already worked
   if (v.work) return; if (!v.ngFee) { v.ngFee = 1; const fee = SH.switchFee(v); book('earn', fee); IND(v.dest, 'in'); IND(v.dest, 'inc', fee); toast(`${roadOf(v)} ${v.num} spotted at the ${sp.name}: switching fee $${fee}.`, 'good'); }
-  const hrs = workH(v); let until = E.time + hrs * 3600; if (MILLER(v.dest)) until = monAM(until); v.work = { from: E.time, until, hrs }; workPrep(v, E.time); }
+  const hrs = workH(v); let until = E.time + hrs * 3600; if (MILLER(v.dest)) until = monAM(until); v.work = { from: E.time, until, hrs, elevDelay: !!v._elevDelay }; if (v._elevDelay) delete v._elevDelay; workPrep(v, E.time); }
 function releaseDue() { for (const q of standingCars()) { const v = q.v; if (!v.work || !DEST[v.dest]) continue; if (typeof v.work === 'number') { const sp = carAtSpot(v, q.pm); if (sp) startWorkN(v, sp); else continue; }
     if (!SH.ngRelease(v, E.time)) continue; const via = v.outVia;
     if (SH.isNii && SH.isNii(v) && v.loaded) { book('earn', ECON.NII_LOADED); IND(v.from, 'inc', ECON.NII_LOADED); }
@@ -4458,7 +4459,7 @@ function carModal(q) { const v = q.v, c = q.c, live = c.veh.some(isLoco), i = c.
   const left = sideOfHead(c) > 0 ? 'tail' : 'head'; // which path end is screen-left
   const canL = left === 'tail' ? i > 0 : i < n - 1, canR = left === 'tail' ? i < n - 1 : i > 0;
   const locoNote = isLoco(v) ? (mine ? '<b>This is your engine.</b>' : 'Tap Make this my engine to run this unit.') : '';
-  showModal(`<h2>${roadOf(v)} ${v.num}</h2>${wbCard(v)}<p style="font-size:13px">${locoNote || (v.type === 'caboose' || isLoco(v) ? '' : (SH.liveLoadLine(v, E.time) || (v.loaded ? 'Load' : 'Empty')) + ' · ')}${(!isLoco(v) && v.type !== 'caboose') ? (v.dest === 'IC-INT' ? '<b>Ready for ICG</b>: take it north to Neoga.' : v.dest === 'PC-INT' ? '<b>Ready for PC</b>: leave it on the PC Interchange.' : v.dest === 'NW-INT' ? '<b>Ready for N&amp;W</b>: take it to Neoga.' : /^Y[1-4]$/.test(v.dest || '') || v.idle ? '<b>Hold</b>: company empty, leave it in the yard.' : 'Tag: ' + esc(carTag(v).code)) : ''}${v.work && v.work.until ? ` · spotted, done about ${clockWhen(v.work.until)}` : (v.work ? ` · at the spot` : '')}${SH.hireLine && SH.hireLine(v, winterNow()) ? ' · ' + SH.hireLine(v, winterNow()) : ''}</p>${SH.maint ? SH.maint.cardHtml(v, 'effingham') : ''}
+  showModal(`<h2>${roadOf(v)} ${v.num}</h2>${wbCard(v)}<p style="font-size:13px">${locoNote || (v.type === 'caboose' || isLoco(v) ? '' : (SH.liveLoadLine(v, E.time) || (v.loaded ? 'Load' : 'Empty')) + ' · ')}${(!isLoco(v) && v.type !== 'caboose') ? (v.dest === 'IC-INT' ? '<b>Ready for ICG</b>: take it north to Neoga.' : v.dest === 'PC-INT' ? '<b>Ready for PC</b>: leave it on the PC Interchange.' : v.dest === 'NW-INT' ? '<b>Ready for N&amp;W</b>: take it to Neoga.' : /^Y[1-4]$/.test(v.dest || '') || v.idle ? '<b>Hold</b>: company empty, leave it in the yard.' : 'Tag: ' + esc(carTag(v).code)) : ''}${v.work && v.work.until ? ` · spotted, done about ${clockWhen(v.work.until)}${v.work.elevDelay ? ' (elevator delay)' : ''}` : (v.work ? ` · at the spot` : '')}${SH.hireLine && SH.hireLine(v, winterNow()) ? ' · ' + SH.hireLine(v, winterNow()) : ''}</p>${SH.maint ? SH.maint.cardHtml(v, 'effingham') : ''}
   <div class="btns">${isLoco(v) && !mine ? '<button data-a="makeEngine">Make this my engine</button>' : ''}${(SH.mu && SH.mu.engineChoices(v, myEngineId(), (liveCut() && liveCut().veh) || [])) || ''}${mine ? '<button data-a="giveUpEngine">Give up engine</button>' : ''}${canL ? '<button data-a="uncL">Uncouple ◀ side</button>' : ''}${canR ? '<button data-a="uncR">Uncouple ▶ side</button>' : ''}${!live && !isLoco(v) ? '<button data-a="apCar">Run engine here</button>' : ''}<button data-a="close" class="alt">Back</button></div>`);
   carModal.q = q; }
 let UNC_ON = false; // Nov 3: the UN-COUPLE button works as in Mattoon: press it, tap a car, the cut is made on the engine side of that car (it and the cars beyond it stay)
