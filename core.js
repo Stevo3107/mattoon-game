@@ -124,11 +124,13 @@ window.NII_SHARED = (() => {
     const placed = [], rows = [], seen = Object.create(null);
     g.textAlign = 'center'; g.textBaseline = 'middle';
     const scMin = TAG_FS_MIN / TAG_FS;
-    for (const h of hs) {
-      if (!h || h.x1 < 0 || h.x0 > VW) continue;
+    for (const h of hs) { // mw59ef181: every car in the list, including the last in a cut; never treat last-as-caboose here
+      if (!h) continue;
       const t = h.t; if (!t) continue;
+      let x0 = h.x0, x1 = h.x1; if (x0 > x1) { const sw = x0; x0 = x1; x1 = sw; }
+      if (x1 < 0 || x0 > VW) continue;
       const sty = (t.cls === 'caboose' && t.color) ? { color: t.color, ink: t.ink || '#f4f1ea' } : tagColors(t.code);
-      const mid = (h.x0 + h.x1) / 2, carW = Math.max(0, h.x1 - h.x0), st = TAG_STATE[h.id] || {};
+      const mid = (x0 + x1) / 2, carW = Math.max(12, x1 - x0), st = TAG_STATE[h.id] || {};
       let strip = !!st.strip;
       if (strip) { if (carW >= TAG_TEXT_OUT_W) strip = false; }
       else if (carW < TAG_TEXT_MIN_W) strip = true;
@@ -161,7 +163,7 @@ window.NII_SHARED = (() => {
         else if (minOff === 0) off = placed.some(p => r.strip === !!p.strip && xHit(r, p, pad + TAG_HYST)) ? prevOff : 0;
         else off = minOff;
       }
-      const y = r.prefY - off, x = r.cx - r.w / 2, px = Math.max(x + 4 * (r.strip ? 1 : r.sc), Math.min(x + r.w - 4 * (r.strip ? 1 : r.sc), r.mid));
+      const yRaw = r.prefY - off, y = Math.max(2, Math.min((VH || 800) - r.TAG_H - 28, yRaw)), x = r.cx - r.w / 2, px = Math.max(x + 4 * (r.strip ? 1 : r.sc), Math.min(x + r.w - 4 * (r.strip ? 1 : r.sc), r.mid));
       TAG_STATE[r.id] = { strip: r.strip, off };
       const rec = { id: r.id, code: r.t.code, load: r.t.load, color: r.sty.color, sub: r.t.sub, x, y, w: r.w, h: r.TAG_H, cx: r.cx, strip: r.strip, chip: r.strip, fs: r.fs };
       placed.push(rec);
@@ -312,12 +314,21 @@ window.NII_SHARED = (() => {
   function blueFlags(H) {
     const S = () => { const s = H.S(); for (const K in H.defs) if (!s[K]) s[K] = bfFresh(); return s; };
     const nm = K => H.defs[K].name;
+    function enginesBehind(K) { // mw59ef181: any locomotive on the customer's track, not just the engine you are running
+      try { if (H.enginesOn) { const x = H.enginesOn(K); return Array.isArray(x) ? x.length > 0 : !!x; } } catch (e) { }
+      try { if (H.onTrack && H.onTrack(K)) return true; } catch (e) { }
+      return false;
+    }
     function tick() { const st = S(), day = H.day();
-      for (const K in H.defs) { const f = st[K]; const on = H.onTrack(K);
-        if (on) { f.visit = day; f.at = 1; }
+      for (const K in H.defs) { const f = st[K]; const on = H.onTrack(K), eng = enginesBehind(K);
+        if (f.up && eng) { // flag already up with engines still inside: drop it so they can leave
+          f.up = false; f.rm = null; f.stuck = false;
+          if (!f.engDrop) { f.engDrop = 1; if (H.toast) H.toast(nm(K) + ' took its blue flag down so the engine can leave the track.'); if (H.save) H.save(); }
+        } else if (!eng) { f.engDrop = 0; }
+        if (on || eng) { f.visit = day; f.at = 1; }
         if (f.rm != null && H.time() >= f.rm) { f.up = false; f.rm = null; f.stuck = false; H.toast(`${nm(K)} took down its blue flag. You can switch them now.`, 'good'); H.save(); }
-        if (f.at && !on && !H.near(K)) { f.at = 0; if (H.onLeave) H.onLeave(K); } // Dec 2 (mw59ef152, Stephen): pay held spot rep when the crew leaves; flag may also go up
-        if (!f.up && f.visit === day && f.raised !== day && !on && !H.near(K) && H.carsOn(K).length) {
+        if (f.at && !on && !eng && !H.near(K)) { f.at = 0; if (H.onLeave) H.onLeave(K); } // Dec 2 / mw59ef181: pay only after the engines have left; switching engines is not leaving
+        if (!f.up && !eng && f.visit === day && f.raised !== day && !on && !H.near(K) && H.carsOn(K).length) {
           f.up = true; f.raised = day; f.stuck = false;
           const paid = f.payNote; delete f.payNote;
           H.toast(paid ? `${nm(K)} put up its blue flag: they're working the cars. ${paid}` : `${nm(K)} put up its blue flag: they're working the cars. Stay off their track.`); H.save(); } } }
@@ -897,10 +908,11 @@ window.NII_SHARED = (() => {
   function isCaboose(v) {
     return !!(v && (v.type === 'caboose' || v.cls === 'caboose'));
   }
-  function isLocoUnit(v) {
+  function isLocoUnit(v) { // mw59ef181: any locomotive, by kind/cls, not a type whitelist
     if (!v) return false;
-    if (v.type === 'gp9' || v.type === 'f7a' || v.type === 'loco' || v.cls === 'loco') return true;
+    if (v.kind === 'loco' || v.cls === 'loco' || v.loco === true) return true;
     try { if (typeof TYPES !== 'undefined' && TYPES[v.type] && TYPES[v.type].kind === 'loco') return true; } catch (e) { }
+    if (v.type === 'gp9' || v.type === 'f7a' || v.type === 'loco') return true;
     return false;
   }
   function isRevenueFreight(v) {
@@ -2707,7 +2719,7 @@ window.NII_SHARED = (() => {
     isF7: function (v) { return !!(v && (v.type === 'f7a' || v.art === 'f7a' || (v.art && /^f7a/.test(v.art)))); }
   };
 
-  function muIsLoco(v) { return !!(v && (typeof isLocoUnit === 'function' ? isLocoUnit(v) : (v.type === 'gp9' || v.type === 'f7a' || v.kind === 'loco'))); }
+  function muIsLoco(v) { return !!(v && (typeof isLocoUnit === 'function' ? isLocoUnit(v) : (v.kind === 'loco' || v.cls === 'loco' || v.loco === true || (typeof TYPES !== 'undefined' && TYPES[v.type] && TYPES[v.type].kind === 'loco') || v.type === 'gp9' || v.type === 'f7a' || v.type === 'loco'))); }
   function muHeld(v) {
     if (!v) return false;
     if (v.shopHold) return true;
@@ -2914,7 +2926,7 @@ window.NII_SHARED = (() => {
     return muNow(other, muUniqueVehs(ui), ui.myEngine, ui);
   }
   const MU_API = {
-    version: 'mw59ef178', isLoco: muIsLoco, isHeld: muHeld, label: muLabel, phy: muPhy,
+    version: 'mw59ef181', isLoco: muIsLoco, isHeld: muHeld, label: muLabel, phy: muPhy,
     heal: muHeal, control: muControl, powered: muPowered, tractive: muTractive,
     coupleBlock: muCoupleBlock, afterCouple: muAfterCouple, apply: muApply, prompt: muPrompt,
     muNow: muNow, cardButton: muCardButton, coupleChoice: muCoupleChoice,
@@ -3819,6 +3831,39 @@ window.NII_SHARED = (() => {
     if (h.save) { try { h.save(); } catch (e) { } }
     return job;
   }
+  function mtClearTestEngineHolds(opts) { // mw59ef181: test saves only. One-time: drop shop holds on player-usable engines so they can move. Never the live save.
+    opts = opts || {};
+    try { if (typeof NII === 'undefined' || !NII.TEST) return { ok: false, n: 0, why: 'not a test save' }; } catch (e) { return { ok: false, n: 0, why: 'not a test save' }; }
+    const st = opts.state || (opts.host && opts.host.townState && opts.host.townState()) || null;
+    if (!st) return { ok: false, n: 0, why: 'no state' };
+    if (st._mt181EngineClear) return { ok: true, n: 0, already: true };
+    const list = [];
+    const add = v => { if (v && typeof v === 'object') list.push(v); };
+    if (st.veh && typeof st.veh === 'object' && !Array.isArray(st.veh)) Object.values(st.veh).forEach(add);
+    if (Array.isArray(opts.cars)) opts.cars.forEach(add);
+    if (Array.isArray(st.cuts)) st.cuts.forEach(c => (c && c.veh || []).forEach(add));
+    const seen = new Set();
+    let n = 0;
+    const isEng = v => {
+      try { if (opts.host && mtLoco(opts.host, v)) return true; } catch (e) { }
+      return typeof isLocoUnit === 'function' && isLocoUnit(v);
+    };
+    for (const v of list) {
+      if (!v) continue;
+      const key = v.id != null ? String(v.id) : v;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      if (!isEng(v)) continue;
+      if (v.shopHold || v.shopJob) {
+        v.shopHold = false;
+        v.shopJob = null;
+        n++;
+      }
+    }
+    if (Array.isArray(st.shopJobs)) st.shopJobs = st.shopJobs.filter(j => !(j && j.carId && seen.has(String(j.carId)) && list.some(v => v && v.id === j.carId && isEng(v))));
+    st._mt181EngineClear = 1;
+    return { ok: true, n };
+  }
   function mtCanAfford(h, amt) { const m = h && h.money ? h.money() : 0; return m >= amt; }
   function mtCallKnockers(v, town, opts) {
     opts = opts || {};
@@ -3919,10 +3964,10 @@ window.NII_SHARED = (() => {
   }
   if (typeof document !== 'undefined' && document.addEventListener) document.addEventListener('click', e => { const b = e.target && e.target.closest && e.target.closest('[data-mt]'); if (!b) return; e.preventDefault(); e.stopPropagation(); mtAct(b.getAttribute('data-mt'), b.getAttribute('data-id'), b.getAttribute('data-town')); }, true);
   const MAINT_API = {
-    version: 'mw59ef176', CONFIG: MAINT,
+    version: 'mw59ef181', CONFIG: MAINT,
     register: (town, host) => { MT_HOSTS[town] = Object.assign({ town }, host); return MT_HOSTS[town]; },
     registerSite: (town, site) => { const l = MT_SITES[town] || (MT_SITES[town] = []); const i = l.findIndex(s => s.id === site.id); if (i >= 0) l[i] = site; else l.push(site); return site; },
-    sites: mtSites, host: mtHost, tick: mtTick, isBad: mtIsBad, isHeld: mtHeld, job: mtJob, cond: mtCond, wear: mtWear,
+    sites: mtSites, host: mtHost, tick: mtTick, isBad: mtIsBad, isHeld: mtHeld, job: mtJob, cond: mtCond, wear: mtWear, clearTestEngineHolds: mtClearTestEngineHolds,
     setBad: (v, code, town, src) => mtSetBad(mtHost(town), v, code, src || 'service', !!MAINT.ENGINE.DEFECTS[code] || code === 'inspection'),
     callKnockers: mtCallKnockers, repairHere: mtRepairHere, finish: (v, town) => mtFinish(mtHost(town), v),
     capMph: mtCapMph, departBlock: mtDepartBlock, tagNote: mtTagNote, drawPill: mtDrawPill, cardHtml: mtCardHtml, act: mtAct,
@@ -11690,6 +11735,12 @@ const C = id => state.cons[id];
 
 
 
+function healTestEngineHolds() { // mw59ef181: test saves only; one-time clear of shop holds on player engines. Never touches nii-towns-v10.
+  try {
+    if (typeof NII === 'undefined' || !NII.TEST) return;
+    if (NII_SHARED.maint && NII_SHARED.maint.clearTestEngineHolds) NII_SHARED.maint.clearTestEngineHolds({ state: state, cars: Object.values((state && state.veh) || {}) });
+  } catch (e) { }
+}
 function isSpot180() { try { return !!(typeof NII !== 'undefined' && NII.TEST && /^spot180/i.test(NII.TEST)); } catch (e) { return false; } }
 function ensureSpot180() { // mw59ef180: ?test=spot180 / spot180ef only. Cars already spotted at CIC, Farm Supply, Prairie Grain and the house track. Never the live save.
   try { if (!isSpot180() || !state || !state.veh || state.spot180) return; } catch (e) { return; }
@@ -11713,7 +11764,7 @@ function ensureSpot180() { // mw59ef180: ?test=spot180 / spot180ef only. Cars al
     put('s180hse1', 'boxcar40', { art: 'boxcar40_pc', road: 'PC', num: '180141', loaded: true, load: { c: 'Appliances', t: 22 }, dest: 'HOUSE' }, mid(SI.HSE, hd + L40 + 8, L40, 1));
   } catch (e) { console.warn('spot180', e); }
   state.spot180 = 1;
-  try { save(); } catch (e) { }
+  // mw59ef181: do not save() here. newState() runs this before load() and a save would wipe an existing ?test=spot180ef game.
 }
 
 function ensureTestF7s() { // mw59ef177: two F7As in the test game only (primer + NI&I blue 49). Never touch the live save.
@@ -11750,7 +11801,7 @@ function newState() {
   addVeh('nb1', 'boxcar40', { num: '4403', art: 'boxcar40_nii', idle: true }); addVeh('nb2', 'boxcar40', { num: '4428', art: 'boxcar40_nii', idle: true });
   place(['nb1', 'nb2'], { s: SI.Y3, d: 700, dir: 1 }, [true, true]); // one coupled cut mid-Yard 3, clear of both ladders
   try { if (typeof ensureTestF7s === 'function') ensureTestF7s(); } catch (e) { }
-  try { if (typeof ensureSpot180 === 'function') ensureSpot180(); } catch (e) { }
+  try { if (typeof ensureSpot180 === 'function') ensureSpot180(); } catch (e) { } try { healTestEngineHolds(); } catch (e) { }
   icSetOut(1); // Day 1: IC has already set out its first cut on IC Inbound
   state.job = makeJob(0);
   return state;
@@ -12108,7 +12159,7 @@ const trainNearBF = (K, c) => { if (!c) return false; const z = BF[K], segs = ne
   const nodes = new Set([SEG[z.seg].a, SEG[z.seg].b, ...(z.near || []).flatMap(i => [SEG[i].a, SEG[i].b])]), hit = p => walk(p, BLUE_FLAG.near, 'loose', null, id => nodes.has(id) ? true : undefined) === true;
   return [front(c), rear(c)].some(p => hit(p) || hit(rev(p))); };
 const BFX = NII_SHARED.blueFlags({ defs: BF, S: bfS, onTrack: K => consInBF(K, locoCons()), near: K => trainNearBF(K, locoCons()),
-  carsOn: K => Object.values(state.veh).filter(v => !locoOf(C(v.cid)) && (inBF(K, v.f) || inBF(K, v.r)) && (K !== 'GRAIN' || (v.work && BF.GRAIN.dests.includes(v.dest)))), day: () => dayNo(), time: () => state.time,
+  carsOn: K => Object.values(state.veh).filter(v => !locoOf(C(v.cid)) && (inBF(K, v.f) || inBF(K, v.r)) && (K !== 'GRAIN' || (v.work && BF.GRAIN.dests.includes(v.dest)))), enginesOn: K => Object.values(state.veh).filter(v => v && ((TYPES[v.type] && TYPES[v.type].kind === 'loco') || (NII_SHARED.isLocoUnit && NII_SHARED.isLocoUnit(v))) && (inBF(K, v.f) || inBF(K, v.r))), day: () => dayNo(), time: () => state.time,
   toast: (m, k) => toast(m, k), save: () => save(), seeded: n => seeded(n), sfx: n => sfx(n), penalize: (f, r) => { book('fines', f, { note: 'Penalty' }); state.rep -= r; state.dayBad = true; }, onLeave: K => paySpotOnLeave(K) });
 // feet before the moving end runs past an UP flag going in (Infinity if none ahead within maxD)
 function bfMarks(z) { return z.ds ? z.ds.map((d, i) => ({ d, inDir: i === 0 ? 1 : -1 })) : [{ d: z.d, inDir: z.inDir }]; } // Nov 25 (mw59ef143, Stephen): Prairie Grain has a mark at each end
@@ -13027,7 +13078,7 @@ function migratePG() { // Nov 25 (mw59ef143): Prairie Grain is a full #10 runaro
 }
 function load() {
   try { localStorage.removeItem('nii-mattoon-test-v4'); localStorage.removeItem('nii-mattoon-test-v5'); localStorage.removeItem('nii-mattoon-test-v6'); localStorage.removeItem('nii-mattoon-test-v7'); } catch (e) { } // old saves can hold unapproved cars (Day 1 flour car)
-  try { const s = NII.loadTown('mattoon'); if (s && s.v === 1 && s.veh && s.cons) { state = s; if (window.NII_LEDGER && NII_LEDGER.migrate) NII_LEDGER.migrate(state); migrateICC(); migratePG(); migrateTasks(); try { NII_SHARED.migrateNiiEmpties && NII_SHARED.migrateNiiEmpties(state.veh); } catch (e) { } try { repairStackedM(); } catch (e) { } try { if (NII_SHARED.healNumSeries) NII_SHARED.healNumSeries(typeof NII !== 'undefined' && NII.env && NII.env(), Object.values(state.veh || {})); } catch (e) { } trainHome(); try { stripStraysM(); } catch (e) { } try { ensureTestF7s(); } catch (e) { } try { if (typeof ensureSpot180 === 'function') ensureSpot180(); } catch (e) { } return true; } } catch (e) { }
+  try { const s = NII.loadTown('mattoon'); if (s && s.v === 1 && s.veh && s.cons) { state = s; if (window.NII_LEDGER && NII_LEDGER.migrate) NII_LEDGER.migrate(state); migrateICC(); migratePG(); migrateTasks(); try { NII_SHARED.migrateNiiEmpties && NII_SHARED.migrateNiiEmpties(state.veh); } catch (e) { } try { repairStackedM(); } catch (e) { } try { if (NII_SHARED.healNumSeries) NII_SHARED.healNumSeries(typeof NII !== 'undefined' && NII.env && NII.env(), Object.values(state.veh || {})); } catch (e) { } trainHome(); try { stripStraysM(); } catch (e) { } try { ensureTestF7s(); } catch (e) { } try { const hadSpot180 = !!(state && state.spot180); if (typeof ensureSpot180 === 'function') ensureSpot180(); if (!hadSpot180 && state && state.spot180) save(); } catch (e) { } try { healTestEngineHolds(); } catch (e) { } return true; } } catch (e) { }
   return false;
 }
 
