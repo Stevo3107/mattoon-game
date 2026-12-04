@@ -271,7 +271,7 @@ const kindOf = v => v.coal ? 'coal' : ({ boxcar: 'box', boxcarIC: 'box', boxcar5
 const cutLen = c => c.veh.reduce((a, v) => a + vL(v), 0);
 function myEngineId() { try { return NII.env().myEngine || null; } catch (e) { return null; } }
 function setMyEngine(id) { try { const e = NII.env(); e.myEngine = id || null; NII.write(); } catch (e) { } }
-function locoLabel(v) { if (!v) return 'the engine'; return 'GP9 ' + v.num; }
+function locoLabel(v) { if (!v) return 'the engine'; return (SH && SH.locoLabel) ? SH.locoLabel(v) : 'engine ' + (v.num || ''); } // mw59ef182: shared label (was 'GP9 ' + num for every unit)
 function claimEngine(id) {
   const q = standingCars().find(o => o.v && o.v.id === id && isLoco(o.v)); if (!q) return false;
   const cur = myEngineId(), oldC = liveCut();

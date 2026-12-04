@@ -2427,11 +2427,11 @@ window.NII_SHARED = (() => {
   }
   // ---- mw59ef169 PAINT SHOP (Stephen): scheme editor is universal; town packs only say which towns have a shop and where. Repaint jobs sit a car out of service; condition is left alone (maintenance comes later).
   // ---- mw59ef177 F7A paint compositor + engine MU (do not edit Danny's art files)
-  const F7_ORDER = ['body', 'roof', 'nose', 'nose_front', 'wing', 'stripe_a', 'stripe_b', 'stripe_c', 'running', 'handrails', 'step_rails'];
-  const F7_INHERIT = { nose: 'body', nose_front: 'nose', roof: 'body', step_rails: 'body' };
+  const F7_ORDER = ['body', 'roof', 'nose', 'nose_front', 'wing', 'stripe_a', 'stripe_b', 'stripe_c', 'running', 'handrails', 'roof_grabs', 'step_rails'];
+  const F7_INHERIT = { nose: 'body', nose_front: 'nose', roof: 'body', roof_grabs: 'roof', step_rails: 'body' };
   const F7_DEFAULTS = { body: '#8e9194', running: '#2e3033', handrails: '#c9ccce' };
   const F7_SLOT_FT = { logo_side: [6.0, 2.45], name_side: [10.3, 1.5], number_side: [3.8, 1.25], logo_nose: [2.7, 2.2], number_board: [2.7, 1.0] };
-  const F7_BASE = 'fleet3d-paint/f7a/e30/';
+  const F7_BASE = 'fleet3d-paint-v2/f7a/e30/';
   const F7_LOGO = 'art/logos/ni-i-prairie-route/v3/option-a1-name-on-map.png';
   const F7_LOGO_SVG = 'art/logos/ni-i-prairie-route/v3/option-a1-name-on-map.svg';
   const F7_LOGO_VARS = { primary: '#7a3426', secondary: '#c6a44e', text: '#f4efe2' };
@@ -2491,11 +2491,14 @@ window.NII_SHARED = (() => {
     return F7_ORDER.map(r => r + '=' + (f7Inherit(sch, r) || '')).join(';') + '#' + h + '#' + slots + '#' + (sch.logoPrimary || '') + (sch.logoSecondary || '') + (sch.logoText || '');
   }
   function f7LoadImg(url) {
-    if (F7_LAYERS_CACHE && F7_LAYERS_CACHE.has(url)) return Promise.resolve(F7_LAYERS_CACHE.get(url));
+    if (F7_LAYERS_CACHE && F7_LAYERS_CACHE.has(url)) {
+      const hit = F7_LAYERS_CACHE.get(url);
+      return hit ? Promise.resolve(hit) : Promise.reject(new Error('f7 img ' + url));
+    }
     return new Promise((ok, no) => {
       const im = new Image();
       im.onload = () => { if (F7_LAYERS_CACHE) F7_LAYERS_CACHE.set(url, im); ok(im); };
-      im.onerror = () => no(new Error('f7 img ' + url));
+      im.onerror = () => { if (F7_LAYERS_CACHE) F7_LAYERS_CACHE.set(url, null); no(new Error('f7 img ' + url)); };
       im.src = url + (typeof NII_BUILD !== 'undefined' && NII_BUILD ? '?v=' + NII_BUILD : '');
     });
   }
@@ -2669,7 +2672,7 @@ window.NII_SHARED = (() => {
   }
   function f7EditorFields(s) {
     s = s || {};
-    const row = (id, label, val, optional) => '<label>' + label + '<input id="sp-f7-' + id + '" type="color" value="' + f7Hex(val || '#888888') + '">' + (optional ? '<span style="font-weight:400"><input id="sp-f7-' + id + 'on" type="checkbox"' + (val ? ' checked' : '') + '> use</span>' : '') + '</label>';
+    const row = (id, label, val, optional) => '<label>' + label + shopColorInput('sp-f7-' + id, val || '#888888') + (optional ? '<span style="font-weight:400"><input id="sp-f7-' + id + 'on" type="checkbox"' + (val ? ' checked' : '') + '> use</span>' : '') + '</label>';
     const dec = s.decals || {};
     const num = (dec.number_side && dec.number_side.text) || '';
     const name = (dec.name_side && dec.name_side.text) || '';
@@ -2686,6 +2689,7 @@ window.NII_SHARED = (() => {
       + row('stripe_c', 'Stripe C (louver)', s.stripe_c, true)
       + row('running', 'Pilot / trucks', s.running || F7_DEFAULTS.running)
       + row('handrails', 'Handrails', s.handrails || F7_DEFAULTS.handrails)
+      + row('roof_grabs', 'Roof grabs (blank = roof)', s.roof_grabs, true)
       + row('step_rails', 'Step rails (blank = body)', s.step_rails, true)
       + row('logoPrimary', 'Logo primary', s.logoPrimary || F7_LOGO_VARS.primary)
       + row('logoSecondary', 'Logo gold / trim', s.logoSecondary || F7_LOGO_VARS.secondary)
@@ -2700,7 +2704,7 @@ window.NII_SHARED = (() => {
     const val = id => { const n = root.querySelector(id); return n ? n.value : ''; };
     const on = id => { const n = root.querySelector(id); return !!(n && n.checked); };
     const take = (id, optional) => { if (optional && !on('#sp-f7-' + id + 'on')) return ''; const v = val('#sp-f7-' + id); return v ? f7Hex(v) : ''; };
-    F7_ORDER.forEach(r => { const optional = /^(roof|nose|nose_front|wing|stripe_|step_rails)/.test(r); const c = take(r, optional); if (c) s[r] = c; else if (optional) delete s[r]; });
+    F7_ORDER.forEach(r => { const optional = /^(roof_grabs|roof|nose|nose_front|wing|stripe_|step_rails)/.test(r); const c = take(r, optional); if (c) s[r] = c; else if (optional) delete s[r]; });
     s.logoPrimary = take('logoPrimary', false); s.logoSecondary = take('logoSecondary', false); s.logoText = take('logoText', false);
     s.bodyStyle = 'f7a'; s.kind = 'f7a';
     const decals = {};
@@ -2711,7 +2715,7 @@ window.NII_SHARED = (() => {
     return s;
   }
   const F7_API = {
-    version: 'mw59ef177', ORDER: F7_ORDER, SCHEMES: F7_SCHEMES, CANVAS: F7_CANVAS, BASE: F7_BASE,
+    version: 'mw59ef185', ORDER: F7_ORDER, INHERIT: F7_INHERIT, SCHEMES: F7_SCHEMES, CANVAS: F7_CANVAS, BASE: F7_BASE,
     schemes: () => F7_SCHEMES.slice(), schemeOf: f7SchemeOf, pack: f7PackScheme,
     sprite: f7Sprite, prefetch: f7Prefetch, compose: f7Compose, makeUnit: f7MakeUnit,
     editorFields: f7EditorFields, readEditor: f7ReadEditor, key: f7Key,
@@ -2729,6 +2733,7 @@ window.NII_SHARED = (() => {
   }
   function muLabel(v) {
     if (!v) return 'the engine';
+    try { if (typeof NII_SHARED !== 'undefined' && NII_SHARED.locoLabel) return NII_SHARED.locoLabel(v, typeof TYPES !== 'undefined' ? TYPES : null); } catch (e) { } // mw59ef182: one label for every unit type
     const typ = (v.type === 'f7a' || (v.art && /^f7a/.test(v.art))) ? 'F7A' : ((typeof TYPES !== 'undefined' && TYPES[v.type] && TYPES[v.type].name) || (v.type === 'gp9' ? 'GP9' : 'engine'));
     return v.num ? (typ + ' ' + v.num) : typ;
   }
@@ -2960,6 +2965,87 @@ window.NII_SHARED = (() => {
   const SCHEME_PIC = typeof Map === 'function' ? new Map() : null;
   function shopHex(c) { c = String(c || '#888888'); if (c[0] !== '#') c = '#' + c; if (c.length === 4) c = '#' + c[1] + c[1] + c[2] + c[2] + c[3] + c[3]; return c; }
   function shopRgb(c) { c = shopHex(c); return [parseInt(c.slice(1, 3), 16) || 0, parseInt(c.slice(3, 5), 16) || 0, parseInt(c.slice(5, 7), 16) || 0]; }
+  const SWATCH_KEY = 'nii-paint-swatches', SWATCH_CAP = 24;
+  function shopRgbHex(c) {
+    const hex = shopHex(c), rgb = shopRgb(hex);
+    return rgb[0] + ', ' + rgb[1] + ', ' + rgb[2] + ' / ' + hex.toUpperCase();
+  }
+  function shopColorInput(id, val, extra) {
+    const hex = shopHex(val || '#888888');
+    return '<input' + (id ? ' id="' + id + '"' : '') + ' type="color" value="' + hex + '"' + (extra || '') + '><span class="sp-rgb" data-sp-rgb>' + shopRgbHex(hex) + '</span>';
+  }
+  function loadSwatches() {
+    try {
+      if (typeof localStorage === 'undefined') return [];
+      const raw = localStorage.getItem(SWATCH_KEY);
+      const arr = raw ? JSON.parse(raw) : [];
+      if (!Array.isArray(arr)) return [];
+      const out = [], seen = {};
+      arr.forEach(c => {
+        const h = shopHex(c).toUpperCase();
+        if (!/^#[0-9A-F]{6}$/.test(h) || seen[h]) return;
+        seen[h] = 1; out.push(h);
+      });
+      return out.slice(0, SWATCH_CAP);
+    } catch (e) { return []; }
+  }
+  function saveSwatches(arr) {
+    try { if (typeof localStorage !== 'undefined') localStorage.setItem(SWATCH_KEY, JSON.stringify((arr || []).slice(0, SWATCH_CAP))); } catch (e) {}
+    return loadSwatches();
+  }
+  function addSwatch(c) {
+    const h = shopHex(c).toUpperCase();
+    if (!/^#[0-9A-F]{6}$/.test(h)) return loadSwatches();
+    const cur = loadSwatches().filter(x => x !== h);
+    cur.unshift(h);
+    return saveSwatches(cur);
+  }
+  function removeSwatch(c) {
+    const h = shopHex(c).toUpperCase();
+    return saveSwatches(loadSwatches().filter(x => x !== h));
+  }
+  function swatchChipHtml(c) {
+    const h = shopHex(c).toUpperCase();
+    return '<span class="sp-swatch" data-sp-swatch="' + h + '" style="background:' + h + '" title="' + shopRgbHex(h) + '"><button type="button" class="sp-swatch-x" data-sp="del-swatch" aria-label="Remove swatch">×</button></span>';
+  }
+  function swatchTrayHtml() {
+    const items = loadSwatches();
+    const chips = items.length ? items.map(swatchChipHtml).join('') : '<span class="sp-note">No saved colors yet.</span>';
+    return '<div class="sp-swatches" id="sp-swatches"><b>Saved colors</b> <span class="sp-note">Click a swatch to use it on the highlighted color. Colors you pick are saved here, on this browser, in every town — not in a game save. The × removes one.</span><div class="sp-swatch-row">' + chips + '</div></div>';
+  }
+  function syncColorLabel(inp) {
+    if (!inp) return;
+    let lab = inp.nextElementSibling;
+    if (!lab || !lab.getAttribute || lab.getAttribute('data-sp-rgb') == null) {
+      lab = inp.parentNode && inp.parentNode.querySelector('[data-sp-rgb]');
+    }
+    if (lab && lab.getAttribute && lab.getAttribute('data-sp-rgb') != null) lab.textContent = shopRgbHex(inp.value);
+  }
+  function paintSwatches(root) {
+    const row = root && root.querySelector('#sp-swatches .sp-swatch-row');
+    if (!row) return;
+    const items = loadSwatches();
+    row.innerHTML = items.length ? items.map(swatchChipHtml).join('') : '<span class="sp-note">No saved colors yet.</span>';
+  }
+  function setColorFocus(root, inp) {
+    if (!root || !inp) return;
+    root.querySelectorAll('input[type=color].sp-color-cur').forEach(n => n.classList.remove('sp-color-cur'));
+    inp.classList.add('sp-color-cur');
+    root._spColor = inp;
+  }
+  function applySwatch(root, hex) {
+    const inp = (root && root._spColor) || (root && root.querySelector('input[type=color]'));
+    if (!inp) return;
+    inp.value = shopHex(hex).toLowerCase();
+    if (inp.id) {
+      const on = root.querySelector('#' + inp.id + 'on');
+      if (on) on.checked = true;
+    }
+    setColorFocus(root, inp);
+    syncColorLabel(inp);
+    try { inp.dispatchEvent(new Event('input', { bubbles: true })); } catch (e) {}
+  }
+
   function shopEsc(s) { return String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/"/g, '&quot;'); }
   function shopId(p) { return (p || 's') + Date.now().toString(36) + Math.floor(Math.random() * 1e4).toString(36); }
   function shopHost(town) { if (town && SHOP_HOSTS[town]) return SHOP_HOSTS[town]; const keys = Object.keys(SHOP_HOSTS); return keys.length === 1 ? SHOP_HOSTS[keys[0]] : (town ? null : (keys[0] ? SHOP_HOSTS[keys[0]] : null)); }
@@ -3203,7 +3289,7 @@ window.NII_SHARED = (() => {
   }
   function stripeRowHtml(band, i) {
     band = band || { pos: 0.4, h: 0.1, color: '#ffffff' };
-    return '<div class="sp-row" data-sp-stripe="' + i + '">Stripe <input data-k="pos" type="number" min="0" max="1" step="0.05" value="' + band.pos + '" title="Position"> h <input data-k="h" type="number" min="0.02" max="0.4" step="0.02" value="' + band.h + '"> <input data-k="color" type="color" value="' + shopHex(band.color) + '"> <button type="button" data-sp="del-stripe">Remove</button></div>';
+    return '<div class="sp-row" data-sp-stripe="' + i + '">Stripe <input data-k="pos" type="number" min="0" max="1" step="0.05" value="' + band.pos + '" title="Position"> h <input data-k="h" type="number" min="0.02" max="0.4" step="0.02" value="' + band.h + '"> ' + shopColorInput('', band.color, ' data-k="color"') + ' <button type="button" data-sp="del-stripe">Remove</button></div>';
   }
   function editorHtml(s, opts) {
     s = normalizeScheme(s || {});
@@ -3222,6 +3308,12 @@ window.NII_SHARED = (() => {
       + '.sp-ed .sp-row{margin:4px 0}'
       + '.sp-ed .btns{margin-top:10px}'
       + '.sp-note{font-size:12px;color:#555}'
+      + '.sp-ed .sp-rgb{font:11px/1.3 ui-monospace,Menlo,Consolas,monospace;color:#444;margin-left:6px;white-space:nowrap}'
+      + '.sp-ed input[type=color].sp-color-cur{outline:2px solid #1b4388;outline-offset:1px}'
+      + '.sp-swatches{margin:10px 0 6px}'
+      + '.sp-swatch-row{display:flex;flex-wrap:wrap;gap:6px;margin-top:6px;align-items:center}'
+      + '.sp-swatch{position:relative;display:inline-block;width:28px;height:28px;border:1px solid #555;border-radius:3px;cursor:pointer;box-sizing:border-box}'
+      + '.sp-swatch-x{position:absolute;top:-7px;right:-7px;width:16px;height:16px;padding:0;line-height:14px;font-size:12px;border:1px solid #555;border-radius:50%;background:#fff;cursor:pointer}'
       + '</style>'
       + '<h2>Paint scheme editor</h2>'
       + '<p class="sp-note">Schemes are saved and can be used on any car of that body style, at this shop or later ones. This is the same editor everywhere.</p>'
@@ -3229,9 +3321,9 @@ window.NII_SHARED = (() => {
       + '<div class="sp-grid">'
       + '<label>Name<input id="sp-name" type="text" value="' + shopEsc(s.name) + '"></label>'
       + '<label>Body style<select id="sp-style">' + styles + '</select></label>'
-      + '<label>Body color<input id="sp-body" type="color" value="' + shopHex(s.body) + '"></label>'
-      + '<label>Second color (optional)<input id="sp-body2" type="color" value="' + shopHex(s.body2 || '#ffffff') + '"><span style="font-weight:400"><input id="sp-body2on" type="checkbox"' + (s.body2 ? ' checked' : '') + '> use second color</span></label>'
-      + '<label>Lettering color<input id="sp-letter" type="color" value="' + shopHex(s.letter) + '"></label>'
+      + '<label>Body color' + shopColorInput('sp-body', s.body) + '</label>'
+      + '<label>Second color (optional)' + shopColorInput('sp-body2', s.body2 || '#ffffff') + '<span style="font-weight:400"><input id="sp-body2on" type="checkbox"' + (s.body2 ? ' checked' : '') + '> use second color</span></label>'
+      + '<label>Lettering color' + shopColorInput('sp-letter', s.letter) + '</label>'
       + '<label>Lettering style<select id="sp-lstyle">' + lstyles + '</select></label>'
       + '<label>Reporting marks<input id="sp-marks" type="text" maxlength="8" value="' + shopEsc(s.marks) + '"></label>'
       + '<label>Herald<select id="sp-herald">' + heralds + '</select></label>'
@@ -3239,6 +3331,7 @@ window.NII_SHARED = (() => {
       + '<div id="sp-f7" style="margin-top:8px;' + (s.bodyStyle === 'f7a' ? '' : 'display:none;') + '">' + (typeof F7_API !== 'undefined' && F7_API.editorFields ? F7_API.editorFields(s) : '') + '</div>'
       + '<div id="sp-stripes" style="margin-top:8px' + (s.bodyStyle === 'f7a' ? ';display:none' : '') + '"><b>Stripes / bands</b> ' + stripes + '</div>'
       + '<button type="button" data-sp="add-stripe" class="act"' + (s.bodyStyle === 'f7a' ? ' style="display:none"' : '') + '>Add stripe</button>'
+      + swatchTrayHtml()
       + '<canvas id="sp-preview" width="640" height="260"></canvas>'
       + '<div class="btns">'
       + '<button type="button" data-sp="save" class="act">Save scheme</button>'
@@ -3279,6 +3372,14 @@ window.NII_SHARED = (() => {
         if (box) box.insertAdjacentHTML('beforeend', stripeRowHtml({ pos: 0.45, h: 0.08, color: '#ffffff' }, box.querySelectorAll('[data-sp-stripe]').length));
         refreshPreview(root); return;
       }
+      if (act === 'del-swatch') {
+        ev.preventDefault();
+        const chip = t.closest && t.closest('[data-sp-swatch]');
+        if (chip) { removeSwatch(chip.getAttribute('data-sp-swatch')); paintSwatches(root); }
+        return;
+      }
+      const chip = t.closest && t.closest('[data-sp-swatch]');
+      if (chip) { applySwatch(root, chip.getAttribute('data-sp-swatch')); refreshPreview(root); return; }
       if (act === 'del-stripe') { const row = t.closest('[data-sp-stripe]'); if (row) row.remove(); refreshPreview(root); return; }
       if (act === 'save' || act === 'save-as') {
         const s = readEditor(root);
@@ -3306,9 +3407,11 @@ window.NII_SHARED = (() => {
       }
       if (t && (t.id || (t.getAttribute && t.getAttribute('data-k')) || t.type === 'color' || t.type === 'checkbox')) refreshPreview(root);
     };
+    root.addEventListener('focusin', ev => { if (ev.target && ev.target.type === 'color') setColorFocus(root, ev.target); });
     root.addEventListener('click', on);
-    root.addEventListener('input', () => refreshPreview(root));
-    root.addEventListener('change', () => refreshPreview(root));
+    root.addEventListener('input', ev => { if (ev.target && ev.target.type === 'color') syncColorLabel(ev.target); refreshPreview(root); });
+    root.addEventListener('change', ev => { if (ev.target && ev.target.type === 'color') { syncColorLabel(ev.target); addSwatch(ev.target.value); paintSwatches(root); } refreshPreview(root); });
+    setColorFocus(root, root.querySelector('#sp-body') || root.querySelector('input[type=color]'));
   }
   function openEditor(opts) {
     opts = opts || {};
@@ -3430,12 +3533,45 @@ window.NII_SHARED = (() => {
     const r = sw.R && sw.R[0];
     return lined === 'R' && !!r && into.indexOf(r) >= 0;
   }
+  // mw59ef182 (Stephen: "my F7A is showing as a GP9 in the controls menu"): towns had their own locoLabel() that printed 'GP9 ' + num for every unit (Effingham's job bar had
+  // ' · GP9 ' hard-coded too, and Mattoon fell back to 'GP9' for any type without a name). One label for every unit, from the unit itself, never a GP9 default.
+  const LOCO_NAMES = { gp9: 'GP9', gp7: 'GP7', gp30: 'GP30', gp35: 'GP35', gp38: 'GP38', gp40: 'GP40', f7a: 'F7A', f7b: 'F7B', f3a: 'F3A', f9a: 'F9A', fa1: 'FA-1', sd7: 'SD7', sd9: 'SD9', sd24: 'SD24', sd38: 'SD38', sd40: 'SD40', sd40_2: 'SD40-2', sd45: 'SD45', sw1: 'SW1', sw7: 'SW7', sw8: 'SW8', sw9: 'SW9', sw1200: 'SW1200', e7a: 'E7A', e8a: 'E8A', u25b: 'U25B', u30c: 'U30C' };
+  function locoTypeName(v, TYPES) {
+    if (!v) return 'engine';
+    if (v.model) return String(v.model);
+    const k = String(v.type || '').toLowerCase(), a = String(v.art || '').toLowerCase();
+    if (LOCO_NAMES[k]) return LOCO_NAMES[k];
+    const m = a.match(/^([a-z]+[0-9]+(?:_[0-9]+)?[a-z]?)(?:[-_]|$)/); if (m && LOCO_NAMES[m[1]]) return LOCO_NAMES[m[1]];
+    const T = TYPES && TYPES[v.type]; if (T && T.name && !/^(loco|locomotive|engine)$/i.test(T.name)) return T.name;
+    const base = ((a || k).match(/^[a-z0-9]+/) || [])[0];
+    return base ? base.toUpperCase() : 'engine';
+  }
+  function locoLabel(v, TYPES) { if (!v) return 'the engine'; const n = locoTypeName(v, TYPES); return v.num ? n + ' ' + v.num : n; }
+  // mw59ef182 (Stephen: "I parked that F7 in the building, and it shows outside it when I pull my engine away"): the cutaway used to follow only the
+  // player's own train, so a car or engine left on an indoor track went back behind a solid building and read as standing outside. Now any cut with a
+  // unit on the indoor part of the track keeps the cutaway open. Hosts pass view.cuts (array or function); meta.seeThroughIndoorFt (number, or {track: ft})
+  // says how far inside the door the building reaches. Same for every town's indoor track.
+  function viewCuts(view) { if (!view) return []; const c = typeof view.cuts === 'function' ? view.cuts() : view.cuts; return Array.isArray(c) ? c : []; }
+  function indoorFromD(meta, t, view) {
+    const m = meta && meta.seeThroughIndoorFt, ft = m == null ? null : (typeof m === 'object' ? m[t] : m);
+    if (ft == null || !isFinite(+ft)) return 0;
+    const len = trackEnd(t, 'b', view);
+    return len > 0 ? Math.max(0, len - ft) : 0;
+  }
+  function indoorOccupied(meta, view) {
+    const tr = seeTracks(meta); if (!tr.length) return false;
+    const set = {}; tr.forEach(t => { set[t] = 1; });
+    return viewCuts(view).some(c => c && (c.veh || []).length && (c.path || []).some(g => g && set[g.t] && Math.max(g.d0, g.d1) > indoorFromD(meta, g.t, view) + 0.5));
+  }
+  function rectOccupied(points, rect, pad) {
+    const p = pad == null ? 3 : pad;
+    return (points || []).some(q => q && q[0] >= rect.x0 - p && q[0] <= rect.x1 + p && q[1] >= rect.y0 - p && q[1] <= rect.y1 + p);
+  }
   function seeThroughWant(meta, view) {
     if (!meta || !meta.seeThrough) return false;
     const cut = seeCut(view);
-    if (!cut) return false;
-    if (cutOnTracks(cut, seeTracks(meta))) return true;
-    return headingInto(meta, view, cut);
+    if (cut) { if (cutOnTracks(cut, seeTracks(meta))) return true; if (headingInto(meta, view, cut)) return true; }
+    return indoorOccupied(meta, view);
   }
   function seeThroughAlpha(meta, view, opts) {
     opts = opts || {};
@@ -3487,7 +3623,8 @@ window.NII_SHARED = (() => {
     defaults: () => ({ opacity: SEE.OPACITY, fade: SEE.FADE, foulFt: SEE.FOUL_FT }),
     want: seeThroughWant, alpha: seeThroughAlpha, state: id => (SEE_STATE[id] ? SEE_STATE[id].a : null),
     reset: id => { if (id) delete SEE_STATE[id]; else { for (const k of Object.keys(SEE_STATE)) delete SEE_STATE[k]; } },
-    cutOnTracks, cutFoulsSwitch, runnerNear: runnerNearShop, runnerSpan: shopRunnerSpan, runnerTracks: shopRunnerTracks
+    cutOnTracks, cutFoulsSwitch, runnerNear: runnerNearShop, runnerSpan: shopRunnerSpan, runnerTracks: shopRunnerTracks,
+    occupied: indoorOccupied, rectOccupied, indoorFrom: indoorFromD
   };
 
   function shopBldgBox(b) {
@@ -3634,6 +3771,20 @@ window.NII_SHARED = (() => {
   }
   function addDrawItems(items, ctx) {
     const h = shopHost(); const L = (typeof globalThis !== 'undefined' && globalThis.EF_SHOP_LAYOUT) || {};
+    const view = Object.assign({}, ctx || {});
+    if (view.liveCut == null && h && h.liveCut != null) view.liveCut = h.liveCut;
+    if (!view.switchOf && h && h.switchOf) view.switchOf = h.switchOf;
+    if (!view.switchLined && h && h.switchLined) view.switchLined = h.switchLined;
+    if (!view.trackLen && h && h.trackLen) view.trackLen = h.trackLen;
+    if (!view.switches && h && h.switches) view.switches = h.switches;
+    if (!view.lined && h && h.lined) view.lined = h.lined;
+    if (view.cuts == null && h && h.cuts != null) view.cuts = h.cuts; // mw59ef182
+    const plan = (typeof globalThis !== 'undefined' && globalThis.EF_SHOP_VIEW) || (h && h.oblique) || null;
+    if (plan && plan.layers) { // mw59ef185: Danny's car-shop oblique layers replace the old shop-building art and see-through drawing
+      drawObliqueGround(plan, view);
+      if (items) addObliqueItems(items, plan, view);
+      return;
+    }
     const b0 = (h && h.building) || (L && L.building); if (!b0 || !items) return;
     const b = Object.assign({}, b0);
     if (b.seeThrough == null && L && L.building && L.building.seeThrough != null) {
@@ -3647,24 +3798,19 @@ window.NII_SHARED = (() => {
     }
     if (!b.seeThroughTracks && h && h.track) b.seeThroughTracks = [h.track];
     if (!b.seeThroughSwitch && L && L.switchId) b.seeThroughSwitch = L.switchId;
-    const view = Object.assign({}, ctx || {});
-    if (view.liveCut == null && h && h.liveCut != null) view.liveCut = h.liveCut;
-    if (!view.switchOf && h && h.switchOf) view.switchOf = h.switchOf;
-    if (!view.switchLined && h && h.switchLined) view.switchLined = h.switchLined;
-    if (!view.trackLen && h && h.trackLen) view.trackLen = h.trackLen;
-    if (!view.switches && h && h.switches) view.switches = h.switches;
-    if (!view.lined && h && h.lined) view.lined = h.lined;
+    if (b.seeThroughIndoorFt == null && L && L.indoorFt != null) b.seeThroughIndoorFt = L.indoorFt; // mw59ef182: only the part inside the door counts as 'occupied'
     const B = shopBldgBox(b);
     items.push({ y: B.y0 - 0.5, f: () => drawPlaceholder(view, b, 'back') });
     items.push({ y: B.y1 + 0.5, f: () => drawPlaceholder(view, b, 'front') });
   }
   const SHOP_API = {
-    version: 'mw59ef177',
+    version: 'mw59ef185',
     defaults: () => ({ days: SHOP.REPAINT_DAYS, cost: SHOP.REPAINT_COST, job: SHOP.JOB_REPAINT }),
     register, mount, tick,
     schemes, getScheme, saveScheme, deleteScheme,
     applyToCar, applySchemeToCar: applyToCar, queueRepaint, requestRepaint: queueRepaint,
     openEditor, openShop,
+    rgbHex: shopRgbHex, colorInput: shopColorInput, swatches: loadSwatches, addSwatch, removeSwatch, applySwatch, SWATCH_KEY, SWATCH_CAP,
     withScheme, isHeld, bodyStyleOf, canRepaint,
     addDrawItems, drawPlaceholder, drawShopArt, shopArtOf, seeThrough: SEE_THROUGH_API,
     CLEAN: SHOP.CLEAN, BODY_STYLES: SHOP.BODY_STYLES, LETTER_STYLES: SHOP.LETTER_STYLES, HERALDS: SHOP.HERALDS
@@ -3973,7 +4119,114 @@ window.NII_SHARED = (() => {
     capMph: mtCapMph, departBlock: mtDepartBlock, tagNote: mtTagNote, drawPill: mtDrawPill, cardHtml: mtCardHtml, act: mtAct,
     bill: mtBill, netTable: mtNetTable, ledgerKey: mtKey
   };
-  return { kick: KICK_API, shop: SHOP_API, maint: MAINT_API, f7: F7_API, mu: MU_API, seeThrough: SEE_THROUGH_API, ART_L, carLen, syncCarLen, tagShow, tagColors, CUST, repairRoute, ROUTE_DIRECT, ROAD_ROUTE, normRoad, TOWN_IX, setPlacePicker, ownerRoad, farRoadOf, routeMain, routeAlt, pickRoute, routeRelease, nwPickup, nwMsg, NW_REP_CUT, NW_WRONG_FEE, numSeries, seriesOf, seriesKind, inSeries, seriesBlocks, healNumSeries, firstFreeNum, collectVehs, carRoad, usedNums, freeNum, PS1, NG, ngRng, ngRelease, ngRoll, ngAway, CABOOSE_RULE, cabOK, CABOOSE_TOAST, hopperArt, BLUE_FLAG, SPOT_REP, HOUSE_DOOR_FLAGS, blueFlags, wbCard, wbStamp, STOP_DEC, AP_MOVES, AP, PLAN, apVdes, apAccel, PICK, standHitR, audioOn, sfx, SUBDIVS, drawTags, tagLoad, liveLoad, liveLoadLine, workFrac, workKind, ECON, STORAGE_DAY, PHY, FUEL_CAP, TRUCK_GAL, TRUCK_COST, isLease, switchFee, hireRate, hireSpecOf, hireLine, demurrage, crewFuel, driveStep, consume, fuelGph, RESTART_HTML, VIEW_CARS, LPG_ART, GON_ART, PS2_ART, CF_ART, CF_GRAIN_ART, PS2K_GRAIN_ART, PS2K_GRAIN_SHARE, beamFree, LIME_ART, CF_GRAIN_SHARE, OWNER_VIA, ownerVia, biasVia, isNii, isCaboose, isLocoUnit, isRevenueFreight, cabooseMarks, cabooseTag, CABOOSE_TAG, markCaboose, healNonRevenue, openVias, openTowns, viaToDest, destToVia, townOfCustomer, townOfIx, haulMiles, HAUL_MILES, freightPay, roadToVia, pickNiiOutbound, flipVia, emptyNiiDest, parkNiiEmpty, migrateNiiEmpties, stampRelease, niiGoAway, niiKind, niiKindFits, NII_REQ_CUST, niiEligibleCustomers, niiPickOutLoad, isIdleNiiEmpty, collectIdleNii, assignNiiRequest, runNiiRequests, isPropaneDest, isIfsDest, isLpgTank, isOtherTank, carDestOk, pickViewCar, isScrapDest, isGon, isGlassDest, isGrainDest, jobHours, elevDelayNote, ELEV_DELAY, isPs2, isCf, isCf2, cfGrainOk, GLASS_MOVES, pickGlassMove, pickGrainCar, SAND_ART, ACF_2BAY_ART, SODA_OUTSTANDING_CAP, isSodaAshCar, sodaOutstandingCount, LIME_OUTSTANDING_CAP, isLimeCar, limeOutstandingCount, BURGESS_LUMBER, BURGESS_MATERIALS, BURGESS_SHIPPER_GAP, pickBurgessMove, stencilOf, stencilTareT, stencilCapT, applyStencil, clampLoadToStencil, GLASS_SHIPPERS, SODA_GREEN_RIVER, SODA_SP, SODA_OTHER, BOTTLE_CONSIGNEES, pickGlassShipper, pickBottleConsignee, EF_WEEK, efWeekPlan, efSeason, BEAM, beamFleet, blockTogether, isBeamArt, isBeamMeta, scrapKindOf, scrapLoadOf, scrapOverlayKey, withScrapLoad, prefetchScrapLoads, armScrapGon, prepareScrapGons, setIgcxPlaces, igcxPlaces, igcxForceArt, isIgcx, isIgcxArt, igcxFleet, igcxReady, igcxRtDays, igcxMonthQuota, igcxWeekCuts, igcxFree, igcxIdleHome, igcxAtHome, igcxGoAway, igcxTick, igcxRouteRelease, igcxSimulateYear, igcxRoster, igcxArtKey, igcxPaintOf, igcxVariantOf, IGCX_FLEET_SIZE, IGCX_AWAY_MAX, IGCX_NW_CUT, efRoll, EF };
+
+  // ---- mw59ef184 OBLIQUE / UPRIGHT BUILDING LAYERS (Danny Midstate, reusable)
+  const OBLIQUE_ART_IM = {};
+  function obliqueImg(src) { if (!src) return null; let i = OBLIQUE_ART_IM[src]; if (!i) { i = new Image(); i.src = src; OBLIQUE_ART_IM[src] = i; } return i; }
+  function obliqueSrc(layer, plan) {
+    if (!layer) return null;
+    if (layer.src) return layer.src;
+    const TA = (typeof window !== 'undefined' && window.NII_TOWN_ART) || {}, BART = (typeof window !== 'undefined' && window.NII_CORE && window.NII_CORE.BART) || {};
+    const names = [layer.file + '@2x', layer.file, layer.file + '@2x.png', layer.file + '.png'];
+    for (let i = 0; i < names.length; i++) { const k = names[i]; if (TA[k]) return TA[k]; if (BART[k]) return BART[k]; }
+    const base = (plan && plan.assetBase) || (layer && layer.assetBase) || '';
+    return base ? (base + layer.file + '@2x.png') : null;
+  }
+  function drawObliqueLayer(ctx, layer, plan) {
+    if (!ctx || !ctx.g || !layer) return false;
+    const src = obliqueSrc(layer, plan); if (!src) return false;
+    const im = obliqueImg(src); if (!im || !im.complete || !im.naturalWidth) return true; // key/path exists: wait for decode, don't invent art
+    const cam = ctx.cam, sx = ctx.sx, sy = ctx.sy, g = ctx.g;
+    if (!cam || !sx || !sy) return false;
+    const hz = ctx.hz || (h => h * cam.z * (ctx.HK != null ? ctx.HK : 0.9));
+    const ppf = (plan && plan.pxPerFt2x != null) ? +plan.pxPerFt2x : (layer.pxPerFt2x != null ? +layer.pxPerFt2x : 10.1);
+    const wFt = (layer.sizeFt && layer.sizeFt[0] != null) ? +layer.sizeFt[0] : (im.naturalWidth / ppf);
+    const hFt = (layer.sizeFt && layer.sizeFt[1] != null) ? +layer.sizeFt[1] : (im.naturalHeight / ppf);
+    const baseRow = layer.baselineRow2x != null ? +layer.baselineRow2x : im.naturalHeight;
+    const dx = sx(layer.worldX0), topY = sy(layer.baselineWorldY) - hz(baseRow / ppf);
+    const dw = wFt * cam.z, dh = hz(hFt);
+    const a = layer.alpha != null ? +layer.alpha : 1;
+    g.save();
+    if (a < 0.999) g.globalAlpha = a;
+    g.drawImage(im, dx, topY, dw, dh);
+    g.restore();
+    return true;
+  }
+  function obliqueOccupied(plan, view) {
+    if (!plan) return false;
+    const occ = plan.occupy || {};
+    if (occ.tracks && occ.tracks.length && view) {
+      const meta = { seeThroughTracks: occ.tracks, seeThroughIndoorFt: occ.indoorFt };
+      if (indoorOccupied(meta, view)) return true;
+    }
+    if (occ.rect) {
+      const raw = view && (view.points != null ? view.points : view.vehPoints);
+      const pts = typeof raw === 'function' ? raw() : raw;
+      if (pts && rectOccupied(pts, occ.rect, occ.pad != null ? occ.pad : 2)) return true;
+    }
+    return false;
+  }
+  function playerEntranceWant(plan, view) { // mw59ef185: only the player's own live cut (Stephen, 12:54 PM Dec 4)
+    if (!plan || !view) return false;
+    const occ = plan.occupy || {};
+    const meta = {
+      seeThroughTracks: occ.tracks || plan.seeThroughTracks || [],
+      seeThroughIndoorFt: occ.indoorFt != null ? occ.indoorFt : plan.indoorFt,
+      seeThroughSwitch: occ.switchId || occ.switch || plan.switchId
+    };
+    const pad = occ.doorPadFt != null ? +occ.doorPadFt : (plan.doorPadFt != null ? +plan.doorPadFt : 55);
+    const cut = seeCut(view);
+    if (!cut) return false;
+    if (headingInto(meta, view, cut)) return true;
+    const tracks = seeTracks(meta);
+    if (!tracks.length) return false;
+    return (cut.path || []).some(function (g) {
+      if (!g || tracks.indexOf(g.t) < 0) return false;
+      return Math.max(g.d0, g.d1) >= indoorFromD(meta, g.t, view) - pad;
+    });
+  }
+  function drawObliqueFlat(ctx, layer, plan) { // mw59ef185: top-down overlay (shop floor), squash y by K like glass-boxcar-floor
+    if (!ctx || !ctx.g || !layer) return false;
+    const src = obliqueSrc(layer, plan); if (!src) return false;
+    const im = obliqueImg(src); if (!im || !im.complete || !im.naturalWidth) return true;
+    const cam = ctx.cam, sx = ctx.sx, sy = ctx.sy, g = ctx.g;
+    if (!cam || !sx || !sy) return false;
+    const K = ctx.K != null ? ctx.K : 0.6;
+    const x0 = +layer.worldX0, x1 = layer.worldX1 != null ? +layer.worldX1 : (x0 + ((layer.sizeFt && layer.sizeFt[0]) || 0));
+    const yN = +layer.worldYNorth, yS = +layer.worldYSouth;
+    const wFt = x1 - x0, dFt = yS - yN;
+    const a = layer.alpha != null ? +layer.alpha : 1;
+    g.save();
+    if (a < 0.999) g.globalAlpha = a;
+    g.translate(sx((x0 + x1) / 2), sy((yN + yS) / 2));
+    g.scale(cam.z, cam.z * K);
+    g.drawImage(im, -wFt / 2, -dFt / 2, wFt, dFt);
+    g.restore();
+    return true;
+  }
+  function drawObliqueGround(plan, ctx) {
+    if (!plan || !plan.layers) return;
+    plan.layers.forEach(function (L) {
+      if (L && (L.kind === 'groundOverlay' || L.kind === 'flat')) drawObliqueFlat(ctx, L, plan);
+    });
+  }
+  function addObliqueItems(items, plan, ctx) {
+    if (!items || !plan || !plan.layers) return;
+    const view = ctx || {};
+    const want = (plan.fadeWhen === 'playerEntrance') ? playerEntranceWant(plan, view) : obliqueOccupied(plan, view);
+    const fadeMeta = { seeThroughOpacity: plan.opacity != null ? +plan.opacity : 0.2 };
+    const alphaFade = (typeof SEE_THROUGH_API !== 'undefined' && SEE_THROUGH_API.alpha) ? SEE_THROUGH_API.alpha(fadeMeta, view, { id: plan.fadeId || 'oblique-roof', want }) : (want ? fadeMeta.seeThroughOpacity : 1);
+    plan.layers.forEach(function (L) {
+      if (L && (L.kind === 'groundOverlay' || L.kind === 'flat')) return;
+      const y = L.sortY != null ? +L.sortY : +L.baselineWorldY;
+      items.push({ y: y, f: function () {
+        const a = (L.fade === 'roof' || L.fade === 'front') ? alphaFade : 1;
+        drawObliqueLayer(view, Object.assign({}, L, { alpha: a }), plan);
+      } });
+    });
+  }
+  const OBLIQUE_API = { version: 'mw59ef185', draw: drawObliqueLayer, drawFlat: drawObliqueFlat, drawGround: drawObliqueGround, addItems: addObliqueItems, occupied: obliqueOccupied, playerEntrance: playerEntranceWant, src: obliqueSrc };
+  return { kick: KICK_API, shop: SHOP_API, maint: MAINT_API, f7: F7_API, mu: MU_API, seeThrough: SEE_THROUGH_API, oblique: OBLIQUE_API, locoLabel, locoTypeName, ART_L, carLen, syncCarLen, tagShow, tagColors, CUST, repairRoute, ROUTE_DIRECT, ROAD_ROUTE, normRoad, TOWN_IX, setPlacePicker, ownerRoad, farRoadOf, routeMain, routeAlt, pickRoute, routeRelease, nwPickup, nwMsg, NW_REP_CUT, NW_WRONG_FEE, numSeries, seriesOf, seriesKind, inSeries, seriesBlocks, healNumSeries, firstFreeNum, collectVehs, carRoad, usedNums, freeNum, PS1, NG, ngRng, ngRelease, ngRoll, ngAway, CABOOSE_RULE, cabOK, CABOOSE_TOAST, hopperArt, BLUE_FLAG, SPOT_REP, HOUSE_DOOR_FLAGS, blueFlags, wbCard, wbStamp, STOP_DEC, AP_MOVES, AP, PLAN, apVdes, apAccel, PICK, standHitR, audioOn, sfx, SUBDIVS, drawTags, tagLoad, liveLoad, liveLoadLine, workFrac, workKind, ECON, STORAGE_DAY, PHY, FUEL_CAP, TRUCK_GAL, TRUCK_COST, isLease, switchFee, hireRate, hireSpecOf, hireLine, demurrage, crewFuel, driveStep, consume, fuelGph, RESTART_HTML, VIEW_CARS, LPG_ART, GON_ART, PS2_ART, CF_ART, CF_GRAIN_ART, PS2K_GRAIN_ART, PS2K_GRAIN_SHARE, beamFree, LIME_ART, CF_GRAIN_SHARE, OWNER_VIA, ownerVia, biasVia, isNii, isCaboose, isLocoUnit, isRevenueFreight, cabooseMarks, cabooseTag, CABOOSE_TAG, markCaboose, healNonRevenue, openVias, openTowns, viaToDest, destToVia, townOfCustomer, townOfIx, haulMiles, HAUL_MILES, freightPay, roadToVia, pickNiiOutbound, flipVia, emptyNiiDest, parkNiiEmpty, migrateNiiEmpties, stampRelease, niiGoAway, niiKind, niiKindFits, NII_REQ_CUST, niiEligibleCustomers, niiPickOutLoad, isIdleNiiEmpty, collectIdleNii, assignNiiRequest, runNiiRequests, isPropaneDest, isIfsDest, isLpgTank, isOtherTank, carDestOk, pickViewCar, isScrapDest, isGon, isGlassDest, isGrainDest, jobHours, elevDelayNote, ELEV_DELAY, isPs2, isCf, isCf2, cfGrainOk, GLASS_MOVES, pickGlassMove, pickGrainCar, SAND_ART, ACF_2BAY_ART, SODA_OUTSTANDING_CAP, isSodaAshCar, sodaOutstandingCount, LIME_OUTSTANDING_CAP, isLimeCar, limeOutstandingCount, BURGESS_LUMBER, BURGESS_MATERIALS, BURGESS_SHIPPER_GAP, pickBurgessMove, stencilOf, stencilTareT, stencilCapT, applyStencil, clampLoadToStencil, GLASS_SHIPPERS, SODA_GREEN_RIVER, SODA_SP, SODA_OTHER, BOTTLE_CONSIGNEES, pickGlassShipper, pickBottleConsignee, EF_WEEK, efWeekPlan, efSeason, BEAM, beamFleet, blockTogether, isBeamArt, isBeamMeta, scrapKindOf, scrapLoadOf, scrapOverlayKey, withScrapLoad, prefetchScrapLoads, armScrapGon, prepareScrapGons, setIgcxPlaces, igcxPlaces, igcxForceArt, isIgcx, isIgcxArt, igcxFleet, igcxReady, igcxRtDays, igcxMonthQuota, igcxWeekCuts, igcxFree, igcxIdleHome, igcxAtHome, igcxGoAway, igcxTick, igcxRouteRelease, igcxSimulateYear, igcxRoster, igcxArtKey, igcxPaintOf, igcxVariantOf, IGCX_FLEET_SIZE, IGCX_AWAY_MAX, IGCX_NW_CUT, efRoll, EF };
 })();
 
 // Nov 25: finance ledger lives in src/ledger.js (NII_LEDGER). Hang it on NII_SHARED when the file has already loaded.
@@ -11741,7 +11994,7 @@ function healTestEngineHolds() { // mw59ef181: test saves only; one-time clear o
     if (NII_SHARED.maint && NII_SHARED.maint.clearTestEngineHolds) NII_SHARED.maint.clearTestEngineHolds({ state: state, cars: Object.values((state && state.veh) || {}) });
   } catch (e) { }
 }
-function isSpot180() { try { return !!(typeof NII !== 'undefined' && NII.TEST && /^spot180/i.test(NII.TEST)); } catch (e) { return false; } }
+function isSpot180() { try { return !!(typeof NII !== 'undefined' && NII.TEST && /^spot18\d/i.test(NII.TEST)); } catch (e) { return false; } } // mw59ef182: spot182 behaves like spot180 in Mattoon
 function ensureSpot180() { // mw59ef180: ?test=spot180 / spot180ef only. Cars already spotted at CIC, Farm Supply, Prairie Grain and the house track. Never the live save.
   try { if (!isSpot180() || !state || !state.veh || state.spot180) return; } catch (e) { return; }
   try { if (typeof ensureTestF7s === 'function') ensureTestF7s(); } catch (e) { }
@@ -11825,7 +12078,7 @@ const front = c => V(c.veh[0]).f, rear = c => V(c.veh[c.veh.length - 1]).r;
 const locoOf = c => { if (!c) return null; const vehs = c.veh.map(V); const id = typeof myEngineId === 'function' && myEngineId(); if (id) { const mine = vehs.find(v => v && v.id === id && TYPES[v.type] && TYPES[v.type].kind === 'loco'); if (mine) return mine; } return vehs.find(v => TYPES[v.type] && TYPES[v.type].kind === 'loco'); };
 function myEngineId() { try { return NII.env().myEngine || null; } catch (e) { return null; } }
 function setMyEngine(id) { try { const e = NII.env(); e.myEngine = id || null; NII.write(); } catch (e) { } }
-function locoLabel(v) { if (!v) return 'the engine'; const T = TYPES[v.type] || {}; return (T.name || 'GP9') + ' ' + v.num; }
+function locoLabel(v) { if (!v) return 'the engine'; if (NII_SHARED.locoLabel) return NII_SHARED.locoLabel(v, TYPES); const T = TYPES[v.type] || {}; return (T.name || 'engine') + ' ' + (v.num || ''); } // mw59ef182: shared label, never a GP9 default
 function claimEngine(id) {
   const v = V(id); if (!v || !TYPES[v.type] || TYPES[v.type].kind !== 'loco') return false;
   const cur = myEngineId(), old = locoCons();
