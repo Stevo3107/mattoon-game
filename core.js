@@ -971,12 +971,12 @@ window.NII_SHARED = (() => {
     return !d || d === 'HOLD' || /^YARD \d+$/.test(d) || d === 'RA' || /^Y[1-4]$/.test(d);
   }
   function niiOnEngine(v, cut) {
-    if (cut && (cut.veh || []).some(x => x && (x.type === 'gp9' || x.type === 'loco'))) return true;
+    if (cut && (cut.veh || []).some(x => x && isLocoUnit(x))) return true;
     try {
       const st = (typeof window !== 'undefined' && window.__game && window.__game.state) || null;
       if (st && v && v.cid && st.cons && st.cons[v.cid]) {
         const ids = st.cons[v.cid].veh || [];
-        return ids.some(id => { const o = st.veh && st.veh[id]; return o && o.type === 'gp9'; });
+        return ids.some(id => { const o = st.veh && st.veh[id]; return o && isLocoUnit(o); });
       }
     } catch (e) { }
     return false;
@@ -1135,7 +1135,7 @@ window.NII_SHARED = (() => {
     const tracks = opts.tracks || ['NWI'], want = opts.dest || 'NW-INT', who = opts.name || (want === 'PC-INT' ? 'PC' : 'N&W');
     const r = { cars: [], wrong: [], pay: 0, fee: 0, cuts: 0, rep: 0, name: who }; if (!ng || !ng.cuts) return r;
     if (want === 'NW-INT' && !nwIxOpen() && !opts.force) return r;
-    for (const c of ng.cuts.slice()) { const vs = c.veh || []; if (!vs.length || !(c.path || []).length || !c.path.every(g => tracks.indexOf(g.t) >= 0) || vs.some(v => v.type === 'gp9')) continue;
+    for (const c of ng.cuts.slice()) { const vs = c.veh || []; if (!vs.length || !(c.path || []).length || !c.path.every(g => tracks.indexOf(g.t) >= 0) || vs.some(v => isLocoUnit(v))) continue;
       if (!vs.some(v => v.dest === want) || vs.some(v => mtIsBad(v) || mtHeld(v))) continue; // mw59ef173: the road refuses a cut with a bad-order car
       for (const v of vs) if (v.dest === want) { r.pay += nwPay(v, ECON); r.cars.push(v); if (isNii(v) && !v.rent) niiGoAway(v, day); if (isIgcx(v) && v.loaded) igcxGoAway(v, day); }
         else { const rr = ngRng(((+String(v.num).replace(/\D/g, '') || 7) * 2654435761 ^ day * 977) >>> 0); rr(); r.wrong.push(v); r.fee += NW_WRONG_FEE; (ng.nwBack || (ng.nwBack = [])).push({ v, back: day + 1 + (rr() < 0.5 ? 0 : 1), out: day }); }
@@ -2012,7 +2012,7 @@ window.NII_SHARED = (() => {
   // run-through handling. A town only supplies (1) data in KICK (TARGETS, LABELS, END_NAMES, NO_KICK, GRADES) and (2) a track ADAPTER: kickUI(ad)
   // for Mattoon's graph engine (game.js), cutTown(ctx) below for the cut-path engine that Neoga and Effingham share.
   function destLabel(v) { // short destination the planner (and anyone) can put next to a car: same names the tags and car info already use
-    if (!v || v.type === 'gp9' || (v.type === 'caboose')) return '';
+    if (!v || isLocoUnit(v) || isCaboose(v)) return '';
     const code = String(v.dest || '').replace(/\s+HOLD$/i, '').trim();
     if (!code || code === 'HOLD' || code === 'NII') return '';
     if (code === 'IC-INT' || code === 'ICG-INT') return 'ICG-INT';
@@ -2029,7 +2029,7 @@ window.NII_SHARED = (() => {
   // mw59ef186 (CC-40, Stephen 5:34 PM Dec 4): when other cars still in the train go to the same customer / interchange railroad,
   // the kicked cut must roll deep enough that they fit behind it, clear of the fouling point. Pure helpers, shared by every town.
   function kickDestKey(v) {
-    if (!v || v.type === 'gp9' || v.type === 'caboose' || v.kind === 'loco') return '';
+    if (!v || isLocoUnit(v) || isCaboose(v)) return '';
     let code = String(v.dest || '').replace(/\s+HOLD$/i, '').trim().toUpperCase();
     if (!code || code === 'HOLD' || code === 'NII') return '';
     if (code === 'ICG-INT') code = 'IC-INT';
@@ -2544,17 +2544,28 @@ window.NII_SHARED = (() => {
     }).join('|');
     return F7_ORDER.map(r => r + '=' + (f7Inherit(sch, r) || '')).join(';') + '#' + h + '#' + slots + '#' + (sch.logoPrimary || '') + (sch.logoSecondary || '') + (sch.logoText || '');
   }
+  const F7_FAIL_AT = {}, F7_LOADING = {};
   function f7LoadImg(url) {
     if (F7_LAYERS_CACHE && F7_LAYERS_CACHE.has(url)) {
       const hit = F7_LAYERS_CACHE.get(url);
-      return hit ? Promise.resolve(hit) : Promise.reject(new Error('f7 img ' + url));
+      if (hit && hit.naturalWidth) return Promise.resolve(hit);
+      F7_LAYERS_CACHE.delete(url);
     }
-    return new Promise((ok, no) => {
-      const im = new Image();
-      im.onload = () => { if (F7_LAYERS_CACHE) F7_LAYERS_CACHE.set(url, im); ok(im); };
-      im.onerror = () => { if (F7_LAYERS_CACHE) F7_LAYERS_CACHE.set(url, null); no(new Error('f7 img ' + url)); };
+    // mw59ef187: a failed load is only remembered for 4 s (it used to be remembered forever, which left a unit half painted or as a box until refresh)
+    if (F7_FAIL_AT[url] && Date.now() - F7_FAIL_AT[url] < 4000) return Promise.reject(new Error('f7 img ' + url));
+    if (F7_LOADING[url]) return F7_LOADING[url];
+    const p = new Promise((ok, no) => {
+      const im = new Image(); let done = false, tm = 0;
+      const fin = (good, why) => {
+        if (done) return; done = true; clearTimeout(tm); delete F7_LOADING[url]; im.onload = im.onerror = null;
+        if (good) { if (F7_LAYERS_CACHE) F7_LAYERS_CACHE.set(url, im); ok(im); }
+        else { F7_FAIL_AT[url] = Date.now(); no(new Error('f7 img ' + url + ' ' + why)); }
+      };
+      tm = setTimeout(() => fin(false, 'timeout'), 20000);
+      im.onload = () => fin(!!im.naturalWidth, 'empty'); im.onerror = () => fin(false, 'error');
       im.src = url + (typeof NII_BUILD !== 'undefined' && NII_BUILD ? '?v=' + NII_BUILD : '');
     });
+    F7_LOADING[url] = p; return p;
   }
   function f7Over(dst, srcC, w, h) {
     const d = dst, s = srcC;
@@ -2623,7 +2634,7 @@ window.NII_SHARED = (() => {
     if (typeof FontFace === 'undefined' || typeof document === 'undefined') return;
     try {
       const f = new FontFace('Antonio', 'url(art/logos/ni-i-prairie-route/v3/fonts/Antonio-Bold.ttf)');
-      f.load().then(ff => { document.fonts.add(ff); F7_FONT_READY = true; if (F7_SPRITE_CACHE) F7_SPRITE_CACHE.clear(); }).catch(() => {});
+      f.load().then(ff => { document.fonts.add(ff); F7_FONT_READY = true; if (F7_SPRITE_CACHE) F7_SPRITE_CACHE.forEach(e => { if (e) e.stale = true; }); }).catch(() => {});
     } catch (e) { }
   })();
   async function f7LogoTex(spec, slot, sch) {
@@ -2633,12 +2644,12 @@ window.NII_SHARED = (() => {
     const custom = (primary !== F7_LOGO_VARS.primary || secondary !== F7_LOGO_VARS.secondary || text !== F7_LOGO_VARS.text);
     if (custom) {
       try {
-        const raw = await fetch(F7_LOGO_SVG + (typeof NII_BUILD !== 'undefined' && NII_BUILD ? '?v=' + NII_BUILD : '')).then(r => r.text());
+        const raw = await Promise.race([fetch(F7_LOGO_SVG + (typeof NII_BUILD !== 'undefined' && NII_BUILD ? '?v=' + NII_BUILD : '')).then(r => { if (!r.ok) throw new Error('logo ' + r.status); return r.text(); }), new Promise((_, no) => setTimeout(() => no(new Error('logo timeout')), 8000))]);
         const svg = raw.replace(/--logo-primary:\s*#[0-9a-fA-F]+/, '--logo-primary: ' + f7Hex(primary))
           .replace(/--logo-secondary:\s*#[0-9a-fA-F]+/, '--logo-secondary: ' + f7Hex(secondary))
           .replace(/--logo-text:\s*#[0-9a-fA-F]+/, '--logo-text: ' + f7Hex(text));
         const url = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(svg);
-        const im = await new Promise((ok, no) => { const i = new Image(); i.onload = () => ok(i); i.onerror = no; i.src = url; });
+        const im = await new Promise((ok, no) => { const i = new Image(); const tm = setTimeout(() => no(new Error('logo img timeout')), 8000); i.onload = () => { clearTimeout(tm); ok(i); }; i.onerror = () => { clearTimeout(tm); no(new Error('logo img')); }; i.src = url; });
         return f7FitLogo(im, slot);
       } catch (e) { /* fall through to PNG */ }
     }
@@ -2652,11 +2663,11 @@ window.NII_SHARED = (() => {
     const decals = sch.decals || {};
     Object.keys(decals).forEach(slot => names.push('uv_' + slot + '.png'));
     names.push('shade_body.png');
-    const imgs = {};
-    await Promise.all(names.filter((n, i, a) => a.indexOf(n) === i).map(async n => { try { imgs[n] = await f7LoadImg(base + n); } catch (e) { imgs[n] = null; } }));
+    const imgs = {}, miss = [];
+    await Promise.all(names.filter((n, i, a) => a.indexOf(n) === i).map(async n => { try { imgs[n] = await f7LoadImg(base + n); } catch (e) { imgs[n] = null; miss.push(n); } }));
     const scratch = document.createElement('canvas'); scratch.width = w; scratch.height = ht;
     const g = scratch.getContext('2d');
-    const read = im => { if (!im) return null; g.clearRect(0, 0, w, ht); g.drawImage(im, 0, 0); return g.getImageData(0, 0, w, ht).data; };
+    const read = im => { if (!im) return null; try { g.clearRect(0, 0, w, ht); g.drawImage(im, 0, 0); return g.getImageData(0, 0, w, ht).data; } catch (e) { miss.push('read'); return null; } };
     const out = new Uint8ClampedArray(w * ht * 4);
     const sh = read(imgs['shadow.png']);
     if (sh) f7Over(out, sh, w, ht);
@@ -2674,7 +2685,7 @@ window.NII_SHARED = (() => {
       const uvIm = imgs['uv_' + slot + '.png']; if (!uvIm) continue;
       const uv = read(uvIm); if (!uv) continue;
       let tex;
-      if (spec.logo || slot.indexOf('logo') === 0) tex = await f7LogoTex(spec, slot, sch);
+      if (spec.logo || slot.indexOf('logo') === 0) { try { tex = await f7LogoTex(spec, slot, sch); } catch (e) { miss.push('logo'); continue; } }
       else if (spec.text) tex = f7TextTex(spec.text, slot, spec.color || sch.letter || '#f4efe2');
       else continue;
       const layer = new Uint8ClampedArray(w * ht * 4);
@@ -2689,23 +2700,79 @@ window.NII_SHARED = (() => {
     }
     const cnv = document.createElement('canvas'); cnv.width = w; cnv.height = ht;
     cnv.getContext('2d').putImageData(new ImageData(out, w, ht), 0, 0);
+    cnv.nii_miss = miss.length; // layers that did not load: the sprite is partial and is rebuilt later
+    for (let p = 0; p < w * ht; p += 7) if (out[p * 4 + 3] >= 250) { cnv.nii_probe = [p % w, (p / w) | 0]; break; } // a solid pixel: if it ever reads back empty the canvas content was lost
     return cnv;
   }
-  function f7Sprite(v, h) {
+  const F7_MAX = 160, F7_Q = [], F7_FAILS = {}; let F7_RUN = 0;
+  function f7Pump() {
+    while (F7_RUN < 2 && F7_Q.length) {
+      const job = F7_Q.shift(); F7_RUN++;
+      let fin = false; const tm = setTimeout(() => done(), 25000);
+      const done = () => { if (fin) return; fin = true; clearTimeout(tm); F7_RUN--; f7Pump(); };
+      let pr; try { pr = job.run(); } catch (e) { pr = Promise.reject(e); }
+      pr.then(done, done);
+    }
+  }
+  function f7Alive(c) {
+    if (!c || !c.width) return false;
+    const p = c.nii_probe; if (!p) return true;
+    try { return c.getContext('2d').getImageData(p[0], p[1], 1, 1).data[3] > 0; } catch (e) { return true; }
+  }
+  function f7KeyOf(v, sch, h) { return (v && v.id ? v.id + '|' : '') + f7Key(sch, h); }
+  function f7Queue(key, sch, h, low, prev) {
+    const now = Date.now(), pend = F7_PENDING[key];
+    if (pend && now - pend.t < 40000) {
+      if (!low && pend.low) { pend.low = false; const i = F7_Q.indexOf(pend.job); if (i > 0) { F7_Q.splice(i, 1); F7_Q.unshift(pend.job); f7Pump(); } }
+      return;
+    }
+    const fl = F7_FAILS[key]; if (fl && now < fl.next) return;
+    const tok = { t: now, low: !!low, job: null };
+    F7_PENDING[key] = tok;
+    tok.job = { run: () => f7Compose(sch, h).then(cnv => {
+      if (F7_PENDING[key] !== tok) return; // bust() or a newer request replaced this one
+      delete F7_PENDING[key]; delete F7_FAILS[key];
+      if (F7_SPRITE_CACHE) {
+        F7_SPRITE_CACHE.delete(key);
+        F7_SPRITE_CACHE.set(key, { cnv: cnv, t: Date.now(), tries: prev ? prev.tries + 1 : 1, probeAt: Date.now(), stale: false });
+        while (F7_SPRITE_CACHE.size > F7_MAX) F7_SPRITE_CACHE.delete(F7_SPRITE_CACHE.keys().next().value); // oldest-used out, one at a time (the whole cache used to be wiped)
+      }
+    }).catch(e => {
+      if (F7_PENDING[key] === tok) delete F7_PENDING[key];
+      const n = ((F7_FAILS[key] || {}).n || 0) + 1; F7_FAILS[key] = { n: n, next: Date.now() + Math.min(30000, 1500 * Math.pow(2, n)) };
+      console.warn('F7 compose', e);
+    }) };
+    if (low) F7_Q.push(tok.job); else F7_Q.unshift(tok.job);
+    f7Pump();
+  }
+  // the sprite for this unit and heading, or null while it is being built. A cached sprite that was lost, is stale (font arrived) or is partial (a layer failed to load) is
+  // kept on screen if it still has content and is rebuilt in the background; one that lost its content is dropped and rebuilt right away.
+  function f7Sprite(v, h, low) {
     const sch = f7SchemeOf(v); if (!sch) return null;
-    const key = (v && v.id ? v.id + '|' : '') + f7Key(sch, h);
-    if (F7_SPRITE_CACHE && F7_SPRITE_CACHE.has(key)) return F7_SPRITE_CACHE.get(key);
-    if (F7_PENDING[key]) return null;
-    F7_PENDING[key] = f7Compose(sch, h).then(cnv => {
-      if (F7_SPRITE_CACHE) { if (F7_SPRITE_CACHE.size > 80) F7_SPRITE_CACHE.clear(); F7_SPRITE_CACHE.set(key, cnv); }
-      delete F7_PENDING[key];
-      return cnv;
-    }).catch(e => { delete F7_PENDING[key]; console.warn('F7 compose', e); return null; });
-    return null;
+    const key = f7KeyOf(v, sch, h), now = Date.now();
+    let e = F7_SPRITE_CACHE ? F7_SPRITE_CACHE.get(key) : null, redo = !e;
+    if (e) {
+      F7_SPRITE_CACHE.delete(key); F7_SPRITE_CACHE.set(key, e);
+      if (!e.cnv || !e.cnv.width) { F7_SPRITE_CACHE.delete(key); e = null; redo = true; }
+      else {
+        if (now - (e.probeAt || 0) > 5000) { e.probeAt = now; if (!f7Alive(e.cnv)) { F7_SPRITE_CACHE.delete(key); e = null; redo = true; } }
+        if (e && (e.stale || (e.cnv.nii_miss && e.tries < 4 && now - e.t > 6000))) redo = true;
+      }
+    }
+    if (redo && !(low && e)) f7Queue(key, sch, h, low, e);
+    return e ? e.cnv : null;
+  }
+  function f7Peek(v, h) { // a cached sprite only, nothing is queued
+    const sch = f7SchemeOf(v); if (!sch || !F7_SPRITE_CACHE) return null;
+    const e = F7_SPRITE_CACHE.get(f7KeyOf(v, sch, h)); return e && e.cnv && e.cnv.width ? e.cnv : null;
+  }
+  function f7Pending(v, h) { // being built right now and not for long: the caller can wait a moment instead of drawing a stand-in box
+    const sch = f7SchemeOf(v); if (!sch) return false;
+    const p = F7_PENDING[f7KeyOf(v, sch, h)]; return !!(p && Date.now() - p.t < 8000);
   }
   function f7Prefetch(v) {
     const sch = f7SchemeOf(v); if (!sch) return;
-    for (let h = 0; h < 16; h++) f7Sprite(v, h);
+    for (let h = 0; h < 16; h++) f7Sprite(v, h, true); // low priority: the heading on screen is built first
   }
   function f7MakeUnit(o) {
     o = o || {};
@@ -2769,11 +2836,12 @@ window.NII_SHARED = (() => {
     return s;
   }
   const F7_API = {
-    version: 'mw59ef185', ORDER: F7_ORDER, INHERIT: F7_INHERIT, SCHEMES: F7_SCHEMES, CANVAS: F7_CANVAS, BASE: F7_BASE,
+    version: 'mw59ef187', ORDER: F7_ORDER, INHERIT: F7_INHERIT, SCHEMES: F7_SCHEMES, CANVAS: F7_CANVAS, BASE: F7_BASE,
     schemes: () => F7_SCHEMES.slice(), schemeOf: f7SchemeOf, pack: f7PackScheme,
-    sprite: f7Sprite, prefetch: f7Prefetch, compose: f7Compose, makeUnit: f7MakeUnit,
+    sprite: f7Sprite, peek: f7Peek, pending: f7Pending, prefetch: f7Prefetch, compose: f7Compose, makeUnit: f7MakeUnit,
     editorFields: f7EditorFields, readEditor: f7ReadEditor, key: f7Key,
-    bust: function (v) { if (F7_SPRITE_CACHE) { const id = v && v.id; const kill = []; F7_SPRITE_CACHE.forEach((_, k) => { if (!id || k.indexOf(id + '|') === 0) kill.push(k); }); kill.forEach(k => F7_SPRITE_CACHE.delete(k)); } },
+    bust: function (v) { const id = v && v.id, kill = []; if (F7_SPRITE_CACHE) F7_SPRITE_CACHE.forEach((_, k) => { if (!id || k.indexOf(id + '|') === 0) kill.push(k); }); kill.forEach(k => F7_SPRITE_CACHE.delete(k)); Object.keys(F7_PENDING).forEach(k => { if (!id || k.indexOf(id + '|') === 0) delete F7_PENDING[k]; }); Object.keys(F7_FAILS).forEach(k => { if (!id || k.indexOf(id + '|') === 0) delete F7_FAILS[k]; }); },
+    stats: function () { return { sprites: F7_SPRITE_CACHE ? F7_SPRITE_CACHE.size : 0, pending: Object.keys(F7_PENDING).length, queued: F7_Q.length, running: F7_RUN, fails: Object.keys(F7_FAILS).length }; },
     isF7: function (v) { return !!(v && (v.type === 'f7a' || v.art === 'f7a' || (v.art && /^f7a/.test(v.art)))); }
   };
 
@@ -3549,6 +3617,22 @@ window.NII_SHARED = (() => {
   }
   // ---- mw59ef171 SEE-THROUGH BUILDINGS (Stephen): front/south facade fades only when the player's train is on the indoor track itself (or fouling the shop switch headed into it). Adjacent tracks, including the Runner (YLCS/YL12 and the rest), stay solid. Driven by building meta so the shop, CIC, and later indoor buildings can share it.
   const SEE = { OPACITY: 0.18, FADE: 5, FOUL_FT: 12 };
+  // mw59ef187: things standing in front of an engine are drawn see-through only where they actually cover it, and they fade in and out instead of snapping.
+  const OCC_A = {}; let OCC_F = 0;
+  const OCC_API = {
+    begin: function () { OCC_F++; if (OCC_F % 120 === 0) Object.keys(OCC_A).forEach(k => { if (OCC_A[k].f < OCC_F - 60) delete OCC_A[k]; }); },
+    rect: function (x0, x1, y0, y1) { return { x0: Math.min(x0, x1), x1: Math.max(x0, x1), y0: Math.min(y0, y1), y1: Math.max(y0, y1) }; },
+    hit: function (r, list, pad) { pad = pad || 0; for (let i = 0; i < list.length; i++) { const o = list[i]; if (r.x1 > o.x0 - pad && r.x0 < o.x1 + pad && r.y1 > o.y0 - pad && r.y0 < o.y1 + pad) return true; } return false; },
+    alpha: function (id, want, opt) {
+      opt = opt || {}; const lo = opt.min == null ? 0.33 : opt.min, rate = opt.rate || 5, now = (typeof performance !== 'undefined' ? performance.now() : Date.now());
+      let s = OCC_A[id]; if (!s) s = OCC_A[id] = { a: want ? lo : 1, t: now, f: OCC_F };
+      const dt = Math.max(0, Math.min(0.05, (now - s.t) / 1000)), tgt = want ? lo : 1;
+      s.t = now; s.f = OCC_F;
+      if (s.a < tgt) s.a = Math.min(tgt, s.a + rate * dt * (1 - lo)); else if (s.a > tgt) s.a = Math.max(tgt, s.a - rate * dt * (1 - lo));
+      return s.a;
+    },
+    reset: function () { Object.keys(OCC_A).forEach(k => delete OCC_A[k]); }
+  };
   const SEE_STATE = {};
   function seeTracks(meta) {
     const t = (meta && meta.seeThroughTracks) || (meta && meta.track && [meta.track]) || [];
@@ -3920,7 +4004,7 @@ window.NII_SHARED = (() => {
   function mtHost(town) { return (town && MT_HOSTS[town]) || (!town && Object.keys(MT_HOSTS).length === 1 ? MT_HOSTS[Object.keys(MT_HOSTS)[0]] : null); }
   function mtNow(h) { try { return (h && h.time && h.time()) || 0; } catch (e) { return 0; } }
   function mtLabel(v) { return (((v && (v.road || (typeof TYPES !== 'undefined' && TYPES[v.type] && TYPES[v.type].road))) || (v && isNii(v) ? 'NII' : '')) + ' ' + ((v && (v.num || v.id)) || '')).trim() || 'Car'; }
-  function mtLoco(h, v) { if (!v) return false; if (h && h.isLoco) { try { return !!h.isLoco(v); } catch (e) { } } return v.type === 'gp9' || !!v.loco; }
+  function mtLoco(h, v) { if (!v) return false; if (h && h.isLoco) { try { return !!h.isLoco(v); } catch (e) { } } return (typeof isLocoUnit === 'function' && isLocoUnit(v)) || v.type === 'gp9' || v.type === 'f7a' || !!v.loco; }
   function mtForeign(v) { return !!v && !isNii(v); }
   function mtCond(v) {
     if (!v) return MAINT.COND_DEFAULT;
@@ -4280,7 +4364,57 @@ window.NII_SHARED = (() => {
     });
   }
   const OBLIQUE_API = { version: 'mw59ef185', draw: drawObliqueLayer, drawFlat: drawObliqueFlat, drawGround: drawObliqueGround, addItems: addObliqueItems, occupied: obliqueOccupied, playerEntrance: playerEntranceWant, src: obliqueSrc };
-  return { kick: KICK_API, shop: SHOP_API, maint: MAINT_API, f7: F7_API, mu: MU_API, seeThrough: SEE_THROUGH_API, oblique: OBLIQUE_API, locoLabel, locoTypeName, ART_L, carLen, syncCarLen, tagShow, tagColors, CUST, repairRoute, ROUTE_DIRECT, ROAD_ROUTE, normRoad, TOWN_IX, setPlacePicker, ownerRoad, farRoadOf, routeMain, routeAlt, pickRoute, routeRelease, nwPickup, nwMsg, NW_REP_CUT, NW_WRONG_FEE, numSeries, seriesOf, seriesKind, inSeries, seriesBlocks, healNumSeries, firstFreeNum, collectVehs, carRoad, usedNums, freeNum, PS1, NG, ngRng, ngRelease, ngRoll, ngAway, CABOOSE_RULE, cabOK, CABOOSE_TOAST, hopperArt, BLUE_FLAG, SPOT_REP, HOUSE_DOOR_FLAGS, blueFlags, wbCard, wbStamp, STOP_DEC, AP_MOVES, AP, PLAN, apVdes, apAccel, PICK, standHitR, audioOn, sfx, SUBDIVS, drawTags, tagLoad, liveLoad, liveLoadLine, workFrac, workKind, ECON, STORAGE_DAY, PHY, FUEL_CAP, TRUCK_GAL, TRUCK_COST, isLease, switchFee, hireRate, hireSpecOf, hireLine, demurrage, crewFuel, driveStep, consume, fuelGph, RESTART_HTML, VIEW_CARS, LPG_ART, GON_ART, PS2_ART, CF_ART, CF_GRAIN_ART, PS2K_GRAIN_ART, PS2K_GRAIN_SHARE, beamFree, LIME_ART, CF_GRAIN_SHARE, OWNER_VIA, ownerVia, biasVia, isNii, isCaboose, isLocoUnit, isRevenueFreight, cabooseMarks, cabooseTag, CABOOSE_TAG, markCaboose, healNonRevenue, openVias, openTowns, viaToDest, destToVia, townOfCustomer, townOfIx, haulMiles, HAUL_MILES, freightPay, roadToVia, pickNiiOutbound, flipVia, emptyNiiDest, parkNiiEmpty, migrateNiiEmpties, stampRelease, niiGoAway, niiKind, niiKindFits, NII_REQ_CUST, niiEligibleCustomers, niiPickOutLoad, isIdleNiiEmpty, collectIdleNii, assignNiiRequest, runNiiRequests, isPropaneDest, isIfsDest, isLpgTank, isOtherTank, carDestOk, pickViewCar, isScrapDest, isGon, isGlassDest, isGrainDest, jobHours, elevDelayNote, ELEV_DELAY, isPs2, isCf, isCf2, cfGrainOk, GLASS_MOVES, pickGlassMove, pickGrainCar, SAND_ART, ACF_2BAY_ART, SODA_OUTSTANDING_CAP, isSodaAshCar, sodaOutstandingCount, LIME_OUTSTANDING_CAP, isLimeCar, limeOutstandingCount, BURGESS_LUMBER, BURGESS_MATERIALS, BURGESS_SHIPPER_GAP, pickBurgessMove, stencilOf, stencilTareT, stencilCapT, applyStencil, clampLoadToStencil, GLASS_SHIPPERS, SODA_GREEN_RIVER, SODA_SP, SODA_OTHER, BOTTLE_CONSIGNEES, pickGlassShipper, pickBottleConsignee, EF_WEEK, efWeekPlan, efSeason, BEAM, beamFleet, blockTogether, isBeamArt, isBeamMeta, scrapKindOf, scrapLoadOf, scrapOverlayKey, withScrapLoad, prefetchScrapLoads, armScrapGon, prepareScrapGons, setIgcxPlaces, igcxPlaces, igcxForceArt, isIgcx, isIgcxArt, igcxFleet, igcxReady, igcxRtDays, igcxMonthQuota, igcxWeekCuts, igcxFree, igcxIdleHome, igcxAtHome, igcxGoAway, igcxTick, igcxRouteRelease, igcxSimulateYear, igcxRoster, igcxArtKey, igcxPaintOf, igcxVariantOf, IGCX_FLEET_SIZE, IGCX_AWAY_MAX, IGCX_NW_CUT, efRoll, EF };
+  // mw59ef187: the 2D cut-out picture. A 3D turntable frame used as the side elevation (the new IGCX hoppers pointed src at h04 / far at h12, which are end-on) stands the car on end until the 3D renderer has a frame. Prefer the approved side view, or the broadside frame (h00 / h08).
+  function artPicSrc(rec, far) {
+    if (!rec) return '';
+    const raw = far ? (rec.far && rec.far !== 'same' ? rec.far : rec.src) : rec.src;
+    if (raw && /(?:^|\/)h\d+\.webp(?:\?|$)/i.test(raw)) {
+      const side = rec.views && (far ? (rec.views['side-far'] || rec.views.far || rec.views.side) : rec.views.side);
+      if (side && side.src) return side.src;
+      const m = /\/h(\d+)\.webp/i.exec(raw);
+      if (m) {
+        const h = parseInt(m[1], 10) % 16;
+        if (h % 8 !== 0) return raw.replace(/\/h\d+\.webp/i, '/h' + (h % 16 < 8 ? '00' : '08') + '.webp');
+      }
+    }
+    return raw || '';
+  }
+  // mw59ef187: tap-mode routing. A car we are going to couple to is the goal, not a blocker (either end, engine- or caboose-leading). A tap short of a car stops there: cars further along the track are past the stop and are not in the way.
+  function routeCoupleHit(goal, hit) {
+    if (!goal || !hit) return false;
+    if (goal.cut && (hit === goal.cut || (hit.id && goal.cut.id && hit.id === goal.cut.id))) return true;
+    const id = goal.car != null ? goal.car : null;
+    if (id == null) return false;
+    if (hit.id === id || hit.cid === id) return true;
+    if (hit.v && (hit.v.id === id || hit.v.cid === id)) return true;
+    const vs = hit.veh;
+    if (vs && vs.length) {
+      for (let i = 0; i < vs.length; i++) {
+        const v = vs[i];
+        if (v === id || (v && (v.id === id || v.cid === id))) return true;
+      }
+    }
+    return false;
+  }
+  function routePastStop(lo, hi, at, dir, slack) {
+    slack = slack == null ? 0.5 : slack;
+    if (dir > 0) return lo >= at + slack;
+    if (dir < 0) return hi <= at - slack;
+    return false;
+  }
+  function routeBlame(blocks, free) {
+    if (!free || !free.legs) return { kind: 'far', block: null };
+    const segs = new Set(), nodes = new Set();
+    for (let i = 0; i < free.legs.length; i++) {
+      const L = free.legs[i], ss = L.segs || [], rr = L.req || [];
+      for (let j = 0; j < ss.length; j++) segs.add(ss[j]);
+      for (let j = 0; j < rr.length; j++) nodes.add(rr[j][0]);
+    }
+    const list = (blocks || []).filter(b => (b.s != null && segs.has(b.s)) || (b.node != null && nodes.has(b.node)));
+    list.sort((a, b) => a.cost - b.cost);
+    return { kind: 'block', block: list[0] || null };
+  }
+  return { kick: KICK_API, shop: SHOP_API, maint: MAINT_API, occlude: OCC_API, artPicSrc: artPicSrc, routeCoupleHit: routeCoupleHit, routePastStop: routePastStop, routeBlame: routeBlame, f7: F7_API, mu: MU_API, seeThrough: SEE_THROUGH_API, oblique: OBLIQUE_API, locoLabel, locoTypeName, ART_L, carLen, syncCarLen, tagShow, tagColors, CUST, repairRoute, ROUTE_DIRECT, ROAD_ROUTE, normRoad, TOWN_IX, setPlacePicker, ownerRoad, farRoadOf, routeMain, routeAlt, pickRoute, routeRelease, nwPickup, nwMsg, NW_REP_CUT, NW_WRONG_FEE, numSeries, seriesOf, seriesKind, inSeries, seriesBlocks, healNumSeries, firstFreeNum, collectVehs, carRoad, usedNums, freeNum, PS1, NG, ngRng, ngRelease, ngRoll, ngAway, CABOOSE_RULE, cabOK, CABOOSE_TOAST, hopperArt, BLUE_FLAG, SPOT_REP, HOUSE_DOOR_FLAGS, blueFlags, wbCard, wbStamp, STOP_DEC, AP_MOVES, AP, PLAN, apVdes, apAccel, PICK, standHitR, audioOn, sfx, SUBDIVS, drawTags, tagLoad, liveLoad, liveLoadLine, workFrac, workKind, ECON, STORAGE_DAY, PHY, FUEL_CAP, TRUCK_GAL, TRUCK_COST, isLease, switchFee, hireRate, hireSpecOf, hireLine, demurrage, crewFuel, driveStep, consume, fuelGph, RESTART_HTML, VIEW_CARS, LPG_ART, GON_ART, PS2_ART, CF_ART, CF_GRAIN_ART, PS2K_GRAIN_ART, PS2K_GRAIN_SHARE, beamFree, LIME_ART, CF_GRAIN_SHARE, OWNER_VIA, ownerVia, biasVia, isNii, isCaboose, isLocoUnit, isRevenueFreight, cabooseMarks, cabooseTag, CABOOSE_TAG, markCaboose, healNonRevenue, openVias, openTowns, viaToDest, destToVia, townOfCustomer, townOfIx, haulMiles, HAUL_MILES, freightPay, roadToVia, pickNiiOutbound, flipVia, emptyNiiDest, parkNiiEmpty, migrateNiiEmpties, stampRelease, niiGoAway, niiKind, niiKindFits, NII_REQ_CUST, niiEligibleCustomers, niiPickOutLoad, isIdleNiiEmpty, niiOnEngine, collectIdleNii, assignNiiRequest, runNiiRequests, isPropaneDest, isIfsDest, isLpgTank, isOtherTank, carDestOk, pickViewCar, isScrapDest, isGon, isGlassDest, isGrainDest, jobHours, elevDelayNote, ELEV_DELAY, isPs2, isCf, isCf2, cfGrainOk, GLASS_MOVES, pickGlassMove, pickGrainCar, SAND_ART, ACF_2BAY_ART, SODA_OUTSTANDING_CAP, isSodaAshCar, sodaOutstandingCount, LIME_OUTSTANDING_CAP, isLimeCar, limeOutstandingCount, BURGESS_LUMBER, BURGESS_MATERIALS, BURGESS_SHIPPER_GAP, pickBurgessMove, stencilOf, stencilTareT, stencilCapT, applyStencil, clampLoadToStencil, GLASS_SHIPPERS, SODA_GREEN_RIVER, SODA_SP, SODA_OTHER, BOTTLE_CONSIGNEES, pickGlassShipper, pickBottleConsignee, EF_WEEK, efWeekPlan, efSeason, BEAM, beamFleet, blockTogether, isBeamArt, isBeamMeta, scrapKindOf, scrapLoadOf, scrapOverlayKey, withScrapLoad, prefetchScrapLoads, armScrapGon, prepareScrapGons, setIgcxPlaces, igcxPlaces, igcxForceArt, isIgcx, isIgcxArt, igcxFleet, igcxReady, igcxRtDays, igcxMonthQuota, igcxWeekCuts, igcxFree, igcxIdleHome, igcxAtHome, igcxGoAway, igcxTick, igcxRouteRelease, igcxSimulateYear, igcxRoster, igcxArtKey, igcxPaintOf, igcxVariantOf, IGCX_FLEET_SIZE, IGCX_AWAY_MAX, IGCX_NW_CUT, efRoll, EF };
 })();
 
 // Nov 25: finance ledger lives in src/ledger.js (NII_LEDGER). Hang it on NII_SHARED when the file has already loaded.
@@ -12557,7 +12691,7 @@ function pendingBehind(p, need, sw) {
   withSw(sw, () => walk(rev(p), need, 'follow', null, (node, t, nx) => { const n = NODES[node]; if (n.type === 'switch' && !nx.misaligned && (linkEq(n.N, nx.seg, nx.end) || linkEq(n.R, nx.seg, nx.end))) out.push({ node, at: -t }); }));
   return out;
 }
-function planRoute(c, goal) {
+function planRoute(c, goal, noCars) {
   const Ltot = c.veh.reduce((a, id) => a + V(id).L, 0), need = Ltot + CLEAR;
   let best = null; const blocks = [], seen = new Set(), queue = [];
   const startSw = { ...state.sw };
@@ -12576,22 +12710,23 @@ function planRoute(c, goal) {
       segs = segs.concat([s]);
       if (dist > 20000) return;
       const sg = SEG[s], rem = Math.max(0, dir > 0 ? sg.len - d : d);
-      let vh = null; for (const e of ENDS[s]) { if (e.v.cid === c.id) continue; const delta = (e.d - d) * dir; if (delta >= -0.02 && delta <= rem + 0.02 && (!vh || delta < vh.delta)) vh = { delta: Math.max(0, delta), v: e.v, w: e.w }; }
+      let vh = null; for (const e of ENDS[s]) { if (e.v.cid === c.id) continue; if (noCars && !(goal.car && (e.v.cid === goal.car || e.v.id === goal.car))) continue; const delta = (e.d - d) * dir; if (delta >= -0.02 && delta <= rem + 0.02 && (!vh || delta < vh.delta)) vh = { delta: Math.max(0, delta), v: e.v, w: e.w }; }
       let tg = null; if (goal.s === s) { const delta = (goal.d - d) * dir; if (delta >= -0.02 && delta <= rem + 0.02) tg = Math.max(0, delta); }
       const stopAt = Math.min(vh ? vh.delta : Infinity, tg !== null ? tg : Infinity);
       const left = [];
       for (const pk of pend) { const r = pk.at + need - dist; if (r <= rem) { if (r >= 0 && r < stopAt) reverseAt(s, d + dir * r, dir, dist + r, sw, req, segs); } else left.push(pk); }
-      if (tg !== null && (!vh || tg <= vh.delta)) { finish(dist + tg, req, { s: goal.s, d: goal.d }, segs); return; }
+      if (tg !== null && (!vh || tg <= vh.delta + 0.02)) { finish(dist + tg, req, { s: goal.s, d: goal.d }, segs); return; } // stop at the tap: a car further along (past the stop) is not in the way
       if (vh) {
         const he = goal.car === vh.v.cid ? cutEndOf(vh.v.cid, vh.v.id, vh.w) : null;
-        if (goal.car === vh.v.cid && (!goal.end || goal.end === he)) { const m = retreat(vh.v.f, vh.v.L / 2); finish(dist + vh.delta, req, { s: m.s, d: m.d }, segs, he); }
+        const couple = (window.NII_SHARED && NII_SHARED.routeCoupleHit) ? NII_SHARED.routeCoupleHit(goal, vh.v) || NII_SHARED.routeCoupleHit(goal, { v: vh.v, cid: vh.v.cid, id: vh.v.id }) : (goal.car === vh.v.cid || goal.car === vh.v.id);
+        if (couple) { const m = retreat(vh.v.f, vh.v.L / 2); finish(dist + vh.delta, req, { s: m.s, d: m.d }, segs, he); }
         else blocks.push({ cost: q.cost + dist + vh.delta, v: vh.v, s });
         return;
       }
       dist += rem;
       const nodeId = dir > 0 ? sg.b : sg.a, end = dir > 0 ? 'b' : 'a', n = NODES[nodeId];
       if (n.type === 'edge' || n.type === 'bumper') return;
-      const cv = COVER[nodeId]; if (cv) for (const cid of cv) if (cid !== c.id) {
+      const cv = COVER[nodeId]; if (cv && !noCars) for (const cid of cv) if (cid !== c.id) {
         const v = C(cid).veh.map(V).find(v => walk(v.r, v.L, 'follow', null, (nd, t) => (nd === nodeId && t > 0.5 && t < v.L - 0.5) ? true : undefined) === true) || V(C(cid).veh[0]);
         if (goal.car === cid && !goal.end) { const m = retreat(v.f, v.L / 2); finish(dist, req, { s: m.s, d: m.d }, segs, null); } else blocks.push({ cost: q.cost + dist, v, node: nodeId });
         return;
@@ -12608,6 +12743,7 @@ function planRoute(c, goal) {
     go(q.p.s, q.p.d, q.p.dir, 0, q.sw, [], new Set(), pendingBehind(q.p, need, q.sw), []);
   }
   if (best) return { legs: best.legs, hit: best.hit };
+  if (noCars) return { msg: '' };
   if (goal.end) { // the tapped end can't be reached: say what's in front of it
     const cv = C(goal.car), nm = vehName(V(goal.end === 'A' ? cv.veh[0] : cv.veh[cv.veh.length - 1])), side = sideName(goal.car, goal.end);
     const ob = scan(cutEndPt(goal.car, goal.end), 600, goal.car), w = walk(cutEndPt(goal.car, goal.end), 600, 'follow');
@@ -12616,9 +12752,13 @@ function planRoute(c, goal) {
     if (w.kind === 'bumper' && w.t < 40) return { msg: `Can't reach the ${side} end of ${nm}: it's against the bumper.` };
     return { msg: `Can't reach the ${side} end of ${nm}: there's no clear way around to it.` };
   }
-  blocks.sort((a, b) => a.cost - b.cost); const b = blocks[0];
-  if (b) return { msg: b.node ? `Route blocked: ${vehName(b.v)} is fouling switch ${NODES[b.node].tag} (${NODES[b.node].name}).` : `Route blocked by ${vehName(b.v)} on ${trackName(b.s)}.` };
-  return { msg: goal.car ? `Can't reach ${vehName(V(C(goal.car).veh[0]))} from here without a run-around (the engine would have to get past it).` : 'No way to get there from here without a run-around (the move would have to go past it).' };
+  // mw59ef187: only blame a car when it really stops the move (same idea as Nov 16 in Neoga/Effingham). If a clear railroad still has no path, the move is too far or would take too many switches — don't name a unit that just happens to sit somewhere the search walked past.
+  const free = planRoute(c, goal, true);
+  const blamed = (window.NII_SHARED && NII_SHARED.routeBlame) ? NII_SHARED.routeBlame(blocks, free) : null;
+  const b = (free && free.legs) ? (blamed && blamed.block || (blocks.sort((a, z) => a.cost - z.cost), blocks[0])) : null;
+  if (free && free.legs && b) return { msg: b.node ? `Route blocked: ${vehName(b.v)} is fouling switch ${NODES[b.node].tag} (${NODES[b.node].name}).` : `Route blocked by ${vehName(b.v)} on ${trackName(b.s)}.` };
+  if (free && free.legs) return { msg: goal.car ? `Can't reach ${vehName(V(C(goal.car).veh[0]))} from here without a run-around (the engine would have to get past it).` : 'No way to get there from here without a run-around (the move would have to go past it).' };
+  return { msg: goal.car ? `Can't reach ${vehName(V(C(goal.car).veh[0]))} from here: the move is too far or would take too many switches or reversing moves.` : 'No way to get there from here: the move is too far or would take too many switches or reversing moves.' };
 }
 function nextLeg(c) {
   const ap = state.ap; ap.k++; const L = ap.legs[ap.k];
@@ -13248,7 +13388,7 @@ function packYardGapsM() { // neighbouring standing cuts on a yard / ICG track, 
   const by = {};
   for (const c of Object.values(state.cons || {})) {
     const vs = (c.veh || []).map(id => state.veh[id]).filter(Boolean);
-    if (!vs.length || vs.some(v => v.type === 'gp9' || !okPos(v))) continue;
+    if (!vs.length || vs.some(v => (typeof NII_SHARED !== 'undefined' && NII_SHARED.isLocoUnit && NII_SHARED.isLocoUnit(v)) || (TYPES[v.type] && TYPES[v.type].kind === 'loco') || !okPos(v))) continue;
     const s = vs[0].f.s; if (vs.some(v => v.f.s !== s || v.r.s !== s) || !yard.has(s)) continue;
     const lo = Math.min(...vs.flatMap(v => [v.f.d, v.r.d])), hi = Math.max(...vs.flatMap(v => [v.f.d, v.r.d]));
     (by[s] || (by[s] = [])).push({ c, vs, lo, hi });
@@ -13637,7 +13777,7 @@ function mapTap(sx, sy) {
 // ---------------------------------------------------------------- drawing
 if (ART && NII_SHARED.hopperArt) NII_SHARED.hopperArt(ART, k => (BART && BART[k]) || null, null); // Nov 4: twin hopper in every town
 const IMG = {};
-if (ART) for (const k of Object.keys(ART)) { IMG[k] = new Image(); IMG[k].src = ART[k].src; IMG[k + '-far'] = new Image(); IMG[k + '-far'].src = ART[k].far === 'same' ? ART[k].src : ART[k].far; }
+if (ART) for (const k of Object.keys(ART)) { IMG[k] = new Image(); IMG[k].src = (typeof NII_SHARED !== 'undefined' && NII_SHARED.artPicSrc ? NII_SHARED.artPicSrc(ART[k], false) : ART[k].src); IMG[k + '-far'] = new Image(); IMG[k + '-far'].src = (typeof NII_SHARED !== 'undefined' && NII_SHARED.artPicSrc ? NII_SHARED.artPicSrc(ART[k], true) : (ART[k].far === 'same' ? ART[k].src : ART[k].far)); }
 if (BART) for (const k of Object.keys(BART)) { IMG['B:' + k] = new Image(); IMG['B:' + k].src = BART[k]; }
 if (XART) for (const k of Object.keys(XART)) { IMG[k] = new Image(); IMG[k].src = XART[k].src; }
 if (ART && NII_SHARED.hopperArt) NII_SHARED.hopperArt(ART, k => (BART && BART[k]) || null, IMG);
@@ -14698,18 +14838,21 @@ function drawScene(dt) {
   drawGround(g); drawMainOff(g); drawTrack(g); if (spotsOn) drawSpotMarks(g);
   const c = locoCons() || { veh: [] }, job = state.job, ly = locoCons() ? locoMid()[1] : 0;
   // the engine's own train on screen: things standing in front of it are drawn see-through where they would hide it
-  let ox0 = 1e9, ox1 = -1e9; for (const id of c.veh) { const q = vehScreen(V(id)); ox0 = Math.min(ox0, q.Pl[0], q.Pr[0]); ox1 = Math.max(ox1, q.Pl[0], q.Pr[0]); }
+  // mw59ef187: a car is faded only where its picture really overlaps one of the engine train's cars on screen (it used to fade every car whose x-range touched the train, on every track), and the fade eases in and out
+  const OC = (window.NII_SHARED && NII_SHARED.occlude) || null; if (OC) OC.begin();
+  let ox0 = 1e9, ox1 = -1e9; const orects = []; for (const id of c.veh) { const q = vehScreen(V(id)); ox0 = Math.min(ox0, q.Pl[0], q.Pr[0]); ox1 = Math.max(ox1, q.Pl[0], q.Pr[0]); orects.push({ x0: Math.min(q.Pl[0], q.Pr[0]), x1: Math.max(q.Pl[0], q.Pr[0]), y0: Math.min(q.Pl[1], q.Pr[1]) - 15.5 * q.k, y1: Math.max(q.Pl[1], q.Pr[1]) + 1.5 * q.k }); }
   const hides = (a, b) => Math.max(a, b) > ox0 - 4 && Math.min(a, b) < ox1 + 4;
+  const carHides = q => { if (!OC) return hides(q.Pl[0], q.Pr[0]); return OC.hit({ x0: Math.min(q.Pl[0], q.Pr[0]), x1: Math.max(q.Pl[0], q.Pr[0]), y0: Math.min(q.Pl[1], q.Pr[1]) - 15.5 * q.k, y1: Math.max(q.Pl[1], q.Pr[1]) + 1.5 * q.k }, orects, 2); };
   // painter's list: scenery, stands, bumpers, vehicles, back to front
   const items = [];
-  for (const o of SCENERY) { if (!visX(o.x0, o.x1, o.y)) continue; const fr = o.y < ly - 8 && hides(pr(o.x0, o.y)[0], pr(o.x1, o.y)[0]);
-    items.push({ key: o.key, f: fr ? g2 => { g2.globalAlpha = 0.3; o.draw(g2); g2.globalAlpha = 1; } : o.draw }); }
+  let si = 0; for (const o of SCENERY) { si++; if (!visX(o.x0, o.x1, o.y)) continue; const fr = o.y < ly - 8 && hides(pr(o.x0, o.y)[0], pr(o.x1, o.y)[0]), sa = OC ? OC.alpha('s' + si, fr, { min: 0.3 }) : (fr ? 0.3 : 1);
+    items.push({ key: o.key, f: sa < 0.999 ? g2 => { g2.globalAlpha = sa; o.draw(g2); g2.globalAlpha = 1; } : o.draw }); }
   for (const k of SWITCHES) { const [x, y] = standPos(k); if (!visX(x - 3, x + 3, y)) continue; items.push({ key: y, f: g2 => drawStand(g2, k) }); }
   for (const b of ['bEng', 'bHse']) { const [x, y] = P[b]; if (!visX(x - 5, x + 5, y)) continue; items.push({ key: y - 3, f: g2 => drawBumper(g2, b) }); }
   for (const v of Object.values(state.veh)) { try { // Nov 16 fix: one car that cannot be drawn is skipped, it no longer stops the whole picture (Stephen: Mattoon froze when scrolling)
     const own = v.cid === c.id, q = vehScreen(v); if (Math.max(q.Pl[0], q.Pr[0]) < -20 || Math.min(q.Pl[0], q.Pr[0]) > VW + 20) continue;
-    const ghost = !own && q.depth < ly - 10 && hides(q.Pl[0], q.Pr[0]);
-    items.push({ key: q.depth - (ghost ? 1000 : 0) + (own ? -0.01 : 0), f: g2 => drawVehicle(g2, v, ghost ? 0.33 : 1), what: (v.road || '') + ' ' + (v.num || v.id) + ' ' + (v.art || v.type) });
+    const ghost = !own && q.depth < ly - 10 && carHides(q), ga = OC ? OC.alpha('v' + v.id, ghost, { min: 0.33 }) : (ghost ? 0.33 : 1);
+    items.push({ key: q.depth + (own ? -0.01 : 0), f: g2 => drawVehicle(g2, v, ga), what: (v.road || '') + ' ' + (v.num || v.id) + ' ' + (v.art || v.type) });
   } catch (e) { frameFail(e, 'car ' + (v && (v.road || '') + ' ' + (v.num || v.id))); } }
   items.sort((a, b) => b.key - a.key);
   const hazes = [[900, 'rgba(226,234,238,.32)'], [206, 'rgba(226,234,238,.22)']]; let hz = 0;
@@ -15482,7 +15625,7 @@ function boot() {
 window.__game = { showWaybill, merge, mapSnap, fixEnginePG, migratePG, migrateICC, showTasks, neogaStatus, cabExempt, icSetOut, endDayM: () => endDay(), BFX, bfTick, inBF, bfAhead, carDest, cicNext, needOf, paySpotOnLeave, checkJob, syncTasks, placedDest, onGrainTrack, buildCustJobs, doneWork, startWork, finishWork, carTag, bfNear: K => trainNearBF(K, locoCons()), BF, segName: i => SEG[i].name, segLen: i => SEG[i].len, segEnds: i => [SEG[i].a, SEG[i].b], icCut, crossStart, get crossGo() { return state.crossGo; },
   get state() { return state; }, myEngineId, setMyEngine, claimEngine, releaseEngine, startJSON: () => START, restart, carTag: id => carTag(V(id)), carLoad: id => carLoad(V(id)), FH_FREIGHT, tagsDrawn: () => TAGS_DRAWN.slice(), get tagsOn() { return tagsOn; }, setTags, SUBDIVS, DEST, SEG, SI, tapTarget, covered: n => !!(COVER[n] && COVER[n].size), planRoute: (car) => planRoute(locoCons(), { car: V(car).cid }), planEnd: (car, end) => { const t0 = performance.now(), r = planRoute(locoCons(), { car: V(car).cid, end: end === 'f' ? 'A' : 'B' }); return { ms: performance.now() - t0, n: r.legs ? r.legs.length : 0, hit: r.hit, msg: r.msg, segs: r.legs && r.legs.map(L => L.segs.map(i => SEG[i].name).join('>')) }; }, bestEnd: car => { const r = planRoute(locoCons(), { car: V(car).cid }); return r.hit === 'A' ? 'f' : r.hit === 'B' ? 'r' : null; }, sideName: (car, end) => sideName(V(car).cid, end === 'f' ? 'A' : 'B'), setMode, NODES, P, FH, PAD, TYPES, MPH,
   pause(p) { paused = p; }, advance(sec) { advanceTime(sec); sceneCam(1); drawMap(); drawScene(0); updateUI(); },
-  w2s, xy, locoCons, jobStatus, atPad, scan: (p, d, s) => scan(p, d, s), front, rear, reindex, save, load: () => { load(); reindex(); },
+  w2s, xy, locoCons, planRoute, tapTarget, vehAtSpot, jobStatus, atPad, scan: (p, d, s) => scan(p, d, s), front, rear, reindex, save, load: () => { load(); reindex(); },
   setFuel(g) { locoOf(locoCons()).fuel = g; }, setSand(s) { locoOf(locoCons()).sand = s; }, live: () => live,
   stripHits: () => HIT.couplers, hits: () => HIT, view: () => view, lookAt, follow() { view.follow = true; sceneCam(1); drawScene(0); }, openMap: o => setMap(o), fitMap: fit, mapCam: cam, get mapOpen() { return mapOpen; }, pr: (x, y) => pr(x, y), standPos,
   trackPt(s, d) { const [x, y] = xy(s, d); return pr(x, y); }, railPt: (s, d, o) => pr(...railPt(s, d, o)), dbg: () => ({ segSamples, pr, SEG, dsc, imgY }), panBy(dx, dy) { panBy(dx, dy); drawScene(0); }, cam: () => ({ ZS, VW, VH, widthFt: VW / ZS, z: view.z }), xy, tanAt, FH, draw() { drawMap(); drawScene(0); }, segOf: id => V(id).f.s, locoSign: () => locoSign(locoCons()),
@@ -15553,7 +15696,7 @@ boot();
   function usedNums(E, extra) {
     const used = new Set();
     for (const v of allVeh(E, extra)) {
-      const road = v.road || (v.type === 'gp9' || v.type === 'caboose' ? 'NII' : '');
+      const road = v.road || ((typeof NII_SHARED !== 'undefined' && NII_SHARED.isLocoUnit && NII_SHARED.isLocoUnit(v)) || v.type === 'gp9' || v.type === 'f7a' || v.type === 'caboose' ? 'NII' : '');
       if (v.num != null) used.add(road + ' ' + v.num);
     }
     return used;
@@ -15564,7 +15707,7 @@ boot();
     used.add(road + ' ' + n);
     return String(n);
   }
-  function vLen(v) { return v.L || (v.type === 'gp9' ? 56.17 : v.type === 'caboose' ? 45.67 : 50); }
+  function vLen(v) { if (v && v.L) return v.L; try { if (typeof NII_SHARED !== 'undefined' && NII_SHARED.carLen) { const L = NII_SHARED.carLen(v); if (L) return L; } } catch (e) {} return v && v.type === 'gp9' ? 56.17 : v && v.type === 'f7a' ? 50.67 : v && v.type === 'caboose' ? 45.67 : 50; }
   function isMain(t) { return /^M\d+$/.test(t); }
   function trackHasCars(S, t) {
     return (S.cuts || []).some(c => (c.path || []).some(g => g.t === t));
@@ -15605,9 +15748,9 @@ boot();
     return true;
   }
   function copyRoadEngine(E, S) {
-    const here = (S.cuts || []).flatMap(c => c.veh || []).find(v => v.type === 'gp9' && (v.road || 'NII') === 'NII');
+    const here = (S.cuts || []).flatMap(c => c.veh || []).find(v => v && (v.road || 'NII') === 'NII' && ((typeof NII_SHARED !== 'undefined' && NII_SHARED.isLocoUnit && NII_SHARED.isLocoUnit(v)) || v.type === 'gp9' || v.type === 'f7a'));
     const mt = E.towns && E.towns.mattoon && E.towns.mattoon.veh;
-    const home = mt && Object.values(mt).find(v => v.type === 'gp9' && (v.road || 'NII') === 'NII');
+    const home = mt && Object.values(mt).find(v => v && (v.road || 'NII') === 'NII' && ((typeof NII_SHARED !== 'undefined' && NII_SHARED.isLocoUnit && NII_SHARED.isLocoUnit(v)) || v.type === 'gp9' || v.type === 'f7a'));
     const src = here || home || { type: 'gp9', wt: 124, fuel: 320, sand: 60, road: 'NII' };
     const o = { type: 'gp9', L: src.L || 56.17, wt: src.wt || 124, fuel: 320, sand: 60, road: src.road || 'NII' };
     if (src.art) o.art = src.art;
@@ -15630,7 +15773,7 @@ boot();
     const engineTracks = ['FESTALL1', 'FESTALL2', 'FELEAD', 'Y2', 'Y1'];
     const cabooseTracks = ['CB', 'Y2', 'Y3', 'Y1'];
     const placed = [];
-    const hadLoco = (S.cuts || []).some(c => (c.veh || []).some(v => v.type === 'gp9'));
+    const hadLoco = (S.cuts || []).some(c => (c.veh || []).some(v => (typeof NII_SHARED !== 'undefined' && NII_SHARED.isLocoUnit && NII_SHARED.isLocoUnit(v)) || v.type === 'gp9' || v.type === 'f7a'));
 
     const haveId = new Set(allVeh(E).map(v => v && v.id)); // Nov 17: Effingham now seeds these same units itself (efHomePower); never make an id twice
     for (let i = 1; i <= 2; i++) {
@@ -15976,15 +16119,19 @@ function paintPlate3(g, plate, num) {
     let th = Math.atan2(-T[1] / (kh * TE), T[0] / kx) + flip; th = ((th % (2 * Math.PI)) + 2 * Math.PI) % (2 * Math.PI);
     let h = Math.round(th / STEP) % 16; const key = v.id || v, ph = LASTH.get(key);
     if (ph != null && ph !== h) { let d = Math.abs(th - ph * STEP); d = Math.min(d, 2 * Math.PI - d); if (d < STEP / 2 + 0.05) h = ph; } // hysteresis: no flicker at a heading boundary
-    let im = ready(set, h), hf = h;
+    let im = set === 'f7a' ? null : ready(set, h), hf = h; // mw59ef187: the F7A has no base frames, so it never asks for them (that only made 404s)
     if (set === 'f7a' && window.NII_SHARED && NII_SHARED.f7) {
-      const pim = NII_SHARED.f7.sprite(v, h);
-      if (pim) { im = pim; hf = h; }
-      else { NII_SHARED.f7.prefetch(v); }
+      const F = NII_SHARED.f7, pim = F.sprite(v, h);
+      if (pim) { im = pim; hf = h; F.sprite(v, (h + 1) % 16, true); F.sprite(v, (h + 15) % 16, true); }
+      else {
+        F.prefetch(v);
+        for (const o of [ph, (h + 1) % 16, (h + 15) % 16]) { if (o == null) continue; const q = F.peek && F.peek(v, o); if (q) { im = q; hf = o; break; } } // a neighbouring heading's sprite beats an empty box
+        if (!im && F.pending && F.pending(v, h)) return true; // being built (a moment): draw nothing yet instead of a blue box
+      }
     }
-    if (!im) { for (const o of [ph, (h + 1) % 16, (h + 15) % 16]) { if (o == null) continue; const e = entry(set, o, false); if (e && e.ok) { im = e.im; hf = o; LRU.delete(set + '/' + o); LRU.set(set + '/' + o, e); break; } } }
+    if (!im && set !== 'f7a') { for (const o of [ph, (h + 1) % 16, (h + 15) % 16]) { if (o == null) continue; const e = entry(set, o, false); if (e && e.ok) { im = e.im; hf = o; LRU.delete(set + '/' + o); LRU.set(set + '/' + o, e); break; } } }
     if (!im) { stats.fallback++; return false; }
-    if (LRU.size < CAP * 0.6) { ready(set, (h + 1) % 16); ready(set, (h + 15) % 16); } // neighbours, for curves (only while there is room)
+    if (set !== 'f7a' && LRU.size < CAP * 0.6) { ready(set, (h + 1) % 16); ready(set, (h + 15) % 16); } // neighbours, for curves (only while there is room)
     LASTH.set(key, hf); if (LASTH.size > 3000) LASTH.clear();
     const M0 = META[set], ax = M0[0], ay = M0[1], fx = M0[2 + hf * 4], fy = M0[3 + hf * 4], L = Math.hypot(wa[0] - wb[0], wa[1] - wb[1]) || v.L || 50;
     const tf = hf * STEP - flip, sx = kx / PPF, sy = kh / (PPF * CE), ky = H.pr(mx, my + 1)[1] - C[1], F = [kx * L * Math.cos(tf), (ky || -kh * TE) * L * Math.sin(tf)];
@@ -16013,7 +16160,7 @@ window.NII_SOLID_KIT = function (H) {
 const ART = NII_CORE.ART, XART = NII_CORE.XART, NUMSPEC = NII_CORE.NUMSPEC; let DPR = 1, HZ = 0; const HIT = { vehs: [] };
 const artOf = v => v.art || v.type, vehScreen = v => H.vehScreen(v), advance = (p, d) => H.advance(p, d), xy = (s, d) => H.xy(s, d), pr = (x, y) => H.pr(x, y), railPt = (s, d, o) => H.railPt(s, d, o);
 const IMG = {};
-for (const k of Object.keys(ART)) { IMG[k] = new Image(); IMG[k].src = ART[k].src; IMG[k + '-far'] = new Image(); IMG[k + '-far'].src = ART[k].far === 'same' ? ART[k].src : ART[k].far; }
+for (const k of Object.keys(ART)) { IMG[k] = new Image(); IMG[k].src = (typeof NII_SHARED !== 'undefined' && NII_SHARED.artPicSrc ? NII_SHARED.artPicSrc(ART[k], false) : ART[k].src); IMG[k + '-far'] = new Image(); IMG[k + '-far'].src = (typeof NII_SHARED !== 'undefined' && NII_SHARED.artPicSrc ? NII_SHARED.artPicSrc(ART[k], true) : (ART[k].far === 'same' ? ART[k].src : ART[k].far)); }
 for (const k of Object.keys(XART)) { IMG[k] = new Image(); IMG[k].src = XART[k].src; }
 for (const [k, sp] of Object.entries(NUMSPEC || {})) { IMG['nonum:' + k] = new Image(); IMG['nonum:' + k].src = sp.src; IMG['nonum:' + k + '-far'] = new Image(); IMG['nonum:' + k + '-far'].src = sp.far || sp.farSrc || sp.src; }
 function shade(hex, amt) { const n = parseInt(hex.slice(1), 16); const c = v => Math.max(0, Math.min(255, v + amt)); return `rgb(${c(n >> 16)},${c((n >> 8) & 255)},${c(n & 255)})`; }

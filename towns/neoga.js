@@ -401,7 +401,7 @@ function waybill(v) { fixLoad(v); if (v.wb && v.load && /^(Coal \(stoker\)|Fuel 
 const esc = t => String(t).replace(/&/g, '&amp;').replace(/</g, '&lt;');
 const WB_FIELDS = { carInit: [11, 44.5, 114], carKind: [135, 44.5, 118], waybillNo: [11, 70.5, 114], date: [135, 70.5, 118], fromStation: [11, 96.5, 244], fromRoad: [265, 96.5, 84],
   toStation: [11, 122.5, 244], toRoad: [265, 122.5, 84], routing: [11, 148.5, 338], consignee: [11, 174.5, 218], weight: [239, 174.5, 110], contents: [11, 200.5, 338] };
-function wbCard(v) { if (v.type === 'gp9' || v.type === 'caboose') return `<p>${roadOf(v)} ${v.num} runs without a waybill.</p>`; const w = waybill(v);
+function wbCard(v) { if (isLoco(v) || v.type === 'caboose') return `<p>${roadOf(v)} ${v.num} runs without a waybill.</p>`; const w = waybill(v);
   const vals = { carInit: `${roadOf(v)} ${v.num}`, carKind: w.kname, waybillNo: w.no, date: w.date, fromStation: w.from, fromRoad: w.fromRoad, toStation: w.to, toRoad: w.toRoad, routing: w.route, consignee: w.cons, weight: w.lbs, contents: w.what };
   return SH.wbCard(vals, SH.wbStamp(v, w, ngHeld(v)), BA); } // Nov 4: Mattoon's waybill card and stamps (HOT / HOLD / EMPTY), shared painter
 // ================================================================= CUSTOMERS, JOBS, DAY
@@ -704,11 +704,14 @@ function planRoute(c, goal, noCars) { const { CLEAR, REV_COST, MAX_REV } = SH.PL
         if (l1.t !== l0.t) { const k = swBetween(l0.t, l1.t); if (k) { trav.push([k, S.sw[k], dist]); sig += k + S.sw[k]; } }
         if (t1.t !== t0.t) { const k = swBetween(t0.t, t1.t); if (k) revs.push({ at: dist + CLEAR, req: trav.map(x => [x[0], x[1]]) }); }
         for (const rv of revs) if (!rv.p && dist >= rv.at) { rv.p = cloneCut(p); rv.dist = dist; }
-        if (goal.t && l1.t === goal.t && (Math.abs(l1.d - goal.d) <= 2.5 || (e0.t === goal.t && (e0.d - goal.d) * (l1.d - goal.d) <= 0))) { if (runs.has(sig + '|g')) break; runs.add(sig + '|g');
+        const hit = hitOf(p), arrived = !!(goal.t && l1.t === goal.t && (Math.abs(l1.d - goal.d) <= 2.5 || (e0.t === goal.t && (e0.d - goal.d) * (l1.d - goal.d) <= 0)));
+        // mw59ef187: a car past the stop (further along than the leading end) is not in the way. The target cut is a couple, either end, caboose or engine leading.
+        const past = (o) => { if (!o || !goal.t || l1.t !== goal.t) return false; const ds = (o.path || []).filter(g => g.t === goal.t).flatMap(g => [g.d0, g.d1]); if (!ds.length) return false; const lo = Math.min(...ds), hi = Math.max(...ds), dir = (l1.d - (e0 && e0.t === l1.t ? e0.d : l1.d)) || (q.sgn > 0 ? 1 : -1), RH = window.NII_SHARED && NII_SHARED.routePastStop; return RH ? RH(lo, hi, l1.d, dir >= 0 ? 1 : -1, 0.5) : (dir >= 0 ? lo >= l1.d + 0.5 : hi <= l1.d - 0.5); };
+        const couple = (o) => (window.NII_SHARED && NII_SHARED.routeCoupleHit) ? NII_SHARED.routeCoupleHit(goal, o) : (goal.cut === o);
+        if (arrived) { if (hit && !past(hit) && !couple(hit)) { blocks.push({ cost: q.cost + dist, o: hit }); break; } if (runs.has(sig + '|g')) break; runs.add(sig + '|g');
           const cost = q.cost + dist; if (!best || cost < best.cost) best = { cost, legs: q.legs.concat([{ sgn: q.sgn, left: dist, req: trav.map(x => [x[0], x[1]]) }]) }; break; }
-        const hit = hitOf(p);
-        if (hit) { const hp = leadingEnd(p, q.sgn), A = pathPt(hit, 0), B = pathPt(hit, cutLen(hit)), he = (A.t === hp.t ? Math.abs(A.d - hp.d) : 1e9) <= (B.t === hp.t ? Math.abs(B.d - hp.d) : 1e9) ? 'a' : 'b';
-          if (goal.cut === hit && (!goal.end || goal.end === he)) { const cost = q.cost + dist; if (!best || cost < best.cost) best = { cost, hit: he, legs: q.legs.concat([{ sgn: q.sgn, left: dist + 3, req: trav.map(x => [x[0], x[1]]), couple: true }]) }; }
+        if (hit && !past(hit)) { const hp = leadingEnd(p, q.sgn), A = pathPt(hit, 0), B = pathPt(hit, cutLen(hit)), he = (A.t === hp.t ? Math.abs(A.d - hp.d) : 1e9) <= (B.t === hp.t ? Math.abs(B.d - hp.d) : 1e9) ? 'a' : 'b';
+          if (couple(hit)) { const cost = q.cost + dist; if (!best || cost < best.cost) best = { cost, hit: he, legs: q.legs.concat([{ sgn: q.sgn, left: dist + 3, req: trav.map(x => [x[0], x[1]]), couple: true }]) }; }
           else blocks.push({ cost: q.cost + dist, o: hit }); break; }
         if (r.stop || r.moved < 1.9) break; }
       SW_TOUCH = null; { const tk = [...touch].filter(k => free.includes(k)); tk.forEach((k, i) => { if (k in fx) return; const ch = { ...fx }; for (let j = 0; j < i; j++) ch[tk[j]] = sw[tk[j]]; ch[k] = sw[k] === 'N' ? 'R' : 'N'; todo.push(ch); }); }
@@ -720,13 +723,13 @@ function planRoute(c, goal, noCars) { const { CLEAR, REV_COST, MAX_REV } = SH.PL
   if (best || noCars) return best || { msg: '' };
   // Nov 16 (Stephen: Tap said a car was in the way when it wasn't): only blame a car when it is really what stops the move. Plan again as if no other
   // cars were there; if that fails too the cars aren't the reason, so say there's no way. If it works, name the first car that route runs into.
-  const free = planRoute(c, goal, true); if (free.legs) { const all = S.cuts.filter(o => o !== c && o !== goal.cut), OC = {}; all.forEach((o, i) => { for (const h of o.path) (OC[h.t] || (OC[h.t] = [])).push([Math.min(h.d0, h.d1), Math.max(h.d0, h.d1), i]); });
+  const free = planRoute(c, goal, true); if (free.legs) { const all = S.cuts.filter(o => o !== c && o !== goal.cut && !((window.NII_SHARED && NII_SHARED.routeCoupleHit && NII_SHARED.routeCoupleHit(goal, o)))), OC = {}; all.forEach((o, i) => { for (const h of o.path) (OC[h.t] || (OC[h.t] = [])).push([Math.min(h.d0, h.d1), Math.max(h.d0, h.d1), i]); });
     const first = p => { let bi = -1; for (const g of p.path) { const L = OC[g.t]; if (!L) continue; const lo = Math.min(g.d0, g.d1), hi = Math.max(g.d0, g.d1); for (const [a, b, i] of L) if (Math.min(hi, b) - Math.max(lo, a) > 0 && (bi < 0 || i < bi)) bi = i; } return bi < 0 ? null : all[bi]; };
     let hit = null; const p = cloneCut(c); try { for (const L of free.legs) { for (const [k, g] of L.req) S.sw[k] = g; for (let left = L.left; left > 0.01 && !hit; left -= 2) { const r = moveCut(p, L.sgn * Math.min(2, left)); hit = first(p); if (r.stop) break; } if (hit) break; } } finally { Object.assign(S.sw, save0); }
-    if (hit) return { msg: `Route blocked by ${cutName(hit)}.` }; blocks.sort((a, b) => a.cost - b.cost); if (blocks[0]) return { msg: `Route blocked by ${cutName(blocks[0].o)}.` }; }
-  return { msg: goal.cut ? `Can't reach ${cutName(goal.cut)} from here: there's no clear way around to it.` : 'No way to get there from here.' }; }
+    if (hit) return { msg: `Route blocked by ${cutName(hit)}.` }; }
+  return { msg: goal.cut ? `Can't reach ${cutName(goal.cut)} from here: the move is too far or would take too many switches or reversing moves.` : 'No way to get there from here: the move is too far or would take too many switches or reversing moves.' }; }
 function apTo(t, d, goal) { const c = liveCut(); if (!c) return; { const gt = t || (goal && goal.cut && goal.cut.path[0] && goal.cut.path[0].t); if (gt && !c.path.some(g => g.t === gt) && window.NII_CALLSHEET && NII_CALLSHEET.guard && NII_CALLSHEET.guard('neoga', gt)) return false; } // Nov 13 clock sim // Mattoon's tapTarget: plan, line the switches, run (reversing as needed)
-  if (!goal) { const o = S.cuts.find(o => o !== c && o.path.some(g => g.t === t && Math.min(g.d0, g.d1) - 1 <= d && Math.max(g.d0, g.d1) + 1 >= d)); goal = o ? { cut: o } : { t, d }; } // a spot under a car: couple to it (either end)
+  if (!goal) { const o = S.cuts.find(o => o !== c && o.path.some(g => g.t === t && Math.min(g.d0, g.d1) - 8 <= d && Math.max(g.d0, g.d1) + 8 >= d)); goal = o ? { cut: o, t, d } : { t, d }; } // on or just past a car: couple to it (either end). A tap clearly short of every car stays a track stop.
   if (goal.t && c.path.some(g => g.t === goal.t && Math.min(g.d0, g.d1) - 1 <= goal.d && Math.max(g.d0, g.d1) + 1 >= goal.d)) { toast('That spot is under your train. Tap ahead of it or behind it.'); return false; } // Nov 16: Mattoon's rule (a tap under your own train used to plan a strange run or say the way was blocked)
   if (ctl.ap && ctl.v > 0.5 * FTS) { ctl.ap = { replan: { t, d, goal }, sgn: ctl.ap.sgn, legs: [], k: 0, pend: [], tw: 0, left: 0 }; toast('Stopping first, then lining the new route.'); return true; }
   if (ngOpen()) for (const K in BFN) if (BFNX.up(K) && !cutInBFN(K, c) && (goal.t ? inBFN(K, { t: goal.t, d: goal.d }) : goal.cut && cutInBFN(K, goal.cut))) { toast(BFNX.blockMsg(K), 'bad'); return false; }
