@@ -4379,8 +4379,22 @@ window.NII_SHARED = (() => {
     }
     return raw || '';
   }
-  // mw59ef187: tap-mode routing. A car we are going to couple to is the goal, not a blocker (either end, engine- or caboose-leading). A tap short of a car stops there: cars further along the track are past the stop and are not in the way.
-  function routeCoupleHit(goal, hit) {
+  // mw59ef188: one shared tap-route rule for every town (and any future map that calls these hooks).
+  // The half of a car you tap is the end to couple to. If that's the far end, the router runs around to it.
+  // Meeting the target at the unchosen end is not a couple and is not "blocked by that car" — keep looking for a way around.
+  // A tap on open track short of a car still stops there (routePastStop). The target is not a blocker on the chosen end.
+  function routeNormEnd(e) {
+    if (e == null || e === '') return null;
+    const s = String(e);
+    if (s === 'A' || s === 'a' || s === 'f') return 'A';
+    if (s === 'B' || s === 'b' || s === 'r') return 'B';
+    return s;
+  }
+  function routeSameEnd(a, b) {
+    const A = routeNormEnd(a), B = routeNormEnd(b);
+    return A != null && B != null && A === B;
+  }
+  function routeIsTarget(goal, hit) {
     if (!goal || !hit) return false;
     if (goal.cut && (hit === goal.cut || (hit.id && goal.cut.id && hit.id === goal.cut.id))) return true;
     const id = goal.car != null ? goal.car : null;
@@ -4395,6 +4409,40 @@ window.NII_SHARED = (() => {
       }
     }
     return false;
+  }
+  // hitEnd is the end of the cut we actually met ('A'/'B' or 'a'/'b' or 'f'/'r'). If the player picked a half (goal.end), only that end is a couple. No goal.end: either end.
+  function routeCoupleHit(goal, hit, hitEnd) {
+    if (!routeIsTarget(goal, hit)) return false;
+    if (routeNormEnd(goal && goal.end) == null) return true;
+    if (hitEnd == null) return false;
+    return routeSameEnd(goal.end, hitEnd);
+  }
+  function routeWrongEnd(goal, hit, hitEnd) {
+    return !!(routeIsTarget(goal, hit) && routeNormEnd(goal && goal.end) != null && !routeCoupleHit(goal, hit, hitEnd));
+  }
+  // tap, a, b: a number (track d) or {x,y} or {d}. Returns 'A' if the tap is closer to a (the first end), else 'B'.
+  function routePickEnd(tap, a, b) {
+    if (tap == null || a == null || b == null) return null;
+    const val = (p, key) => (typeof p === 'number' ? p : (p && p[key]));
+    const dist = (p, q) => {
+      const px = val(p, 'x'), py = val(p, 'y'), qx = val(q, 'x'), qy = val(q, 'y');
+      if (px != null && py != null && qx != null && qy != null) return Math.hypot(px - qx, py - qy);
+      const pd = val(p, 'd'), qd = val(q, 'd');
+      if (pd != null && qd != null) return Math.abs(pd - qd);
+      return Infinity;
+    };
+    return dist(tap, a) <= dist(tap, b) ? 'A' : 'B';
+  }
+  // Honest wording when the chosen end cannot be reached. Towns pass name / side / why; do not invent a "blocked by" car on the near side.
+  function routeEndMsg(opts) {
+    opts = opts || {};
+    const who = opts.name || 'that car';
+    const end = opts.side ? ('the ' + opts.side + ' end of ' + who) : ('the far end of ' + who);
+    if (opts.kind === 'own') return "Can't reach " + end + ': your own train is on that side.';
+    if (opts.kind === 'veh') return "Can't reach " + end + ': ' + (opts.blocker || 'a car') + ' is in the way on ' + (opts.track || 'the track') + ", and there's no clear way around.";
+    if (opts.kind === 'foul') return "Can't reach " + end + ': equipment is fouling switch ' + (opts.sw || '') + '.';
+    if (opts.kind === 'bumper') return "Can't reach " + end + ": it's against the bumper.";
+    return "Can't reach " + end + ": there's no clear way around to it.";
   }
   function routePastStop(lo, hi, at, dir, slack) {
     slack = slack == null ? 0.5 : slack;
@@ -4414,7 +4462,7 @@ window.NII_SHARED = (() => {
     list.sort((a, b) => a.cost - b.cost);
     return { kind: 'block', block: list[0] || null };
   }
-  return { kick: KICK_API, shop: SHOP_API, maint: MAINT_API, occlude: OCC_API, artPicSrc: artPicSrc, routeCoupleHit: routeCoupleHit, routePastStop: routePastStop, routeBlame: routeBlame, f7: F7_API, mu: MU_API, seeThrough: SEE_THROUGH_API, oblique: OBLIQUE_API, locoLabel, locoTypeName, ART_L, carLen, syncCarLen, tagShow, tagColors, CUST, repairRoute, ROUTE_DIRECT, ROAD_ROUTE, normRoad, TOWN_IX, setPlacePicker, ownerRoad, farRoadOf, routeMain, routeAlt, pickRoute, routeRelease, nwPickup, nwMsg, NW_REP_CUT, NW_WRONG_FEE, numSeries, seriesOf, seriesKind, inSeries, seriesBlocks, healNumSeries, firstFreeNum, collectVehs, carRoad, usedNums, freeNum, PS1, NG, ngRng, ngRelease, ngRoll, ngAway, CABOOSE_RULE, cabOK, CABOOSE_TOAST, hopperArt, BLUE_FLAG, SPOT_REP, HOUSE_DOOR_FLAGS, blueFlags, wbCard, wbStamp, STOP_DEC, AP_MOVES, AP, PLAN, apVdes, apAccel, PICK, standHitR, audioOn, sfx, SUBDIVS, drawTags, tagLoad, liveLoad, liveLoadLine, workFrac, workKind, ECON, STORAGE_DAY, PHY, FUEL_CAP, TRUCK_GAL, TRUCK_COST, isLease, switchFee, hireRate, hireSpecOf, hireLine, demurrage, crewFuel, driveStep, consume, fuelGph, RESTART_HTML, VIEW_CARS, LPG_ART, GON_ART, PS2_ART, CF_ART, CF_GRAIN_ART, PS2K_GRAIN_ART, PS2K_GRAIN_SHARE, beamFree, LIME_ART, CF_GRAIN_SHARE, OWNER_VIA, ownerVia, biasVia, isNii, isCaboose, isLocoUnit, isRevenueFreight, cabooseMarks, cabooseTag, CABOOSE_TAG, markCaboose, healNonRevenue, openVias, openTowns, viaToDest, destToVia, townOfCustomer, townOfIx, haulMiles, HAUL_MILES, freightPay, roadToVia, pickNiiOutbound, flipVia, emptyNiiDest, parkNiiEmpty, migrateNiiEmpties, stampRelease, niiGoAway, niiKind, niiKindFits, NII_REQ_CUST, niiEligibleCustomers, niiPickOutLoad, isIdleNiiEmpty, niiOnEngine, collectIdleNii, assignNiiRequest, runNiiRequests, isPropaneDest, isIfsDest, isLpgTank, isOtherTank, carDestOk, pickViewCar, isScrapDest, isGon, isGlassDest, isGrainDest, jobHours, elevDelayNote, ELEV_DELAY, isPs2, isCf, isCf2, cfGrainOk, GLASS_MOVES, pickGlassMove, pickGrainCar, SAND_ART, ACF_2BAY_ART, SODA_OUTSTANDING_CAP, isSodaAshCar, sodaOutstandingCount, LIME_OUTSTANDING_CAP, isLimeCar, limeOutstandingCount, BURGESS_LUMBER, BURGESS_MATERIALS, BURGESS_SHIPPER_GAP, pickBurgessMove, stencilOf, stencilTareT, stencilCapT, applyStencil, clampLoadToStencil, GLASS_SHIPPERS, SODA_GREEN_RIVER, SODA_SP, SODA_OTHER, BOTTLE_CONSIGNEES, pickGlassShipper, pickBottleConsignee, EF_WEEK, efWeekPlan, efSeason, BEAM, beamFleet, blockTogether, isBeamArt, isBeamMeta, scrapKindOf, scrapLoadOf, scrapOverlayKey, withScrapLoad, prefetchScrapLoads, armScrapGon, prepareScrapGons, setIgcxPlaces, igcxPlaces, igcxForceArt, isIgcx, isIgcxArt, igcxFleet, igcxReady, igcxRtDays, igcxMonthQuota, igcxWeekCuts, igcxFree, igcxIdleHome, igcxAtHome, igcxGoAway, igcxTick, igcxRouteRelease, igcxSimulateYear, igcxRoster, igcxArtKey, igcxPaintOf, igcxVariantOf, IGCX_FLEET_SIZE, IGCX_AWAY_MAX, IGCX_NW_CUT, efRoll, EF };
+  return { kick: KICK_API, shop: SHOP_API, maint: MAINT_API, occlude: OCC_API, artPicSrc: artPicSrc, routeNormEnd: routeNormEnd, routeSameEnd: routeSameEnd, routeIsTarget: routeIsTarget, routeCoupleHit: routeCoupleHit, routeWrongEnd: routeWrongEnd, routePickEnd: routePickEnd, routeEndMsg: routeEndMsg, routePastStop: routePastStop, routeBlame: routeBlame, f7: F7_API, mu: MU_API, seeThrough: SEE_THROUGH_API, oblique: OBLIQUE_API, locoLabel, locoTypeName, ART_L, carLen, syncCarLen, tagShow, tagColors, CUST, repairRoute, ROUTE_DIRECT, ROAD_ROUTE, normRoad, TOWN_IX, setPlacePicker, ownerRoad, farRoadOf, routeMain, routeAlt, pickRoute, routeRelease, nwPickup, nwMsg, NW_REP_CUT, NW_WRONG_FEE, numSeries, seriesOf, seriesKind, inSeries, seriesBlocks, healNumSeries, firstFreeNum, collectVehs, carRoad, usedNums, freeNum, PS1, NG, ngRng, ngRelease, ngRoll, ngAway, CABOOSE_RULE, cabOK, CABOOSE_TOAST, hopperArt, BLUE_FLAG, SPOT_REP, HOUSE_DOOR_FLAGS, blueFlags, wbCard, wbStamp, STOP_DEC, AP_MOVES, AP, PLAN, apVdes, apAccel, PICK, standHitR, audioOn, sfx, SUBDIVS, drawTags, tagLoad, liveLoad, liveLoadLine, workFrac, workKind, ECON, STORAGE_DAY, PHY, FUEL_CAP, TRUCK_GAL, TRUCK_COST, isLease, switchFee, hireRate, hireSpecOf, hireLine, demurrage, crewFuel, driveStep, consume, fuelGph, RESTART_HTML, VIEW_CARS, LPG_ART, GON_ART, PS2_ART, CF_ART, CF_GRAIN_ART, PS2K_GRAIN_ART, PS2K_GRAIN_SHARE, beamFree, LIME_ART, CF_GRAIN_SHARE, OWNER_VIA, ownerVia, biasVia, isNii, isCaboose, isLocoUnit, isRevenueFreight, cabooseMarks, cabooseTag, CABOOSE_TAG, markCaboose, healNonRevenue, openVias, openTowns, viaToDest, destToVia, townOfCustomer, townOfIx, haulMiles, HAUL_MILES, freightPay, roadToVia, pickNiiOutbound, flipVia, emptyNiiDest, parkNiiEmpty, migrateNiiEmpties, stampRelease, niiGoAway, niiKind, niiKindFits, NII_REQ_CUST, niiEligibleCustomers, niiPickOutLoad, isIdleNiiEmpty, niiOnEngine, collectIdleNii, assignNiiRequest, runNiiRequests, isPropaneDest, isIfsDest, isLpgTank, isOtherTank, carDestOk, pickViewCar, isScrapDest, isGon, isGlassDest, isGrainDest, jobHours, elevDelayNote, ELEV_DELAY, isPs2, isCf, isCf2, cfGrainOk, GLASS_MOVES, pickGlassMove, pickGrainCar, SAND_ART, ACF_2BAY_ART, SODA_OUTSTANDING_CAP, isSodaAshCar, sodaOutstandingCount, LIME_OUTSTANDING_CAP, isLimeCar, limeOutstandingCount, BURGESS_LUMBER, BURGESS_MATERIALS, BURGESS_SHIPPER_GAP, pickBurgessMove, stencilOf, stencilTareT, stencilCapT, applyStencil, clampLoadToStencil, GLASS_SHIPPERS, SODA_GREEN_RIVER, SODA_SP, SODA_OTHER, BOTTLE_CONSIGNEES, pickGlassShipper, pickBottleConsignee, EF_WEEK, efWeekPlan, efSeason, BEAM, beamFleet, blockTogether, isBeamArt, isBeamMeta, scrapKindOf, scrapLoadOf, scrapOverlayKey, withScrapLoad, prefetchScrapLoads, armScrapGon, prepareScrapGons, setIgcxPlaces, igcxPlaces, igcxForceArt, isIgcx, isIgcxArt, igcxFleet, igcxReady, igcxRtDays, igcxMonthQuota, igcxWeekCuts, igcxFree, igcxIdleHome, igcxAtHome, igcxGoAway, igcxTick, igcxRouteRelease, igcxSimulateYear, igcxRoster, igcxArtKey, igcxPaintOf, igcxVariantOf, IGCX_FLEET_SIZE, IGCX_AWAY_MAX, IGCX_NW_CUT, efRoll, EF };
 })();
 
 // Nov 25: finance ledger lives in src/ledger.js (NII_LEDGER). Hang it on NII_SHARED when the file has already loaded.
@@ -12718,8 +12766,9 @@ function planRoute(c, goal, noCars) {
       if (tg !== null && (!vh || tg <= vh.delta + 0.02)) { finish(dist + tg, req, { s: goal.s, d: goal.d }, segs); return; } // stop at the tap: a car further along (past the stop) is not in the way
       if (vh) {
         const he = goal.car === vh.v.cid ? cutEndOf(vh.v.cid, vh.v.id, vh.w) : null;
-        const couple = (window.NII_SHARED && NII_SHARED.routeCoupleHit) ? NII_SHARED.routeCoupleHit(goal, vh.v) || NII_SHARED.routeCoupleHit(goal, { v: vh.v, cid: vh.v.cid, id: vh.v.id }) : (goal.car === vh.v.cid || goal.car === vh.v.id);
+        const RH = window.NII_SHARED, couple = (RH && RH.routeCoupleHit) ? RH.routeCoupleHit(goal, vh.v, he) || RH.routeCoupleHit(goal, { v: vh.v, cid: vh.v.cid, id: vh.v.id }, he) : (goal.car === vh.v.cid && (!goal.end || goal.end === he));
         if (couple) { const m = retreat(vh.v.f, vh.v.L / 2); finish(dist + vh.delta, req, { s: m.s, d: m.d }, segs, he); }
+        else if (RH && RH.routeWrongEnd && (RH.routeWrongEnd(goal, vh.v, he) || RH.routeWrongEnd(goal, { v: vh.v, cid: vh.v.cid, id: vh.v.id }, he))) { return; } // other end of the target: not a couple, not a blocker — keep looking for a run-around
         else blocks.push({ cost: q.cost + dist + vh.delta, v: vh.v, s });
         return;
       }
@@ -12728,7 +12777,7 @@ function planRoute(c, goal, noCars) {
       if (n.type === 'edge' || n.type === 'bumper') return;
       const cv = COVER[nodeId]; if (cv && !noCars) for (const cid of cv) if (cid !== c.id) {
         const v = C(cid).veh.map(V).find(v => walk(v.r, v.L, 'follow', null, (nd, t) => (nd === nodeId && t > 0.5 && t < v.L - 0.5) ? true : undefined) === true) || V(C(cid).veh[0]);
-        if (goal.car === cid && !goal.end) { const m = retreat(v.f, v.L / 2); finish(dist, req, { s: m.s, d: m.d }, segs, null); } else blocks.push({ cost: q.cost + dist, v, node: nodeId });
+        if (goal.car === cid && !goal.end) { const m = retreat(v.f, v.L / 2); finish(dist, req, { s: m.s, d: m.d }, segs, null); } else if (goal.car === cid && goal.end) { return; } else blocks.push({ cost: q.cost + dist, v, node: nodeId });
         return;
       }
       if (seenN.has(nodeId)) return; const seen2 = new Set(seenN); seen2.add(nodeId);
@@ -12744,13 +12793,14 @@ function planRoute(c, goal, noCars) {
   }
   if (best) return { legs: best.legs, hit: best.hit };
   if (noCars) return { msg: '' };
-  if (goal.end) { // the tapped end can't be reached: say what's in front of it
+  if (goal.end) { // the tapped end can't be reached: say why (shared wording), not "blocked by" a car on the near side
     const cv = C(goal.car), nm = vehName(V(goal.end === 'A' ? cv.veh[0] : cv.veh[cv.veh.length - 1])), side = sideName(goal.car, goal.end);
+    const msg = (kind, extra) => (window.NII_SHARED && NII_SHARED.routeEndMsg) ? NII_SHARED.routeEndMsg(Object.assign({ name: nm, side, kind }, extra || {})) : `Can't reach the ${side} end of ${nm}: there's no clear way around to it.`;
     const ob = scan(cutEndPt(goal.car, goal.end), 600, goal.car), w = walk(cutEndPt(goal.car, goal.end), 600, 'follow');
-    if (ob && ob.kind === 'veh') return { msg: ob.veh.cid === c.id ? `Can't reach the ${side} end of ${nm}: your own train is on that side.` : `Can't reach the ${side} end of ${nm}: ${vehName(ob.veh)} is in the way on ${trackName(ob.veh.f.s)}, and there's no clear way around.` };
-    if (ob && ob.kind === 'foul') return { msg: `Can't reach the ${side} end of ${nm}: equipment is fouling switch ${NODES[ob.node].tag} (${NODES[ob.node].name}).` };
-    if (w.kind === 'bumper' && w.t < 40) return { msg: `Can't reach the ${side} end of ${nm}: it's against the bumper.` };
-    return { msg: `Can't reach the ${side} end of ${nm}: there's no clear way around to it.` };
+    if (ob && ob.kind === 'veh') return { msg: msg(ob.veh.cid === c.id ? 'own' : 'veh', { blocker: vehName(ob.veh), track: trackName(ob.veh.f.s) }) };
+    if (ob && ob.kind === 'foul') return { msg: msg('foul', { sw: NODES[ob.node].tag + ' (' + NODES[ob.node].name + ')' }) };
+    if (w.kind === 'bumper' && w.t < 40) return { msg: msg('bumper') };
+    return { msg: msg('none') };
   }
   // mw59ef187: only blame a car when it really stops the move (same idea as Nov 16 in Neoga/Effingham). If a clear railroad still has no path, the move is too far or would take too many switches — don't name a unit that just happens to sit somewhere the search walked past.
   const free = planRoute(c, goal, true);
