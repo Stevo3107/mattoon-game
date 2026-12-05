@@ -4442,6 +4442,7 @@ window.NII_SHARED = (() => {
     if (opts.kind === 'veh') return "Can't reach " + end + ': ' + (opts.blocker || 'a car') + ' is in the way on ' + (opts.track || 'the track') + ", and there's no clear way around.";
     if (opts.kind === 'foul') return "Can't reach " + end + ': equipment is fouling switch ' + (opts.sw || '') + '.';
     if (opts.kind === 'bumper') return "Can't reach " + end + ": it's against the bumper.";
+    if (opts.kind === 'room') return 'Not enough room past the switch: your train is too long to run around here.';
     return "Can't reach " + end + ": there's no clear way around to it.";
   }
   function routePastStop(lo, hi, at, dir, slack) {
@@ -11768,9 +11769,11 @@ const IFS_X = -1980;  // Illini Farm Supply, ~0.5 mile out where the fields star
 const PG_X = -7270;   // Prairie Grain Co., ~1.5 miles out: art x 0 (the loading spout is at art x 10)
 const PG_OFF = 34;    // loading track, town side of the main
 const PG_ICS = (PG_OFF - 2 * DY10) / T10, PG_LEAD = 2 * DX10 + PG_ICS; // #10, 34 ft offset (Matt, Nov 25: no turnout sharper than a #10)
-const NW_X = -8800;   // Nov 25 (mw59ef143): extended 400 ft north so both Prairie Grain #10s and the end-of-track sign sit north of the north switch
+const NW_X0 = -8800;  // former north edge (mw59ef143); MN4 still starts here so a saved train at the old edge keeps its s,d and world x
+const NW_EXT = 1775;  // mw59ef189: 25 × longest car (67 ft LPG tank) + 100 ft margin; Stephen: at least 25 more cars of room north of Prairie Grain
+const NW_X = NW_X0 - NW_EXT;   // new north edge (left / Champaign). Scene, camera, end-of-map sign and 'N to Champaign' all follow NW_X.
 const P = {
-  nW: [NW_X, 0], jW: [-500, 0],
+  nW: [NW_X, 0], nM: [NW_X0, 0], jW: [-500, 0],
   // CIC: spur off the main 20 ft behind it, switch C points north, stub end (bumping post inside the building) south
   cS: [CIC_X - 230, 0], bCIC: [CIC_X + 132.67, 20],
   // Illini Farm Supply (top-view/trackplan.json): spur switch F (points north), run-around on the camera side of the main (14 ft over), switches F1 / F2
@@ -11789,7 +11792,7 @@ const RIP_XS = 1515, RIP_Y = YD(NY) + TS, RIP_LEAD = 2 * DX8 + ICS8, RIP_CLEAR =
 P.RS = [RIP_XS, YD(NY)]; P.bRip = [RIP_XS + RIP_LEAD + RIP_CLEAR, RIP_Y];
 P.H = [ladX(Y_H - DY8), Y_H - DY8]; P.T = [ladX(Y_E - DY8) + DX8, Y_E]; P.bEng = [P.T[0] + 190, Y_E];
 const FH_X0 = Math.round(P.bEng[0] + 60); P.bHse = [FH_X0 + 240, Y_H];   // freight house spot (180 ft) just south of the engine track's bumper
-const TAN = { jW: 0, cS: 0, bCIC: 0, fS: 0, fN: 0, fX: 0, bIFS: 0, gM: 0, gE: 0, gW: 0, gN: 0, bG: 0, gHid: 0, nW: 0, W0: 0, E0: 0, nE: 0, T: 0, bEng: 0, bHse: 0, H: LAD, ET: 0, bCab: 0, RS: 0, bRip: 0, iM: 0, iJ: 0, iK: 0, iN: 0, bT: 0, iT: 0, iC: 0, eIC: -ICC_TH };
+const TAN = { jW: 0, cS: 0, bCIC: 0, fS: 0, fN: 0, fX: 0, bIFS: 0, gM: 0, gE: 0, gW: 0, gN: 0, bG: 0, gHid: 0, nW: 0, nM: 0, W0: 0, E0: 0, nE: 0, T: 0, bEng: 0, bHse: 0, H: LAD, ET: 0, bCab: 0, RS: 0, bRip: 0, iM: 0, iJ: 0, iK: 0, iN: 0, bT: 0, iT: 0, iC: 0, eIC: -ICC_TH };
 for (let n = 1; n <= NY; n++) TAN['L' + n] = LAD; for (let n = 1; n < NY; n++) TAN['E' + n] = 180 - LAD;
 const yv = n => { const l = P['L' + n], e = n === NY ? null : P['E' + n]; return e ? [[l[0] + DX8, YD(n), 0], [e[0] - DX8, YD(n), 0]] : [[l[0] + DX8, YD(n), 0]]; };
 const ICS = (TS - 2 * DY10) / T10; // straight between the two #10 curves of a 14 ft offset
@@ -11803,7 +11806,7 @@ const SEGDEF = [
   ['MS', 'iM', 'iC'], ['ICL', 'iM', 'iJ', [[IC_X - DX10, DY10, 180 - TH10], [IC_X - DX10 - ICS, TS - DY10, 180 - TH10], [IC_X - 2 * DX10 - ICS, TS, 0]]],
   ['ICI', 'iJ', 'iN', [[IC_JX - DX8, TS + DY8, 180 - LAD], [IC_JX - DX8 - ICS8, 2 * TS - DY8, 180 - LAD], [IC_JX - 2 * DX8 - ICS8, 2 * TS, 0], [IC_NX + 2 * DX8 + ICS8, 2 * TS, 0], [IC_NX + DX8 + ICS8, 2 * TS - DY8, LAD], [IC_NX + DX8, TS + DY8, LAD]]], ['ICK', 'iJ', 'iK'], ['ICO', 'iK', 'iN'],
   // the main north of town and the three customers (appended, so the older indices stay put)
-  ['MNC', 'cS', 'jW'], ['MN0', 'fX', 'cS'], ['MN1', 'fN', 'fX'], ['MN2', 'fS', 'fN'], ['MN3', 'gM', 'fS'], ['MN4', 'nW', 'gN'],
+  ['MNC', 'cS', 'jW'], ['MN0', 'fX', 'cS'], ['MN1', 'fN', 'fX'], ['MN2', 'fS', 'fN'], ['MN3', 'gM', 'fS'], ['MN4', 'nM', 'gN'],
   ['CIC', 'cS', 'bCIC', [[CIC_X - 10, 20, 0]]],
   ['IFS', 'fS', 'bIFS', [[IFS_X - 10, 20, 0]]], ['IRA', 'fN', 'fX', [[IFS_X + 54, -14, 0], [IFS_X + 226.32, -14, 0]]],
   ['GL', 'gE', 'gM', [[P.gM[0] - DX10 - PG_ICS, PG_OFF - DY10, -TH10], [P.gM[0] - DX10, DY10, -TH10]]], ['GLD', 'gW', 'gE'], ['GRA', 'gN', 'gW', [[P.gN[0] + DX10, DY10, TH10], [P.gN[0] + DX10 + PG_ICS, PG_OFF - DY10, TH10]]], ['GT', 'bG', 'gHid'],
@@ -11816,6 +11819,7 @@ const SEGDEF = [
   ['MN5', 'gN', 'gM'], // Nov 25 (mw59ef143): main between Prairie Grain's two #10 switches; appended so older indices stay put
   ['Y6E', 'RS', 'ET'],   // Dec 3: Yard 6's last 84 ft, switch RS to switch ET
   ['RIP', 'RS', 'bRip', [[P.RS[0] + DX8, YD(NY) + DY8, LAD], [P.RS[0] + DX8 + ICS8, RIP_Y - DY8, LAD], [P.RS[0] + RIP_LEAD, RIP_Y, 0]]],   // Dec 3: the RIP track
+  ['MN6', 'nW', 'nM'], // mw59ef189: main north of the old edge, toward Champaign (appended so older segment indices stay put)
 ];
 function buildPath(a, b, via) {
   const dirOf = (deg, cx, cy) => { let ux = Math.cos(deg * DEG), uy = Math.sin(deg * DEG); if (ux * cx + uy * cy < 0) { ux = -ux; uy = -uy; } return [ux, uy]; };
@@ -11839,7 +11843,7 @@ const SEG = SEGDEF.map(([name, a, b, via], i) => {
 const SI = {}; SEG.forEach(s => { SI[s.name] = s.i; });
 const L = (name, end) => ({ seg: SI[name], end });
 const NODES = {
-  nW: { type: 'edge', label: 'north to Champaign' }, nE: { type: 'edge', label: 'south to Neoga' }, eIC: { type: 'edge', label: 'onto the ICG main' },
+  nW: { type: 'edge', label: 'north to Champaign' }, nM: { type: 'joint', links: [L('MN6', 'b'), L('MN4', 'a')] }, nE: { type: 'edge', label: 'south to Neoga' }, eIC: { type: 'edge', label: 'onto the ICG main' },
   bEng: { type: 'bumper' }, bHse: { type: 'bumper' }, bCIC: { type: 'bumper', art: true }, bIFS: { type: 'bumper', art: true }, bCab: { type: 'bumper' }, bRip: { type: 'bumper' },
   jW: { type: 'joint', links: [L('MNC', 'b'), L('MW', 'a')] },
   iK: { type: 'joint', links: [L('ICK', 'b'), L('ICO', 'a')] },
@@ -12718,7 +12722,7 @@ function apStep(c, dt, running) {
 // car, the route may go past it on another track (yard track, main, ladder) and come back in from the other end.
 const { CLEAR, REV_COST, MAX_REV } = NII_SHARED.PLAN; // Nov 4: the planner's rules live in shared.js
 const TRACK_NAME = { MW: 'the main (Champaign side)', MM: 'the main', ME: 'the main (Effingham side)', ME2: 'the main (Effingham side)', WLT: 'the engine lead', ENG: 'the Engine track', HSE: 'the House track', Y1: 'Yard 1', Y2: 'Yard 2', Y3: 'Yard 3', Y4: 'Yard 4', Y5: 'Yard 5', Y6: 'Yard 6', Y6E: 'Yard 6', RIP: 'the RIP track', WL5: 'the north ladder', WL6: 'the north ladder', EL5: 'the south ladder', EL6: 'the south ladder', MS: 'the main (south of the ICG switch)', MS2: 'the main (south end)', ICX: 'the ICG Connection', ICL: 'the ICG lead', ICK: 'the ICG lead', ICI: 'ICG Interchange 1', ICO: 'ICG Interchange 2', ICT: 'the ICG Tail',
-  MNC: 'the main (north of town)', MN0: 'the main (north of town)', MN1: 'the main at Illini Farm Supply', MN2: 'the main (north of town)', MN3: 'the main (north of town)', MN4: 'the main (north of Prairie Grain)', MN5: 'the main at Prairie Grain',
+  MNC: 'the main (north of town)', MN0: 'the main (north of town)', MN1: 'the main at Illini Farm Supply', MN2: 'the main (north of town)', MN3: 'the main (north of town)', MN4: 'the main (north of Prairie Grain)', MN5: 'the main at Prairie Grain', MN6: 'the main (north of Prairie Grain)',
   CIC: 'the CIC box plant spur', IFS: 'the Farm Supply spur', IRA: 'the Farm Supply run-around', GL: 'the Prairie Grain south lead', GLD: 'the Prairie Grain loading track', GRA: 'the Prairie Grain north lead', CB: 'the Caboose track' };
 const trackName = s => TRACK_NAME[SEG[s].name] || (SEG[s].name[0] === 'W' ? 'the north ladder' : 'the south ladder');
 const swLabel = n => n === 'iC' ? 'ICC (ICG Connection, locked)' : n === 'iM' ? 'IC (ICG lead)' : n === 'iJ' ? 'IO (ICG Interchange 1 / 2)' : /^[LE][0-9]$/.test(n) ? `${NODES[n].tag} ${n[0] === 'L' ? 'north' : 'south'}` : NODES[n].tag;
@@ -12741,7 +12745,7 @@ function pendingBehind(p, need, sw) {
 }
 function planRoute(c, goal, noCars) {
   const Ltot = c.veh.reduce((a, id) => a + V(id).L, 0), need = Ltot + CLEAR;
-  let best = null; const blocks = [], seen = new Set(), queue = [];
+  let best = null; const blocks = [], rooms = [], seen = new Set(), queue = [];
   const startSw = { ...state.sw };
   queue.push({ p: front(c), dir: 1, sw: startSw, legs: [], cost: 0 }, { p: rev(rear(c)), dir: -1, sw: startSw, legs: [], cost: 0 });
   for (let guard = 0; queue.length && guard < 3000; guard++) {
@@ -12774,7 +12778,7 @@ function planRoute(c, goal, noCars) {
       }
       dist += rem;
       const nodeId = dir > 0 ? sg.b : sg.a, end = dir > 0 ? 'b' : 'a', n = NODES[nodeId];
-      if (n.type === 'edge' || n.type === 'bumper') return;
+      if (n.type === 'edge' || n.type === 'bumper') { if (left.length) rooms.push({ need, rem, node: nodeId, kind: n.type }); return; }
       const cv = COVER[nodeId]; if (cv && !noCars) for (const cid of cv) if (cid !== c.id) {
         const v = C(cid).veh.map(V).find(v => walk(v.r, v.L, 'follow', null, (nd, t) => (nd === nodeId && t > 0.5 && t < v.L - 0.5) ? true : undefined) === true) || V(C(cid).veh[0]);
         if (goal.car === cid && !goal.end) { const m = retreat(v.f, v.L / 2); finish(dist, req, { s: m.s, d: m.d }, segs, null); } else if (goal.car === cid && goal.end) { return; } else blocks.push({ cost: q.cost + dist, v, node: nodeId });
@@ -12792,7 +12796,11 @@ function planRoute(c, goal, noCars) {
     go(q.p.s, q.p.d, q.p.dir, 0, q.sw, [], new Set(), pendingBehind(q.p, need, q.sw), []);
   }
   if (best) return { legs: best.legs, hit: best.hit };
-  if (noCars) return { msg: '' };
+  if (noCars) return { msg: '', rooms };
+  // mw59ef189: if a clear railroad still has no path because the train can't fit past a switch/edge, say so. Never blame a car for a length problem.
+  const free0 = noCars ? null : planRoute(c, goal, true);
+  const roomed = !!(free0 && !free0.legs && free0.rooms && free0.rooms.length);
+  if (roomed) return { msg: (window.NII_SHARED && NII_SHARED.routeEndMsg) ? NII_SHARED.routeEndMsg({ kind: 'room' }) : 'Not enough room past the switch: your train is too long to run around here.' };
   if (goal.end) { // the tapped end can't be reached: say why (shared wording), not "blocked by" a car on the near side
     const cv = C(goal.car), nm = vehName(V(goal.end === 'A' ? cv.veh[0] : cv.veh[cv.veh.length - 1])), side = sideName(goal.car, goal.end);
     const msg = (kind, extra) => (window.NII_SHARED && NII_SHARED.routeEndMsg) ? NII_SHARED.routeEndMsg(Object.assign({ name: nm, side, kind }, extra || {})) : `Can't reach the ${side} end of ${nm}: there's no clear way around to it.`;
@@ -12803,7 +12811,7 @@ function planRoute(c, goal, noCars) {
     return { msg: msg('none') };
   }
   // mw59ef187: only blame a car when it really stops the move (same idea as Nov 16 in Neoga/Effingham). If a clear railroad still has no path, the move is too far or would take too many switches — don't name a unit that just happens to sit somewhere the search walked past.
-  const free = planRoute(c, goal, true);
+  const free = free0;
   const blamed = (window.NII_SHARED && NII_SHARED.routeBlame) ? NII_SHARED.routeBlame(blocks, free) : null;
   const b = (free && free.legs) ? (blamed && blamed.block || (blocks.sort((a, z) => a.cost - z.cost), blocks[0])) : null;
   if (free && free.legs && b) return { msg: b.node ? `Route blocked: ${vehName(b.v)} is fouling switch ${NODES[b.node].tag} (${NODES[b.node].name}).` : `Route blocked by ${vehName(b.v)} on ${trackName(b.s)}.` };
@@ -12841,7 +12849,7 @@ function tapTarget(target) { if (VISIT) { toast(NII.visitNote(), 'bad'); return;
   const throws = new Set(); const sim = { ...state.sw }; r.legs.forEach(L => L.req.forEach(([n, g]) => { if (sim[n] !== g) { throws.add(n); sim[n] = g; } }));
   state.ap = { legs: r.legs, k: -1, eq: 0, dir: r.legs[0].dir, target: null }; nextLeg(c); state.ctl.brake = 0;
   const rv = r.legs.length - 1;
-  let via = null; if (ra) { const own = new Set(C(goal.car).veh.flatMap(id => [V(id).f.s, V(id).r.s])), pref = ['Y1', 'Y2', 'Y3', 'Y4', 'Y5', 'Y6', 'Y6E', 'MM', 'ME', 'ME2', 'MW', 'HSE', 'ENG', 'IRA', 'MN1', 'GRA', 'GLD', 'MN0', 'MN2', 'MN3', 'MN4', 'MNC'];
+  let via = null; if (ra) { const own = new Set(C(goal.car).veh.flatMap(id => [V(id).f.s, V(id).r.s])), pref = ['Y1', 'Y2', 'Y3', 'Y4', 'Y5', 'Y6', 'Y6E', 'MM', 'ME', 'ME2', 'MW', 'HSE', 'ENG', 'IRA', 'MN1', 'GRA', 'GLD', 'MN0', 'MN2', 'MN3', 'MN4', 'MN6', 'MNC'];
     for (const L of r.legs.slice(1)) for (const sg of L.segs || []) if (!via && !own.has(sg) && pref.includes(SEG[sg].name)) via = sg;
     if (via === null) for (const L of r.legs) for (const sg of L.segs || []) if (via === null && !own.has(sg) && pref.includes(SEG[sg].name)) via = sg; }
   if (ra) toast(`Auto-route: running around ${vehName(V(target.car))}${via !== null ? ` via ${trackName(via).replace(/^the /, 'the ')}` : ''}, ${rv} reversing move${rv === 1 ? '' : 's'}.`);

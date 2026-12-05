@@ -691,7 +691,7 @@ function planRoute(c, goal, noCars) { const { CLEAR, REV_COST, MAX_REV } = SH.PL
   const hitOf = p => { let bi = -1; for (const g of p.path) { const L = OCC[g.t]; if (!L) continue; const lo = Math.min(g.d0, g.d1), hi = Math.max(g.d0, g.d1); for (const [a, b, i] of L) if (Math.min(hi, b) - Math.max(lo, a) > 0 && (bi < 0 || i < bi)) bi = i; } return bi < 0 ? null : others[bi]; }; // Nov 16: same test as others.find(o => segsOverlap(p, o, 0)), indexed by track
   const QK = new Map(); // queued reversal states by spot (see below)
   const LEN = cutLen(c), LE = (p, sgn) => sgn > 0 ? pathPt(p, LEN) : pathPt(p, 0); // Nov 16: leadingEnd with the train's length worked out once (every trial step called it 4 times)
-  let best = null; const blocks = [], seen = new Set(), queue = [{ p: cloneCut(c), sgn: 1, sw: { ...S.sw }, legs: [], cost: 0 }, { p: cloneCut(c), sgn: -1, sw: { ...S.sw }, legs: [], cost: 0 }];
+  let best = null; const blocks = [], rooms = [], seen = new Set(), queue = [{ p: cloneCut(c), sgn: 1, sw: { ...S.sw }, legs: [], cost: 0 }, { p: cloneCut(c), sgn: -1, sw: { ...S.sw }, legs: [], cost: 0 }];
   try { for (let guard = 0; queue.length && guard < 200; guard++) {
     queue.sort((a, b) => a.cost - b.cost); const q = queue.shift(); if (best && q.cost >= best.cost) break;
     const le = leadingEnd(q.p, q.sgn), key = `${le.t}:${Math.round(le.d / 4)}:${q.sgn}:${q.legs.length ? 1 : 0}`; if (seen.has(key)) continue; seen.add(key);
@@ -715,18 +715,20 @@ function planRoute(c, goal, noCars) { const { CLEAR, REV_COST, MAX_REV } = SH.PL
         if (hit && !past(hit)) { const he = endOf(hit);
           if (couple(hit, he)) { const cost = q.cost + dist; if (!best || cost < best.cost) best = { cost, hit: he, legs: q.legs.concat([{ sgn: q.sgn, left: dist + 3, req: trav.map(x => [x[0], x[1]]), couple: true }]) }; }
           else if (!wrong(hit, he)) blocks.push({ cost: q.cost + dist, o: hit }); break; }
-        if (r.stop || r.moved < 1.9) break; }
+        if (r.stop || r.moved < 1.9) { if (r.stop && revs.some(rv => !rv.p)) rooms.push({ need: LEN + CLEAR, stop: r.stop }); break; } }
       SW_TOUCH = null; { const tk = [...touch].filter(k => free.includes(k)); tk.forEach((k, i) => { if (k in fx) return; const ch = { ...fx }; for (let j = 0; j < i; j++) ch[tk[j]] = sw[tk[j]]; ch[k] = sw[k] === 'N' ? 'R' : 'N'; todo.push(ch); }); }
       if (q.legs.length < MAX_REV) for (const rv of revs) if (rv.p && !runs.has(sig + '|r' + Math.round(rv.dist))) { runs.add(sig + '|r' + Math.round(rv.dist));
         const nq = { p: rv.p, sgn: -q.sgn, sw: { ...S.sw }, legs: q.legs.concat([{ sgn: q.sgn, left: rv.dist, req: rv.req }]), cost: q.cost + rv.dist + REV_COST };
         // Nov 16: one queue entry per reversing spot (the cheapest), not one per lining that reaches it; the copies used up the search's step budget
         const ne = LE(nq.p, nq.sgn), nk = `${ne.t}:${Math.round(ne.d / 4)}:${nq.sgn}:1`, ex = QK.get(nk); if (seen.has(nk) || (ex && ex.cost <= nq.cost)) continue; if (ex) Object.assign(ex, nq); else { queue.push(nq); QK.set(nk, nq); } }
       Object.assign(S.sw, save0); } } } finally { SW_TOUCH = null; Object.assign(S.sw, save0); }
-  if (best || noCars) return best || { msg: '' };
+  if (best || noCars) return best || { msg: '', rooms };
+  const free0 = noCars ? null : planRoute(c, goal, true);
+  if (free0 && !free0.legs && free0.rooms && free0.rooms.length) return { msg: (window.NII_SHARED && NII_SHARED.routeEndMsg) ? NII_SHARED.routeEndMsg({ kind: 'room' }) : 'Not enough room past the switch: your train is too long to run around here.' };
   if (goal.end) return { msg: (window.NII_SHARED && NII_SHARED.routeEndMsg) ? NII_SHARED.routeEndMsg({ name: cutName(goal.cut), kind: 'none' }) : (`Can't reach the far end of ${cutName(goal.cut)}: there's no clear way around to it.`) };
   // Nov 16 (Stephen: Tap said a car was in the way when it wasn't): only blame a car when it is really what stops the move. Plan again as if no other
   // cars were there; if that fails too the cars aren't the reason, so say there's no way. If it works, name the first car that route runs into.
-  const free = planRoute(c, goal, true); if (free.legs) { const all = S.cuts.filter(o => o !== c && o !== goal.cut && !((window.NII_SHARED && NII_SHARED.routeCoupleHit && NII_SHARED.routeCoupleHit(goal, o)))), OC = {}; all.forEach((o, i) => { for (const h of o.path) (OC[h.t] || (OC[h.t] = [])).push([Math.min(h.d0, h.d1), Math.max(h.d0, h.d1), i]); });
+  const free = free0; if (free && free.legs) { const all = S.cuts.filter(o => o !== c && o !== goal.cut && !((window.NII_SHARED && NII_SHARED.routeCoupleHit && NII_SHARED.routeCoupleHit(goal, o)))), OC = {}; all.forEach((o, i) => { for (const h of o.path) (OC[h.t] || (OC[h.t] = [])).push([Math.min(h.d0, h.d1), Math.max(h.d0, h.d1), i]); });
     const first = p => { let bi = -1; for (const g of p.path) { const L = OC[g.t]; if (!L) continue; const lo = Math.min(g.d0, g.d1), hi = Math.max(g.d0, g.d1); for (const [a, b, i] of L) if (Math.min(hi, b) - Math.max(lo, a) > 0 && (bi < 0 || i < bi)) bi = i; } return bi < 0 ? null : all[bi]; };
     let hit = null; const p = cloneCut(c); try { for (const L of free.legs) { for (const [k, g] of L.req) S.sw[k] = g; for (let left = L.left; left > 0.01 && !hit; left -= 2) { const r = moveCut(p, L.sgn * Math.min(2, left)); hit = first(p); if (r.stop) break; } if (hit) break; } } finally { Object.assign(S.sw, save0); }
     if (hit) return { msg: `Route blocked by ${cutName(hit)}.` }; }
