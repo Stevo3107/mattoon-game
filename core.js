@@ -9,9 +9,25 @@ window.NII_SHARED = (() => {
     CAR: 20, PER_TON: 0.60, HOT: 15, NH3: 10,          // earned once per car, when the connecting road picks it up
     PER_MILE: 1,                                      // extra $ per mile a loaded car travels on the NI&I (same for company and foreign cars)
     HOT_ODDS: 0.1,                                      // share of loaded inbound cars that come marked hot (rush)
-    HIRE_HR: 0.40, HIRE_BOX_WINTER: 0.25,               // fallback $/h for unmatched foreign cars; + boxcars Sep-Feb
-    HIRE_BANDS: [[1954, 0.25], [1964, 0.35], [1969, 0.45], [Infinity, 0.55]], // built year ≤ first column: before 1955, 1955-64, 1965-69, 1970+
-    HIRE_OVER_TONS: 50, HIRE_PER_TON: 0.005,            // plus this much per game hour per ton of capacity over 50
+    // 1975 car hire ESTIMATES (Ronny, ronny-1975-lease-rates.md). Not a published 1975 tariff.
+    // Official structure is 1970 Rate Table C (daily time by cost bracket and age, plus ¢/mile). AAR updated Table C after 1970; GAO found 1970-74 rates 14-29% low for an average car. Game values take mid-1975 new-car costs (40 ft box $21k, 50 ft box $28.5k, covered hopper $25k, open hopper $21.5k, gondola $32k, flat $25k), step original cost down for older cars (they cost less when built), lift Table C by HIRE_UPLIFT 1.25, and fold in mileage at HIRE_MILES 50 line-haul miles/day (GAO ~48). All-in $/day, by type and age. No winter add-on on basic hire: Ronny's file has none (IPD, not basic hire, was the seasonal piece; in calendar 1975 IPD is on all year). Tank cars are private and pay no per diem (mileage allowance).
+    HIRE_YEAR: 1975,
+    HIRE_MILES: 50,             // assumed line-haul miles/day folded into HIRE_DAY. PLACEHOLDER / ESTIMATE
+    HIRE_UPLIFT: 1.25,          // vs 1970 Table C (GAO 14-29% low). PLACEHOLDER / ESTIMATE
+    HIRE_AGES: [5, 10, 15, 20, 25, 30, Infinity], // 0-5, 6-10, 11-15, 16-20, 21-25, 26-30, over 30
+    HIRE_DAY: {                 // ESTIMATE $/day all-in (time + miles). Tune these. tank = 0.
+      box40:       [8.65, 6.60, 5.45, 4.00, 3.20, 2.60, 1.95],
+      box50:       [11.50, 8.50, 6.55, 4.95, 4.00, 2.90, 2.10],
+      cov_hopper:  [10.05, 7.85, 6.00, 4.45, 3.60, 2.90, 2.10],
+      open_hopper: [9.35, 7.25, 5.45, 4.00, 3.20, 2.60, 1.95],
+      gondola:     [12.85, 9.75, 7.10, 5.40, 4.00, 3.25, 2.25],
+      flat:        [10.05, 7.85, 6.00, 4.45, 3.60, 2.90, 2.10],
+      tank:        [0, 0, 0, 0, 0, 0, 0]
+    },
+    HIRE_DAY_FALLBACK: 6.55,    // unmatched type, treated as a mid-age (11-15 yr) 50 ft box. ESTIMATE
+    HIRE_HR: 6.55 / 24,         // same fallback as $/hour, for anything still reading HIRE_HR
+    HIRE_BOX_WINTER: 0,         // unused: Ronny has no winter add-on on basic hire (was $0.25/h on boxcars Sep-Feb)
+    HIRE_BANDS: null, HIRE_OVER_TONS: null, HIRE_PER_TON: 0, // retired: type+age table replaces built-year bands and the capacity bump (cost already in the type rates)
     DEM_FREE_H: 48, DEM: [[4, 0.67], [6, 0.85], [Infinity, 1.25]], // demurrage: free hours, then $/h by chargeable day (Nov 2: first days $16/day)
     SWITCH: 12, SWITCH_LOAD: 3, SWITCH_TANK: 3,        // switching fee paid the day we spot a car at its door (+ load, + tank)
     NII_LOADED: 15,                                     // our own car loaded on line
@@ -32,6 +48,85 @@ window.NII_SHARED = (() => {
       const d = Math.floor(ch / 24) + 1; amt += ECON.DEM.find(([upTo]) => d <= upTo)[1]; ch++; }
     return Math.round(amt * 100) / 100;
   }
+  // mw59ef191: money already earned (and demurrage earned so far) for cars spotted together at an industry.
+  // Uses the existing switchFee, NII_LOADED, and demurrage numbers. Freight is paid at interchange pickup, not here.
+  function earnEsc(s) { return String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/"/g, '&quot;'); }
+  function earnMoney(n) { n = Math.round((Number(n) || 0) * 100) / 100; return (n < 0 ? '-$' : '$') + Math.abs(n).toFixed(2); }
+  function earnName(v) { return [v && (v.road || v.mark), v && v.num].filter(function (x) { return x != null && x !== ''; }).join(' ') || (v && v.id) || 'car'; }
+  function earnStayFrom(v) {
+    if (!v) return null;
+    if (v.demFrom != null) return v.demFrom;
+    if (v.desT != null) return v.desT;
+    if (v.arrT != null) return v.arrT;
+    if (v.spotT != null) return v.spotT;
+    if (v.work && v.work.from != null) return v.work.from;
+    return null;
+  }
+  function earnFee(v) {
+    if (!v) return 0;
+    if (v.work) return switchFee(v);
+    if (v.relK) return switchFee(Object.assign({}, v, { loaded: !v.loaded }));
+    if (v.ngFee) return switchFee(v);
+    return 0;
+  }
+  function earnWeekdays(v, opt) {
+    if (opt && opt.weekdaysOnly) return !!opt.weekdaysOnly(v);
+    return !!(v && (v.dest === 'CIC' || v.relK === 'CIC'));
+  }
+  function spotEarnCar(v, opt) {
+    opt = opt || {};
+    if (!v) return { id: '', name: 'car', fee: 0, nii: 0, dem: 0, total: 0, parts: [] };
+    const now = opt.now != null ? opt.now : 0;
+    const name = opt.name || earnName(v);
+    const parts = [];
+    let fee = 0, nii = 0, dem = 0;
+    const working = !!v.work, doneStay = !working && !!v.relK;
+    if (working || v.ngFee || doneStay) {
+      fee = earnFee(v);
+      if (fee) parts.push({ k: 'switch', label: 'switching fee', amt: fee });
+    }
+    if (doneStay && v.loaded && isNii(v)) {
+      nii = ECON.NII_LOADED;
+      parts.push({ k: 'nii', label: 'company load', amt: nii });
+    }
+    const road = v.road || v.mark || '';
+    if (!isLease(road)) {
+      const from = (opt.custFrom && opt.custFrom(v)) || earnStayFrom(v);
+      const until = working ? Math.min(now, v.work.until != null ? v.work.until : now) : (v.relT != null ? v.relT : (v.work && v.work.until != null ? v.work.until : now));
+      if (from != null && until > from) {
+        dem = demurrage(from, until, earnWeekdays(v, opt));
+        if (dem) parts.push({ k: 'dem', label: working ? 'demurrage so far' : 'demurrage', amt: dem });
+      }
+    }
+    const total = Math.round((fee + nii + dem) * 100) / 100;
+    return { id: v.id, name, fee, nii, dem, total, parts };
+  }
+  function spotEarnGroup(cars, opt) {
+    const rows = (cars || []).filter(Boolean).map(function (v) { return spotEarnCar(v, opt); });
+    const total = Math.round(rows.reduce(function (a, r) { return a + r.total; }, 0) * 100) / 100;
+    return { n: rows.length, total, rows };
+  }
+  function spotEarnReady(g) { return !!(g && g.n && g.rows.some(function (r) { return r.fee || r.nii || r.dem; })); }
+  function spotEarnText(g) {
+    if (!spotEarnReady(g)) return '';
+    return 'Earned so far at this industry: ' + earnMoney(g.total) + ' (' + g.n + ' car' + (g.n === 1 ? '' : 's') + ')';
+  }
+  function spotEarnBar(g) {
+    if (!spotEarnReady(g)) return '';
+    return earnMoney(g.total) + ' earned so far';
+  }
+  function spotEarnLineHtml(g) {
+    const t = spotEarnText(g); if (!t) return '';
+    const per = (g.rows || []).map(function (r) { return earnEsc(r.name) + ' ' + earnMoney(r.total); }).join(' · ');
+    return '<br><span style="font-size:12px;color:#1a5a2a">' + t + (per ? ' · ' + per : '') + '</span>';
+  }
+  function spotEarnHtml(g) {
+    const t = spotEarnText(g); if (!t) return '';
+    const per = (g.rows && g.rows.length) ? '<ul style="font-size:13px;margin:6px 0 0 0">' + g.rows.map(function (r) { return '<li>' + earnEsc(r.name) + ': ' + earnMoney(r.total) + '</li>'; }).join('') + '</ul>' : '';
+    return '<p style="font-size:13.5px"><b>' + t + '</b></p>' + per;
+  }
+  const SPOT_EARN_API = { car: spotEarnCar, group: spotEarnGroup, text: spotEarnText, bar: spotEarnBar, lineHtml: spotEarnLineHtml, html: spotEarnHtml, money: earnMoney, ready: spotEarnReady };
+
   const crewFuel = (dt, notch, hasFuel) => ({ crew: ECON.CREW_HR * dt / 3600, fuel: hasFuel ? (ECON.FUEL_IDLE_HR + (ECON.FUEL_MAX_HR - ECON.FUEL_IDLE_HR) * Math.max(0, Math.min(1, (notch || 0) / 8))) * dt / 3600 : 0 });
   // ---- the engine: one physics step (Mattoon's stepConsist math). o: { v ft/s (+ = consist forward), W tons, Wl loco tons, notch, rev, sign
   // (+1 when F moves the consist forward), brake 0..1, sand, running, tapIdle, lim ft/s }. Returns { v, slip, slide, eq }.
@@ -347,8 +442,9 @@ window.NII_SHARED = (() => {
     function panelHtml(K, clock) { const f = S()[K], cars = H.carsOn(K), wk = cars.filter(v => v.work);
       const st = !f.up ? '<p>&#9873; No blue flag. You can switch them.</p>' : f.rm != null ? `<p><b style="color:#1d4fd8">&#9873; Blue flag is up.</b> Removal requested: down in about <b>${Math.max(1, Math.ceil((f.rm - H.time()) / 60))} min</b> (${clock(f.rm)}).</p>`
         : `<p><b style="color:#1d4fd8">&#9873; Blue flag is up.</b> ${f.stuck ? 'They left it up from the last switch.' : 'They\'re working the cars behind it.'} Don't go past it.</p>`;
+      const earn = cars.length ? spotEarnHtml(spotEarnGroup(cars, { now: H.time() })) : '';
       return `<h2>${nm(K)}</h2>${st}<p>${cars.length} car${cars.length === 1 ? '' : 's'} on their track${wk.length ? `, ${wk.length} being worked` : ''}.</p>
-  <div class="btns">${f.up && f.rm == null ? `<button data-act="bfReq" data-k="${K}">Request removal</button>` : ''}<button data-act="close" class="alt">Back to game</button></div>`; }
+  ${earn}<div class="btns">${f.up && f.rm == null ? `<button data-act="bfReq" data-k="${K}">Request removal</button>` : ''}<button data-act="close" class="alt">Back to game</button></div>`; }
     return { S, tick, newDay, request, incursion, warnMsg, stopMsg, blockMsg, panelHtml, up: K => !!S()[K].up };
   }
   // Nov 4 (Stephen): Danny's 40 ft twin hopper, shared by every town (art in the core pack). get(k) = picture data URI; IMG gets the end / roof / top parts by name
@@ -965,7 +1061,7 @@ window.NII_SHARED = (() => {
     return v;
   }
   function isIdleNiiEmpty(v) {
-    if (!v || !isRevenueFreight(v) || !isNii(v) || v.rent || v.loaded || v.load || v.work || v.forLoad || v.out) return false;
+    if (!v || !isRevenueFreight(v) || !isNii(v) || v.rent || v.lease || v.loaded || v.load || v.work || v.forLoad || v.out) return false; // mw59ef193: v.lease = on the Lease Board, leased or free roam
     if (v.idle) return true;
     const d = v.dest || '';
     return !d || d === 'HOLD' || /^YARD \d+$/.test(d) || d === 'RA' || /^Y[1-4]$/.test(d);
@@ -1064,6 +1160,7 @@ window.NII_SHARED = (() => {
   }
   function niiGoAway(v, day) {
     if (!isNii(v) || v.rent) return;
+    if (v.lease) { try { if (leaseDepart(v, day)) return; } catch (e) { } } // mw59ef193: a leased / free-roam car leaves on its own timer, not the random one
     try {
       const E = (typeof NII !== 'undefined' && NII.env) ? NII.env() : null;
       const mt = (E && E.towns && E.towns.mattoon) || (typeof window !== 'undefined' && window.__game && window.__game.state) || null;
@@ -1071,7 +1168,7 @@ window.NII_SHARED = (() => {
       const rr = ngRng(((+String(v.num).replace(/\D/g, '') || 7) * 2654435761 ^ (day || 1) * 977) >>> 0); rr();
       const [a, b] = ECON.NII_BACK_DAYS;
       const back = (day || 1) + a + Math.floor(rr() * (b - a + 1));
-      (mt.away = mt.away || []).push({ vtype: v.type, num: v.num, art: v.art, back: back, rentFrom: null });
+      (mt.away = mt.away || []).push({ vtype: v.type, num: v.num, art: v.art, back: back, rentFrom: null, out: day }); // mw59ef193: out = day it left, for off-line car hire
     } catch (e) { }
   }
 
@@ -1344,26 +1441,49 @@ window.NII_SHARED = (() => {
     }
     return hits.length === 1 ? HIRE_CARS[hits[0]] : null;
   }
-  function hireBandRate(year) {
-    if (year == null || !Number.isFinite(year)) return ECON.HIRE_HR;
-    const bands = ECON.HIRE_BANDS || [];
-    for (let i = 0; i < bands.length; i++) if (year <= bands[i][0]) return bands[i][1];
-    return ECON.HIRE_HR;
+  function hireKind(v) { // 40 ft box, 50 ft box, covered hopper, open hopper, gondola, flat, tank
+    if (!v) return null;
+    const t = String(v.type || ''), art = String(v.art || '');
+    if (v.cls === 'caboose' || t === 'caboose' || (typeof isLocoUnit === 'function' && isLocoUnit(v))) return null;
+    if (t === 'boxcar40' || /^boxcar40/.test(art)) return 'box40';
+    if (/^boxcar/.test(t) || /^boxcar/.test(art)) return 'box50';
+    if (v.coal || /^coal_hopper/.test(art) || /^coal_hopper/.test(t)) return 'open_hopper';
+    if (/^hopper/.test(t) || /^hopper/.test(art)) return 'cov_hopper';
+    if (/^gon/.test(t) || /^gondola/.test(art)) return 'gondola';
+    if (/^tank/.test(t) || /^tank/.test(art)) return 'tank';
+    if (/^flat/.test(t) || /^flat/.test(art)) return 'flat';
+    return null;
   }
-  function hireRate(v, winter) { // mw59ef159: age band + capacity bump; unmatched foreign cars keep HIRE_HR
-    if (isIgcx(v)) return 0; // mw59ef180: private IGCX cars have no car hire
-    const spec = hireSpecOf(v);
-    let r;
-    if (spec && spec.y != null) {
-      r = hireBandRate(spec.y);
-      const capT = spec.capy != null ? spec.capy / 2000 : null;
-      const over = ECON.HIRE_OVER_TONS, per = ECON.HIRE_PER_TON;
-      if (capT != null && over != null && per && capT > over) r += (capT - over) * per;
-    } else {
-      r = ECON.HIRE_HR;
-    }
-    if (v && /^boxcar/.test(v.type) && winter) r += ECON.HIRE_BOX_WINTER;
-    return r;
+  function hireGameYear(day) {
+    if (day != null && Number.isFinite(+day)) return efYmd(+day).y;
+    try { const st = (typeof window !== 'undefined' && window.__game && window.__game.state) || null; if (st && st.time != null) return efYmd(Math.floor(st.time / 86400) + 1).y; } catch (e) { }
+    return ECON.HIRE_YEAR || 1975;
+  }
+  function hireCarAge(v, day) {
+    let y = null;
+    try { const s = hireSpecOf(v); if (s && s.y != null) y = s.y; } catch (e) { }
+    if (y == null && v && v.year != null) y = v.year;
+    const gy = hireGameYear(day);
+    return y != null && Number.isFinite(y) ? Math.max(0, gy - y) : 15;
+  }
+  function hireDayRate(v, day) { // ESTIMATE 1975 $/day all-in (time + miles) by type and age; tanks 0
+    if (typeof mtHirePaused === 'function' && mtHirePaused(v)) return 0; // mw59ef192: per diem pauses on foreign cars held bad-ordered for owner repairs
+    if (v && typeof isIgcx === 'function' && isIgcx(v)) return 0; // mw59ef180: private IGCX cars have no car hire
+    if (v && typeof isCaboose === 'function' && isCaboose(v)) return 0;
+    if (v && typeof isLocoUnit === 'function' && isLocoUnit(v)) return 0;
+    const kind = hireKind(v);
+    if (kind === 'tank') return 0; // private tanks: mileage allowance, not ICC per diem
+    const ages = ECON.HIRE_AGES || [5, 10, 15, 20, 25, 30, Infinity], row = (ECON.HIRE_DAY && kind && ECON.HIRE_DAY[kind]) || null;
+    if (!row) return ECON.HIRE_DAY_FALLBACK || 0;
+    const age = hireCarAge(v, day);
+    for (let i = 0; i < ages.length; i++) if (age <= ages[i]) return row[i] != null ? row[i] : 0;
+    return row[row.length - 1] || 0;
+  }
+  function hireBandRate(year) { // kept for older callers: a built year as a 50 ft box, in $/hour
+    return hireDayRate({ type: 'boxcar50', year: year }) / 24;
+  }
+  function hireRate(v, winter, day) { // mw59ef193: 1975 $/day by type and age, returned as $/hour so accrueHire in game.js is unchanged. winter is ignored (Ronny has no seasonal add-on on basic hire).
+    return hireDayRate(v, day) / 24;
   }
   function hireTonsLabel(capT) {
     if (capT == null || !Number.isFinite(capT)) return null;
@@ -1372,6 +1492,7 @@ window.NII_SHARED = (() => {
   }
   function hireLine(v, winter) {
     if (!v || (typeof isNii === 'function' && isNii(v)) || (typeof isCaboose === 'function' && isCaboose(v)) || (typeof isLocoUnit === 'function' && isLocoUnit(v))) return '';
+    if (typeof mtHirePaused === 'function' && mtHirePaused(v)) return 'Car hire paused (bad-ordered, owner repairs)';
     const r = hireRate(v, winter);
     const parts = ['Car hire $' + (r * 24).toFixed(2) + '/day'];
     const spec = hireSpecOf(v);
@@ -1869,9 +1990,18 @@ window.NII_SHARED = (() => {
       neoga: ['NWI', 'RA'],
       effingham: ['Y1', 'Y2', 'Y3', 'Y4', 'IX1', 'IX2', 'CB', 'YLW', 'YLF12', 'YLTAIL']
     },
+    MAINS: {                 // Cassie 190: main tracks offered as shove / couple / spot destinations (kick follows trackKickInfo like any track; data only)
+      mattoon: ['MM', 'MW', 'ME', 'ME2', 'MS', 'MS2', 'MNC', 'MN0', 'MN1', 'MN2', 'MN3', 'MN4', 'MN5', 'MN6'],
+      neoga: ['M1', 'M2', 'M3', 'M4', 'M5', 'M6'],
+      effingham: ['MN0', 'MN1', 'M0', 'M1', 'M2', 'M3', 'M4', 'M5', 'M6', 'M7', 'M8', 'M9', 'M10']
+    },
     LABELS: {                // display names where the town's own track name is not the one to show (data only)
-      mattoon: { Y1: 'Yard 1', Y2: 'Yard 2', Y3: 'Yard 3', Y4: 'Yard 4', Y5: 'Yard 5', Y6: 'Yard 6', ENG: 'Engine track', CB: 'Caboose track', HSE: 'House track', ICI: 'ICG Inbound', ICO: 'ICG Outbound', ICK: 'ICG track ICK', ICT: 'ICG track ICT', ICL: 'ICG lead', RIP: 'RIP track', Y6E: 'Yard 6' },
-      neoga: {}, effingham: { YLW: 'Runner', YLF12: 'Runner', YLTAIL: 'Runner', YLCS: 'Runner', CS: 'Car Shop' }
+      mattoon: { Y1: 'Yard 1', Y2: 'Yard 2', Y3: 'Yard 3', Y4: 'Yard 4', Y5: 'Yard 5', Y6: 'Yard 6', ENG: 'Engine track', CB: 'Caboose track', HSE: 'House track', ICI: 'ICG Inbound', ICO: 'ICG Outbound', ICK: 'ICG track ICK', ICT: 'ICG track ICT', ICL: 'ICG lead', RIP: 'RIP track', Y6E: 'Yard 6',
+        MM: 'Main', MW: 'Main (Champaign side)', ME: 'Main (Effingham side)', ME2: 'Main (Effingham side)', MS: 'Main (south end)', MS2: 'Main (south end)', // Cassie 190: mains
+        MNC: 'North main', MN0: 'North main', MN1: 'North main', MN2: 'North main', MN3: 'North main', MN4: 'North main', MN5: 'North main', MN6: 'North main (MN6, toward Champaign)' },
+      neoga: { M1: 'Main', M2: 'Main', M3: 'Main', M4: 'Main', M5: 'Main', M6: 'Main' },
+      effingham: { YLW: 'Runner', YLF12: 'Runner', YLTAIL: 'Runner', YLCS: 'Runner', CS: 'Car Shop',
+        MN0: 'Main', MN1: 'Main', M0: 'Main', M1: 'Main', M2: 'Main', M3: 'Main', M4: 'Main', M5: 'Main', M6: 'Main', M7: 'Main', M8: 'Main', M9: 'Main', M10: 'Main' }
     },
     END_NAMES: { mattoon: ['north', 'south'], neoga: ['north', 'south'], effingham: ['left', 'right'] }, // names for the lower-x / higher-x end of the train in the planner
     NO_KICK: {               // customer spurs (and their leads) per town
@@ -2006,7 +2136,7 @@ window.NII_SHARED = (() => {
   // distance a cut rolls from mph on level, open track (planner hints)
   function rollDistance(mph, tons, cars) { return predict({ v: mph, pos: 0, tons, cars: cars || 1 }, {}).stopAt; }
   // emit(detail): window CustomEvent 'nii-kick', detail { type: 'stop'|'couple'|'foul'|'runthrough', cars: [ids], track, mph, rough, cls, town, ... }
-  function emitKick(detail) { const d = Object.assign({ type: 'stop', cars: [], track: null, mph: 0, rough: false, cls: 'ok' }, detail || {}); try { window.dispatchEvent(new CustomEvent('nii-kick', { detail: d })); } catch (e) { } return d; }
+  function emitKick(detail) { const d = Object.assign({ type: 'stop', cars: [], track: null, mph: 0, rough: false, cls: 'ok' }, detail || {}); try { if (typeof mtOnImpact === 'function') mtOnImpact(d); } catch (e) { } try { window.dispatchEvent(new CustomEvent('nii-kick', { detail: d })); } catch (e) { } return d; }
   // ---- mw59ef163 UNIVERSAL KICKING (Stephen: it has to work in every town, same UI, same rules). Everything a player sees or the rules decide is HERE:
   // the Kicks button + planner, previews and stop pins, the run-in-order executor, the pull-pin checks, events, fees, sideswipe / short-of-clearance /
   // run-through handling. A town only supplies (1) data in KICK (TARGETS, LABELS, END_NAMES, NO_KICK, GRADES) and (2) a track ADAPTER: kickUI(ad)
@@ -2060,7 +2190,11 @@ window.NII_SHARED = (() => {
     const KC = KICK, FT = 5280 / 3600, esc = ad.esc || (t => String(t).replace(/&/g, '&amp;').replace(/</g, '&lt;'));
     const kp = () => { const h = ad.host(), P = h.kickPlan || (h.kickPlan = { kicks: [], run: null }); if (!Array.isArray(P.kicks)) P.kicks = []; return P; }; // saved with the town (plain data)
     const label = id => ((KC.LABELS[ad.town] || {})[id]) || (ad.trackTitle && ad.trackTitle(id)) || id, nm = id => ad.carName(id);
-    const targets = () => { const t = (KC.TARGETS[ad.town] || []).filter(n => ad.hasTrack(n)); for (const n of (KC.NO_KICK[ad.town] || [])) if (ad.hasTrack(n) && t.indexOf(n) < 0) t.push(n); return t; }; // mw165: customer tracks appear as shove destinations
+    const targets = () => { const t = (KC.TARGETS[ad.town] || []).filter(n => ad.hasTrack(n)); for (const n of (KC.NO_KICK[ad.town] || [])) if (ad.hasTrack(n) && t.indexOf(n) < 0) t.push(n); for (const n of ((KC.MAINS || {})[ad.town] || [])) if (ad.hasTrack(n) && t.indexOf(n) < 0) t.push(n); return t; }; // mw165: customer tracks appear as shove destinations; Cassie 190: mains too
+    const MOVE_NAMES = { kick: 'Kick', couple: 'Couple', spot: 'Spot' }; // Cassie 190: Plan Moves
+    const SPOT_NAMES = { clear: 'just clear of the switch', mid: 'middle of the open room', far: 'far end (short of cars or the end)' };
+    const spotName = sp => SPOT_NAMES[sp] || (isFinite(+sp) && sp !== '' && sp != null ? `${+sp} ft in` : SPOT_NAMES.clear);
+    const kickWhy = n => { const t = trackKickInfo(n, ad.town); if (t.ok) return ''; const m = /:\s*(.*?)(?:\.\s|\.$|$)/.exec(t.reason || ''); return (m ? m[1] : t.reason || 'no kicking').replace(/^it's\s+/i, ''); };
     let KPREV = [], KMSG = '';
     function fee(key, note) { const f = KC.FEES[key]; if (!f) return ''; ad.penalty(f[0], f[1], note); return ` -$${f[0]} -${f[1]} rep`; }
     function sfx(n) { try { ad.sfx(n); } catch (e) { } }
@@ -2118,12 +2252,23 @@ window.NII_SHARED = (() => {
           const endA = (prof.ahead || []).find(o => (o.kind === 'bumper' || o.kind === 'end') && o.at > (route.t || 0));
           const coupleTo = carsA[0], far = endA ? endA.at - (KC.EMPTY_STOP_SHORT_FT || 20) : (route.t + 80);
           const clrS = (ad.clearBackFt && ad.clearBackFt(route, k.track)) || 0, deep = route.t + clrS + L + FOL.ft + 10; // mw186: leave room for same-destination cars still on the train
-          const dest = coupleTo ? Math.max(route.t, coupleTo.at - 0.5) : Math.max(route.t + 20, Math.min(far, Math.max(route.t + 200, FOL.ft ? deep : 0)));
+          let dest = coupleTo ? Math.max(route.t, coupleTo.at - 0.5) : Math.max(route.t + 20, Math.min(far, Math.max(route.t + 200, FOL.ft ? deep : 0)));
+          // Cassie 190 (Plan Moves): k.move 'couple' must reach standing cars; 'spot' stops the cut at k.spot ('clear' | 'mid' | 'far' | ft in) and never couples
+          if (k.move === 'couple' && !coupleTo) { out.reason = `No cars stand on ${label(k.track)} to couple to. Pick Spot to leave the cut there.`; return; }
+          if (k.move === 'spot') {
+            const gap = KC.SPOT_GAP_FT || 5, minD = route.t + clrS + L + 2, maxD = Math.min(far, coupleTo ? coupleTo.at - gap : far), sp = k.spot == null || k.spot === '' ? 'clear' : k.spot;
+            if (maxD < minD) { out.reason = `No room to spot ${Math.round(L)} ft clear of the switch on ${label(k.track)}${coupleTo ? ' short of the standing cars. Pick Couple.' : '.'}`; return; }
+            let want = sp === 'far' ? maxD : sp === 'mid' ? (minD + maxD) / 2 : sp === 'clear' ? minD + (FOL.ft || 0) : route.t + (+sp || 0);
+            if (want < minD) { out.warn.push(`${spotName(sp)} would leave the cut fouling the switch: it stops ${Math.round(minD - route.t)} ft in instead.`); want = minD; }
+            if (want > maxD) { out.warn.push(coupleTo ? `${spotName(sp)} is past the standing cars: it stops ${gap} ft short of them instead (Spot never couples).` : `${spotName(sp)} is past the end of ${label(k.track)}: it stops at the far end instead.`); want = maxD; }
+            dest = want; out.spotFt = Math.round(dest - route.t); out.move = 'spot';
+          } else if (k.move === 'couple') out.move = 'couple';
           const stop = ad.fwd(lead, dest), loc = ad.locate(stop), rearEnd = ad.rearOf(stop, L), rloc = ad.locate(rearEnd);
           const who = coupleTo ? (coupleTo.virtual ? 'the cut already heading there' : nm(coupleTo.id)) : null;
           const whyTxt = /^No kicking /i.test(why) ? why.replace(/^No kicking /i, 'Can\'t kick ') : why.replace(/^No kicking:?\s*/i, 'Can\'t kick: ');
-          const text = who ? `Shove & couple to ${who} on ${label(k.track)}. ${whyTxt}` : `Shove & spot on ${label(k.track)}. ${whyTxt}`;
-          out.preview = { stopAt: Math.round(dest), seg: loc.name, s: loc.s, d: loc.d, rear: { s: rloc.s, d: rloc.d }, stopPt: stop, rearPt: rearEnd, text, cls: 'ok', couple: !!coupleTo, shove: true, tons, len: L, rollFt: Math.round(dest), onto: coupleTo && coupleTo.id };
+          const spotTxt = k.move === 'spot' ? `Shove & spot on ${label(k.track)}: stops about ${out.spotFt} ft in${coupleTo ? `, about ${Math.round(coupleTo.at - dest)} ft short of ${who}` : ''}.` : '';
+          const text = k.move === 'spot' ? spotTxt + (k.why ? '' : ` ${whyTxt}`) : who ? `Shove & couple to ${who} on ${label(k.track)}. ${whyTxt}` : `Shove & spot on ${label(k.track)}. ${whyTxt}`;
+          out.preview = { stopAt: Math.round(dest), seg: loc.name, s: loc.s, d: loc.d, rear: { s: rloc.s, d: rloc.d }, stopPt: stop, rearPt: rearEnd, text, cls: 'ok', couple: !!coupleTo && k.move !== 'spot', shove: true, tons, len: L, rollFt: Math.round(dest), onto: k.move === 'spot' ? null : (coupleTo && coupleTo.id) };
           out.good = true; out.shove = true; out.why = why; out.shoveD = dest;
           Object.assign(out, { ok: true, sign, block, rest, route, back: 0, relD: dest, need: 0, sets: route.sets, code: (!ck.ok ? ck.code : (tk.code || 'shove')) });
         });
@@ -2195,31 +2340,45 @@ window.NII_SHARED = (() => {
       const ck = (i, r) => r.ok ? `<div class="kprev" style="font-size:12px;color:#1c5a2f">Preview: ${esc(r.preview.text)}</div>${r.warn.map(w => `<div style="font-size:12px;color:#a35c00">${esc(w)}</div>`).join('')}` : `<div style="font-size:12px;color:#b3261e"><b>Blocked:</b> ${esc(r.reason)}</div>`;
       const rows = P.kicks.map((k, i) => { const r = (KPREV[i] || {}).r || { ok: false, reason: '', warn: [] };
         return `<li>${k.cut.length} car${k.cut.length === 1 ? '' : 's'} (${k.cut.map(id => esc(carTxt(id))).join('; ')}) → <b>${esc(label(k.track))}</b>
-          <span style="white-space:nowrap">${k.shove ? '<i>shove &amp; couple</i>' : 'at ' + (+k.mph).toFixed(1) + ' mph'} <button class="alt" data-kk="up" data-i="${i}" ${i ? '' : 'disabled'} aria-label="Move up">↑</button><button class="alt" data-kk="down" data-i="${i}" ${i < P.kicks.length - 1 ? '' : 'disabled'} aria-label="Move down">↓</button><button class="alt" data-kk="del" data-i="${i}" aria-label="Delete">✕</button></span>${ck(i, r)}</li>`; }).join('');
+          <span style="white-space:nowrap">${k.move === 'spot' ? '<i>spot, ' + esc(spotName(k.spot)) + '</i>' : k.shove ? '<i>shove &amp; couple</i>' : 'kick at ' + (+k.mph).toFixed(1) + ' mph'} <button class="alt" data-kk="up" data-i="${i}" ${i ? '' : 'disabled'} aria-label="Move up">↑</button><button class="alt" data-kk="down" data-i="${i}" ${i < P.kicks.length - 1 ? '' : 'disabled'} aria-label="Move down">↓</button><button class="alt" data-kk="del" data-i="${i}" aria-label="Delete">✕</button></span>${ck(i, r)}</li>`; }).join('');
       const opts = cutOptions(c), mphs = []; for (let m = KC.MPH_MIN; m <= KC.MPH_MAX + 1e-9; m += 0.5) mphs.push(m);
-      const run = P.run ? `<p class="krun"><b>Running kick ${P.run.i + 1} of ${P.kicks.length}.</b> <button class="red" data-kk="stop">Stop kicking</button></p>` : '';
-      ad.showModal(`<h2>Kick planner</h2><p class="kintro kintro-long" style="font-size:13px">The crew shoves each cut toward its track, pulls the pin at the kick speed ${KC.RELEASE_FT} ft before the switch, stops the engine and lets the cars roll. They line the switches. Kicks run in this order. Rules: no loaded flats or gondolas, no loaded hazmat tank cars (empties are fine), no kicking onto customer tracks.</p><p class="kintro kintro-short">The crew shoves each cut, pulls the pin ${KC.RELEASE_FT} ft before the switch, and lets the cars roll. No loaded flats, gondolas, or loaded hazmat. No kicking onto customer tracks.</p>${run}
-        <ol class="klist">${rows || '<li style="list-style:none;color:#666">No kicks planned yet.</li>'}</ol>
+      const run = P.run ? `<p class="krun"><b>Running move ${P.run.i + 1} of ${P.kicks.length}.</b> <button class="red" data-kk="stop">Stop the moves</button></p>` : '';
+      let est = ''; try { const CR = typeof window !== 'undefined' && window.NII_CREWS; if (CR && CR.planMovesMinutes && P.kicks.length) { const m = CR.planMovesMinutes(P.kicks); est = `<p class="kest" style="font-size:12px;color:#444">Crew time about ${Math.round(m.total)} min (kicks ${Math.round(m.kick)}, couples ${Math.round(m.couple)}, spots ${Math.round(m.spot)}).</p>`; } } catch (e) { }
+      ad.showModal(`<h2>Plan Moves</h2><p class="kintro kintro-long" style="font-size:13px">Pick a move for each cut. <b>Kick</b>: the crew pulls the pin at the kick speed ${KC.RELEASE_FT} ft before the switch and lets the cars roll. <b>Couple</b>: the crew shoves the cut onto the cars standing on the track and couples. <b>Spot</b>: the crew shoves the cut to the place you pick on the track and stops there without coupling. They line the switches. Moves run in this order. Kick rules: no loaded flats or gondolas, no loaded hazmat tank cars (empties are fine), no kicking onto customer tracks.</p><p class="kintro kintro-short">Kick lets the cars roll; Couple shoves onto standing cars; Spot shoves to a place and stops. No kicking loaded flats, gondolas, loaded hazmat, or onto customer tracks.</p>${run}
+        <ol class="klist">${rows || '<li style="list-style:none;color:#666">No moves planned yet.</li>'}</ol>${est}
         ${KMSG ? `<p class="kmsg" style="color:#b3261e;font-size:13px"><b>${esc(KMSG)}</b></p>` : ''}
         ${c ? `<div class="kadd"><b>Add:</b>
           <select id="kCut" aria-label="Cars to kick">${opts.map(o => `<option value="${o.key}">${o.ids.length} car${o.ids.length === 1 ? '' : 's'} at the ${o.end}: ${o.ids.map(id => esc(carTxt(id))).join('; ')}</option>`).join('') || '<option value="">No cars left to kick</option>'}</select>
-          <select id="kTrk" aria-label="Track">${[...new Map(targets().map(n => [label(n), n])).values()].map(n => `<option value="${n}">${esc(label(n))}${trackKickable(n, ad.town) ? '' : ' (shove)'}</option>`).join('')}</select>
-          <select id="kMph" aria-label="Kick speed"><option value="auto" selected>Auto speed</option>${mphs.map(m => `<option value="${m}">${m.toFixed(1)} mph</option>`).join('')}</select>
-          <button data-kk="add">Add kick</button></div>` : '<p>Pick your engine first.</p>'}
-        <div class="btns"><button data-kk="run" ${P.kicks.length && !P.run ? '' : 'disabled'}>Run kicks</button><button class="alt" data-kk="clear" ${P.kicks.length && !P.run ? '' : 'disabled'}>Clear</button><button class="alt" data-kk="close">Close</button></div>`);
+          <select id="kMove" aria-label="Move"><option value="kick" selected>Kick</option><option value="couple">Couple</option><option value="spot">Spot</option></select>
+          <select id="kTrk" aria-label="Track">${[...new Map(targets().map(n => [label(n), n])).values()].map(n => { const w = kickWhy(n); return `<option value="${n}"${w ? ` title="${esc('No kicking: ' + w)}"` : ''}>${esc(label(n))}${w ? esc(` (couple/spot only: ${w})`) : ''}</option>`; }).join('')}</select>
+          <select id="kMph" aria-label="Kick speed (kick only)"><option value="auto" selected>Auto speed</option>${mphs.map(m => `<option value="${m}">${m.toFixed(1)} mph</option>`).join('')}</select>
+          <select id="kSpot" aria-label="Where to stop (spot only)">${['clear', 'mid', 'far'].map(v => `<option value="${v}">Spot: ${esc(SPOT_NAMES[v])}</option>`).join('')}${[100, 200, 300, 500, 800].map(f => `<option value="${f}">Spot: ${f} ft in</option>`).join('')}</select>
+          <button data-kk="add">Add move</button></div><p class="khint" style="font-size:12px;color:#666">Speed is for Kick; the stopping place is for Spot. Couple shoves onto the cars already on the track.</p>` : '<p>Pick your engine first.</p>'}
+        <div class="btns"><button data-kk="run" ${P.kicks.length && !P.run ? '' : 'disabled'}>Run moves</button><button class="alt" data-kk="clear" ${P.kicks.length && !P.run ? '' : 'disabled'}>Clear</button><button class="alt" data-kk="close">Close</button></div>`);
     }
-    function add(key, track, mph) { // -> '' or the reason it was blocked. mph 'auto': aim to couple to standing cars at ~3 mph (ok-class), or stop near the far end if the track is empty. A cut that can't be kicked (loaded flat/gon/hazmat, customer/steep track) is added as a shove.
+    function add(key, track, mph, move, spot) { // Cassie 190: move 'kick' (default) | 'couple' | 'spot'; spot: 'clear' | 'mid' | 'far' | ft in. -> '' or the reason it was blocked. mph 'auto': aim to couple to standing cars at ~3 mph (ok-class), or stop near the far end if the track is empty. A cut that can't be kicked (loaded flat/gon/hazmat, customer/steep track) is added as a shove.
       const c = ad.engine(), o = cutOptions(c).find(x => x.key === key); if (!o) return 'Pick the cars to kick.';
       // mw166: same-label kick targets (Runner segments) try each until a route exists
       const _addTrack = track;
-      const _alts = [_addTrack].concat(targets().filter(n => n !== _addTrack && label(n) === label(_addTrack)));
+      let _alts = [_addTrack].concat(targets().filter(n => n !== _addTrack && label(n) === label(_addTrack)));
       if (_alts.length > 1 && add._depth !== 1) {
         add._depth = 1; let first = '';
-        try { for (const t of _alts) { const msg = add(key, t, mph); if (!msg) return ''; if (!first) first = msg; } return first; }
+        try {
+          { // Cassie 190: same-label tracks (Runner pieces, main segments) nearest first by route distance
+            const c0 = ad.engine(), o0 = cutOptions(c0).find(x => x.key === key), dist = {};
+            if (o0) for (const t of _alts) { let d = 1e9; try { const r = check({ cut: o0.ids.slice(), track: t, shove: true }, c0); if (r.ok && r.route) d = r.route.t || 0; } catch (e) { } dist[t] = d; }
+            _alts = _alts.slice().sort((a, b) => (dist[a] == null ? 1e9 : dist[a]) - (dist[b] == null ? 1e9 : dist[b]));
+          }
+          for (const t of _alts) { const msg = add(key, t, mph, move, spot); if (!msg) return ''; if (!first) first = msg; } return first; }
         finally { add._depth = 0; }
       }
       const P = kp(), skip = P.kicks.flatMap(x => x.cut), virtual = []; previewAll(); for (const x of KPREV) if (x.r.ok && x.r.preview) virtual.push(...virt(x.r.preview));
       const ck = canKick(o.ids.map(ad.car)), tk = trackKickInfo(track, ad.town);
+      if (move === 'couple' || move === 'spot') { // Cassie 190: shoved moves, allowed on any destination including no-kick tracks and mains
+        const k = { cut: o.ids.slice(), track, shove: true, move, why: move === 'couple' ? 'Shove & couple.' : 'Shove & spot.', code: move };
+        if (move === 'spot') k.spot = spot == null || spot === '' ? 'clear' : spot;
+        const r = check(k, c, { skip, virtual }); if (!r.ok) return r.reason; P.kicks.push(k); ad.save(); return ''; }
+      if (!tk.ok) return `Can't kick onto ${label(track)}: ${kickWhy(track) || tk.reason}. Pick Couple or Spot for this track.`; // Cassie 190: no-kick tracks are couple / spot only
       const mustShove = (!ck.ok && (ck.code === 'flatgon' || ck.code === 'hazmat')) || (!tk.ok && (tk.code === 'customer' || tk.code === 'grade'));
       if (mustShove) { const k = { cut: o.ids.slice(), track, shove: true, why: !ck.ok ? ck.reason : tk.reason, code: !ck.ok ? ck.code : tk.code }; const r = check(k, c, { skip, virtual }); if (!r.ok) return r.reason; P.kicks.push(k); ad.save(); return ''; }
       if (mph === 'auto' || mph == null || mph === '') { let first = null; const rows = [];
@@ -2249,6 +2408,12 @@ window.NII_SHARED = (() => {
     function runStep(c, dt) {
       const P = ad.host().kickPlan, R = P && P.run; if (!R) return false;
       if (ad.mode() !== 'tap' || ad.stopping()) { runEnd('Kicking stopped.', true); return false; }
+      // mw59ef190: while the kicked cut is still rolling the engine is already stopped. Don't clear a player tap, and don't hold the engine until the cars stop.
+      if (R.phase === 'wait') {
+        if (ad.hasAuto && ad.hasAuto()) { P.run = null; return false; }
+        if (!ad.rolling(R.cut[0]) || ad.time() - R.t > 900 || flowClear(R, P, c)) { R.i++; R.phase = 'start'; }
+        else return false;
+      }
       ad.clearAutoOnly();
       if (R.phase === 'start') {
         const k = P.kicks[R.i]; if (!k) { P.kicks.splice(0, R.i); runEnd(`Kicks done (${R.i}).`); return false; }
@@ -2315,17 +2480,17 @@ window.NII_SHARED = (() => {
       for (const q of ad.rollingLabels()) { const p = ad.proj(q.pt); if (!p) continue; const t = `rolling ${q.mph.toFixed(1)} mph`;
         g.save(); g.font = '700 12px -apple-system,Segoe UI,Roboto,Arial'; g.textAlign = 'center'; const w = g.measureText(t).width + 10; g.fillStyle = 'rgba(28,43,80,.85)'; g.fillRect(p[0] - w / 2, p[1] - 44, w, 18); g.fillStyle = '#fff'; g.fillText(t, p[0], p[1] - 31); g.restore(); }
     }
-    function mount() { const act = document.getElementById('actions'); if (act && !act.querySelector('[data-kk="plan"]')) act.insertAdjacentHTML('beforeend', '<button class="act" data-kk="plan">Kicks</button>'); }
+    function mount() { const act = document.getElementById('actions'); if (act && !act.querySelector('[data-kk="plan"]')) act.insertAdjacentHTML('beforeend', '<button class="act" data-kk="plan">Plan Moves</button>'); }
     function click(b) {
       const a = b.dataset.kk, P = kp(), i = +b.dataset.i;
       if (a === 'plan') planOpen();
-      else if (a === 'add') { const msg = add((document.getElementById('kCut') || {}).value, (document.getElementById('kTrk') || {}).value, (document.getElementById('kMph') || {}).value); planOpen(msg); }
+      else if (a === 'add') { const msg = add((document.getElementById('kCut') || {}).value, (document.getElementById('kTrk') || {}).value, (document.getElementById('kMph') || {}).value, (document.getElementById('kMove') || {}).value || 'kick', (document.getElementById('kSpot') || {}).value); planOpen(msg); }
       else if (a === 'up' && i > 0) { [P.kicks[i - 1], P.kicks[i]] = [P.kicks[i], P.kicks[i - 1]]; ad.save(); planOpen(); }
       else if (a === 'down' && i < P.kicks.length - 1) { [P.kicks[i + 1], P.kicks[i]] = [P.kicks[i], P.kicks[i + 1]]; ad.save(); planOpen(); }
       else if (a === 'del') { P.kicks.splice(i, 1); ad.save(); planOpen(); }
       else if (a === 'clear') { P.kicks = []; P.run = null; ad.save(); planOpen(); }
-      else if (a === 'run') { const m = runStart(); if (m) planOpen(m); else { ad.hideModal(); ad.toast(`Kicking: ${P.kicks.length} cut${P.kicks.length === 1 ? '' : 's'}.`, 'good'); } }
-      else if (a === 'stop') { runEnd('Kicking stopped.', true); ad.hideModal(); }
+      else if (a === 'run') { const m = runStart(); if (m) planOpen(m); else { ad.hideModal(); ad.toast(`Running ${P.kicks.length} move${P.kicks.length === 1 ? '' : 's'}.`, 'good'); } }
+      else if (a === 'stop') { runEnd('Moves stopped.', true); ad.hideModal(); }
       else if (a === 'close') ad.hideModal();
     }
     const ui = { ad, flowClear, town: ad.town, kp, label, targets, event, settle, pinReason, check, previewAll, cutOptions, planOpen, add, runStart, runEnd, runStep, draw, mount, click, preview: () => KPREV, fee };
@@ -2427,7 +2592,7 @@ window.NII_SHARED = (() => {
       lineBack: (c, sg, dist) => { for (const n of nodesAlong(leadOfCut(c, sg), dist + 5)) if (n.mis && !X.fixedSw(n.sw)) S().sw[n.sw] = n.mis.leg; },
       pin: (c, ids, sign, opt) => pinN(c, sign > 0 ? c.veh.length - ids.length : ids.length, opt), rolling,
       cutClear: (id, tid) => { const c = cutOf(id); if (!c) return true; const e = endsOf(c); return ad.inClear(e.head, e.tail, tid) && ad.inClear(e.tail, e.head, tid); }, // mw186
-      clearAuto: () => { const k = X.ctl(); k.ap = null; k.stopping = false; }, clearAutoOnly: () => { X.ctl().ap = null; }, stopping: () => !!X.ctl().stopping
+      clearAuto: () => { const k = X.ctl(); k.ap = null; k.stopping = false; }, clearAutoOnly: () => { X.ctl().ap = null; }, hasAuto: () => !!(X.ctl() && X.ctl().ap), stopping: () => !!X.ctl().stopping
     };
     const ui = kickUI(ad);
     // -------------------------------------------------------------- pull the pin on the move (Drive mode): A = veh[0..k-1] | B = veh[k..]; the part without the engine rolls free
@@ -2486,9 +2651,9 @@ window.NII_SHARED = (() => {
   const F7_DEFAULTS = { body: '#8e9194', running: '#2e3033', handrails: '#c9ccce' };
   const F7_SLOT_FT = { logo_side: [6.0, 2.45], name_side: [10.3, 1.5], number_side: [3.8, 1.25], logo_nose: [2.7, 2.2], number_board: [2.7, 1.0] };
   const F7_BASE = 'fleet3d-paint-v2/f7a/e30/';
-  const F7_LOGO = 'art/logos/ni-i-prairie-route/v3/option-a1-name-on-map.png';
-  const F7_LOGO_SVG = 'art/logos/ni-i-prairie-route/v3/option-a1-name-on-map.svg';
-  const F7_LOGO_VARS = { primary: '#7a3426', secondary: '#c6a44e', text: '#f4efe2' };
+  const F7_LOGO = 'art/logos/ni-i-prairie-route/v4/option-b-orange-blue.png'; // mw59ef195: logo v4 option B (orange silhouette, blue lettering, thin blue outline, orange slogan); v3 is gone from the game
+  const F7_LOGO_SVG = 'art/logos/ni-i-prairie-route/v4/option-b-orange-blue.svg';
+  const F7_LOGO_VARS = { primary: '#ee7414', secondary: '#1b4388', text: '#1b4388', slogan: '#ee7414' }; // = --logo-primary / --logo-secondary / --logo-text / --logo-slogan of the SVG (F7 scheme hexes); the paint system swaps them
   const F7_CANVAS = { w: 568, h: 407, ax: 283.6, ay: 262.1 };
   const F7_LAYERS_CACHE = typeof Map === 'function' ? new Map() : null; // path -> Image
   const F7_SPRITE_CACHE = typeof Map === 'function' ? new Map() : null;
@@ -2633,21 +2798,36 @@ window.NII_SHARED = (() => {
   (function f7LoadFont() {
     if (typeof FontFace === 'undefined' || typeof document === 'undefined') return;
     try {
-      const f = new FontFace('Antonio', 'url(art/logos/ni-i-prairie-route/v3/fonts/Antonio-Bold.ttf)');
+      const f = new FontFace('Antonio', 'url(art/logos/ni-i-prairie-route/v4/fonts/Antonio-Bold.ttf)');
       f.load().then(ff => { document.fonts.add(ff); F7_FONT_READY = true; if (F7_SPRITE_CACHE) F7_SPRITE_CACHE.forEach(e => { if (e) e.stale = true; }); }).catch(() => {});
     } catch (e) { }
   })();
+  // an SVG drawn through <img> cannot load its fonts/ files, so a recolored logo gets them inline (data: URLs); the stock PNG needs none
+  let F7_FONT_URLS = {};
+  async function f7SvgFonts(raw) {
+    try {
+      const dir = F7_LOGO_SVG.replace(/[^/]+$/, '');
+      for (const n of ['Antonio-Bold.ttf', 'Oswald-Medium.ttf']) {
+        if (raw.indexOf('url("fonts/' + n + '")') < 0) continue;
+        if (!F7_FONT_URLS[n]) { const r = await fetch(dir + 'fonts/' + n + (typeof NII_BUILD !== 'undefined' && NII_BUILD ? '?v=' + NII_BUILD : '')); if (!r.ok) throw new Error('font ' + r.status); const u = new Uint8Array(await r.arrayBuffer()); let s = ''; for (let i = 0; i < u.length; i += 0x8000) s += String.fromCharCode.apply(null, u.subarray(i, i + 0x8000)); F7_FONT_URLS[n] = 'data:font/ttf;base64,' + btoa(s); }
+        raw = raw.split('url("fonts/' + n + '")').join('url("' + F7_FONT_URLS[n] + '")');
+      }
+    } catch (e) { }
+    return raw;
+  }
   async function f7LogoTex(spec, slot, sch) {
     const primary = (spec && spec.primary) || sch.logoPrimary || F7_LOGO_VARS.primary;
     const secondary = (spec && spec.secondary) || sch.logoSecondary || F7_LOGO_VARS.secondary;
     const text = (spec && (spec.textColor || spec.logoText)) || sch.logoText || F7_LOGO_VARS.text;
-    const custom = (primary !== F7_LOGO_VARS.primary || secondary !== F7_LOGO_VARS.secondary || text !== F7_LOGO_VARS.text);
+    const slogan = (spec && (spec.slogan || spec.logoSlogan)) || sch.logoSlogan || F7_LOGO_VARS.slogan;
+    const custom = (primary !== F7_LOGO_VARS.primary || secondary !== F7_LOGO_VARS.secondary || text !== F7_LOGO_VARS.text || slogan !== F7_LOGO_VARS.slogan);
     if (custom) {
       try {
         const raw = await Promise.race([fetch(F7_LOGO_SVG + (typeof NII_BUILD !== 'undefined' && NII_BUILD ? '?v=' + NII_BUILD : '')).then(r => { if (!r.ok) throw new Error('logo ' + r.status); return r.text(); }), new Promise((_, no) => setTimeout(() => no(new Error('logo timeout')), 8000))]);
-        const svg = raw.replace(/--logo-primary:\s*#[0-9a-fA-F]+/, '--logo-primary: ' + f7Hex(primary))
+        const svg = (await f7SvgFonts(raw)).replace(/--logo-primary:\s*#[0-9a-fA-F]+/, '--logo-primary: ' + f7Hex(primary))
           .replace(/--logo-secondary:\s*#[0-9a-fA-F]+/, '--logo-secondary: ' + f7Hex(secondary))
-          .replace(/--logo-text:\s*#[0-9a-fA-F]+/, '--logo-text: ' + f7Hex(text));
+          .replace(/--logo-text:\s*#[0-9a-fA-F]+/, '--logo-text: ' + f7Hex(text))
+          .replace(/--logo-slogan:\s*#[0-9a-fA-F]+/, '--logo-slogan: ' + f7Hex(slogan));
         const url = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(svg);
         const im = await new Promise((ok, no) => { const i = new Image(); const tm = setTimeout(() => no(new Error('logo img timeout')), 8000); i.onload = () => { clearTimeout(tm); ok(i); }; i.onerror = () => { clearTimeout(tm); no(new Error('logo img')); }; i.src = url; });
         return f7FitLogo(im, slot);
@@ -3956,32 +4136,114 @@ window.NII_SHARED = (() => {
 
   const KICK_API = { KICK, rollStep, predict, impactClass, impactScale, canKick, trackKickable, trackKickInfo, noKickTracks, rollDistance, emit: emitKick, isLoadedHazmat: kHazLoaded, isLoaded: kLoaded, flatOrGon: kFlatGon, version: 'mw59ef165' };
   KICK_API.ui = kickUI; KICK_API.hbButton = hbButton; KICK_API.handbrake = kickHandbrake; KICK_API.destKey = kickDestKey; KICK_API.followers = kickFollowers; KICK_API.pickForRoom = kickPickForRoom; KICK_API.roomVersion = 'mw59ef186'; KICK_API.cutTown = cutTown; KICK_API.destLabel = destLabel; KICK_API.flatCar = isFlatCar; KICK_API.uiVersion = 'mw59ef166'; // mw165: dest labels; shove steps; hopper/flat fix
-  // ---- mw59ef174 MAINTENANCE (Stephen, Dec 3): bad orders, Car Knockers, RIP track / car shop repairs, engine inspections and breakdowns.
+  // ---- mw59ef192 MAINTENANCE (Stephen, Dec 5): 1975 AAR Billing Repair Card billing, owner vs handling-line
+  // responsibility, car-hire pause, faster Car Knockers, outbound yard inspection hook for Cassie.
+  // SIZE, WHERE, and REPAIRERS on each job are placeholders — Stephen is still deciding the light vs heavy
+  // split and who fixes what (crew / knockers / RIP / shop). Change only JOBS[k].size, JOBS[k].where, and
+  // JOBS[k].repairers; helpers read those fields. A job may list more than one valid repairer depending on
+  // where the car is found. Air-hose age follows 1975 AAR Interchange Rule 5 (see MAINT.HOSE).
   // Shared logic only. Town packs register a host (cars, clock, money) and their repair sites (track ids). Every number is in MAINT.
   const MAINT = {
     ARRIVE_ODDS: 0.05,          // chance a foreign car comes in from the ICG (or N&W / PC) bad-ordered, at the reference condition
     SERVICE_ODDS_DAY: 0.006,    // chance per car per game day of a defect turning up in service, at the reference condition
+    OUTBOUND_ODDS: 0.03,        // chance an outbound yard inspection finds a wear defect, at the reference condition
     COND_REF: 75, COND_DEFAULT: 75, COND_MIN: 20, COND_MAX: 100, COND_PER_YEAR: 1.5, COND_YEAR: 1975, // condition from age when a car has none
     WEAR_MIN: 0.5, WEAR_MAX: 3, WEAR_SPAN: 25, // odds × (1 + (COND_REF − cond) / WEAR_SPAN), clamped: new cars 0.5×, worn cars up to 3×
     BAD_ORDER_MPH: 5,           // a train with a bad-order car (or a broken engine) may only switch at this speed
     CATCHUP_DAYS: 7,            // at most this many game days of rolls when a town catches up
-    KNOCKER_FEE: 35,            // Car Knockers call-out fee (per call)
-    KNOCKER_ARRIVE_H: [2, 5],   // they show up this many game hours after the call (random in the range)
-    BILL_MARGIN_MIN: 25,        // foreign-car billing is never less than costs + car hire while held + this
-    BILL_HIRE_WINTER: true,     // price the hire cover at the winter (highest) rate so billing always beats real hire
-    FERRY_BIG: true,            // a big bad-order car may run to a town that has a RIP track or car shop, but only if this town has none
+    LABOR_RATE: 15,             // $/hour on the billing repair card
+    LABOR_H_PER_DAY: 8,         // shop labor hours billed per calendar day (body work)
+    KNOCKER_FEE: 35,            // Car Knockers call-out fee: our expense, never billed to the owner
+    KNOCKER_ARRIVE_MIN: [30, 60], // they show up this many game minutes after the call (random in the range)
+    INSPECT_MIN_PER_CAR: 3,     // outbound (and inbound) walk: minutes per car, both sides
+    FERRY_BIG: true,            // a heavy bad-order car may run to a town that has a RIP track or car shop, but only if this town has none
     FERRY_NEXT: { neoga: ['mattoon', 'effingham'] }, // hint only; departBlock uses CAR_REPAIR_TOWNS (other towns' packs are not loaded)
     CAR_REPAIR_TOWNS: { mattoon: 'the Mattoon RIP track', effingham: 'the Effingham car shop' }, // towns with a car-repair site; used for ferry when that pack is not loaded
     REPAIR_TOWN_NAME: 'the nearest RIP track or car shop', // fallback wording when no site is registered
-    // Small jobs: knockH = Car Knocker work hours where the car sits (Stephen expects to refine these). siteH = hours at the RIP track or shop.
-    // Big jobs: RIP track or car shop only, siteDays. parts = what the repair costs us; margin = what we add when billing a foreign owner.
+    // Brake shoes on the 1975 card. Typical bill about $9–14. Labor is per job, not per shoe.
+    SHOES: {
+      CAST_PRICE: 5, COMP_PRICE: 9,
+      LABOR_H: 0.25,
+      KEY_PRICE: 1, KEY_ODDS: 0.35,
+      SCRAP_CAST: [0.20, 0.49], // under $0.50, cast iron only
+      N_WEIGHTS: { 1: 50, 2: 40, 3: 10 }, // one to a few
+      COMP_ODDS_BASE: 0.22,
+      COMP_ODDS_100T: 0.65,     // newer 100-ton cars lean composition
+      COMP_ODDS_NEW: 0.60,      // built 1970 or later
+      COMP_ODDS_BOX: 0.55,      // high-mileage boxcars
+      TON_100: 100, NEW_YEAR: 1970, HIGH_MILES: 80000, HIGH_MILES_COND: 55
+    },
+    // Impact damage (our rough handling): low, tunable odds. Wear jobs are not rolled here.
+    IMPACT: {
+      HARD_ODDS: 0.04,
+      DAMAGE_ODDS: 0.15,
+      JOBS: { knuckle: 40, draft_gear: 32, body_major: 22, body_minor: 10, step_grab: 20, wheels: 6, wheels_cracked: 3 }
+    },
+    // Placeholder size / where / repairers. light ≈ size 'small' and where includes 'spot'; heavy jobs list 'rip' and/or 'shop' only.
+    // A job may list more than one valid repairer depending on where the car is found ('road', 'inbound', 'outbound', 'yard').
+    // 'crew' = the train crew fixes it on the spot (short delay, crew time, no knockers). 'knockers' / 'rip' / 'shop' as named.
+    // Early input (placeholder): a broken knuckle or leaking air hose found on the road is a crew fix; a cracked knuckle
+    // or missing pin, and air-hose replacement on interchange (inbound and outbound), are Car Knocker jobs.
+    REPAIRERS: {
+      crew: { name: 'train crew', knocker: false, delay: 'short' },
+      knockers: { name: 'Car Knockers', knocker: true },
+      rip: { name: 'RIP track', knocker: false },
+      shop: { name: 'car shop', knocker: false }
+    },
+    // 1975 AAR Interchange Rule 5 (FRA report). A hose is condemned when it is over 8 years old (by the date
+    // stamped on it) or the date is obliterated, but only at a COT&S (clean, oil, test and stencil) or IDT&S
+    // air-brake test. In this game that check runs when the Car Knockers inspect at interchange or in the yard,
+    // never mid-run. A hose is also condemned when burst, leaking without a soap test, abraded or cracked, a
+    // fitting is loose, it is pulled 3/8 in. or more off the nipple or coupling, it is porous, spliced, or missing.
+    // Each car end has a hose date; cars already in a save get a plausible date from the car's age.
+    HOSE: {
+      MAX_AGE_YEARS: 8,
+      AGE_AT: ['inbound', 'outbound', 'yard', 'cots', 'idts'], // never 'road' or 'service'
+      ENDS: ['A', 'B'],
+      PULL_IN: 0.375,            // 3/8 inch
+      OBLITERATED_ODDS: 0.02,    // when first assigning dates to a car that has none
+      STAMP_WITHIN_YEARS: 12,    // typical stamp is this many years before the game year, not before the built year
+      STAMP_OLD_ODDS: 0.12,      // chance an existing car's hose is already over-age when we first stamp it
+      TESTS: ['cots', 'idts'],
+      DEFECTS: {
+        over_age: { name: 'Air hose over 8 years old', age: true },
+        obliterated: { name: 'Air hose date obliterated', age: true },
+        burst: { name: 'Burst air hose' },
+        leaking: { name: 'Leaking air hose (no soap test)' },
+        abraded: { name: 'Abraded air hose' },
+        cracked: { name: 'Cracked air hose' },
+        loose_fitting: { name: 'Loose air-hose fitting' },
+        pulled: { name: 'Air hose pulled 3/8 in. or more off the nipple or coupling' },
+        porous: { name: 'Porous air hose' },
+        spliced: { name: 'Spliced air hose' },
+        missing: { name: 'Missing air hose' }
+      }
+    },
     JOBS: {
-      brake_shoes: { name: 'Worn brake shoes', size: 'small', weight: 30, knockH: 2, siteH: 2, parts: 20, margin: 30, cond: 2 },
-      air_hose: { name: 'Leaking air hose', size: 'small', weight: 30, knockH: 1, siteH: 1, parts: 10, margin: 25, cond: 1 },
-      knuckle: { name: 'Broken knuckle', size: 'small', weight: 20, knockH: 3, siteH: 2, parts: 30, margin: 35, cond: 2 },
-      wheels: { name: 'Bad wheels (flat or thin)', size: 'big', weight: 9, siteDays: 2, parts: 350, margin: 150, cond: 10 },
-      draft_gear: { name: 'Broken draft gear', size: 'big', weight: 7, siteDays: 1.5, parts: 250, margin: 120, cond: 8 },
-      body: { name: 'Body damage', size: 'big', weight: 4, siteDays: 3, parts: 300, margin: 160, cond: 12 }
+      brake_shoes: { name: 'Worn brake shoes', size: 'small', where: ['spot', 'rip'], weight: 30, laborH: 0.25, knockH: 0.25, siteH: 0.25, cond: 2, resp: 'owner', repairers: [{ who: 'knockers', found: ['inbound', 'outbound', 'yard', 'spot'] }, { who: 'rip', found: ['inbound', 'outbound', 'yard'] }] },
+      air_hose: { name: 'Leaking air hose', size: 'small', where: ['spot', 'rip'], weight: 30, laborH: 0.2, knockH: 0.2, siteH: 0.2, parts: 10, cond: 1, resp: 'owner', repairers: [{ who: 'crew', found: ['road'], reasons: ['leaking', 'burst', 'missing'] }, { who: 'knockers', found: ['inbound', 'outbound', 'yard'] }] },
+      knuckle: { name: 'Broken knuckle', size: 'small', where: ['spot', 'rip'], weight: 20, laborH: 0.5, knockH: 0.5, siteH: 0.5, parts: 30, cond: 2, resp: 'owner', repairers: [{ who: 'crew', found: ['road'] }, { who: 'knockers', found: ['inbound', 'outbound', 'yard'] }] },
+      knuckle_cracked: { name: 'Cracked knuckle', size: 'small', where: ['spot', 'rip'], weight: 0, laborH: 0.5, knockH: 0.5, siteH: 0.5, parts: 30, cond: 2, resp: 'owner', repairers: [{ who: 'knockers', found: ['inbound', 'outbound', 'yard'] }] },
+      missing_pin: { name: 'Missing knuckle pin', size: 'small', where: ['spot', 'rip'], weight: 0, laborH: 0.2, knockH: 0.2, siteH: 0.2, parts: 4, cond: 1, resp: 'owner', repairers: [{ who: 'knockers', found: ['inbound', 'outbound', 'yard'] }] },
+      wheels: { name: 'Bad wheels (flat or thin)', size: 'big', where: ['rip', 'shop'], weight: 9, laborH: 6, siteH: 6, parts: 350, cond: 10, resp: 'owner', repairers: [{ who: 'rip', found: ['inbound', 'outbound', 'yard'] }, { who: 'shop', found: ['inbound', 'outbound', 'yard'] }] },
+      // On the spot wherever the car sits: jacks lift it, a wheel-truck brings a new wheelset under it. The car cannot move and blocks that track spot until it is fixed.
+      wheels_cracked: { name: 'Cracked or broken wheels', size: 'big', where: ['spot'], weight: 3, immobile: true, blocksTrack: true, laborH: 4, knockH: 4, siteH: 4, parts: 350, cond: 10, resp: 'owner', repairers: ['wheel_truck'] },
+      // Rough weld (15 min, labor 0.25 h), then 10 mph anywhere until the shop does the proper 8 h repair.
+      draft_gear: { name: 'Broken draft gear', size: 'big', where: ['shop'], weight: 5, laborH: 8, siteH: 8, parts: 250, cond: 8, resp: 'owner', tempFixH: 0.25, restrictMph: 10, repairers: [{ who: 'shop', found: ['inbound', 'outbound', 'yard'] }] },
+      body: { name: 'Body damage', size: 'big', where: ['shop'], weight: 0, laborH: [8, 16], siteDays: [1, 2], parts: 300, cond: 12, resp: 'owner', repairers: [{ who: 'shop', found: ['inbound', 'outbound', 'yard'] }] },
+      body_minor: { name: 'Minor body damage', size: 'big', where: ['rip'], weight: 4, laborH: 4, siteH: 4, parts: 80, cond: 6, resp: 'owner', repairers: [{ who: 'rip', found: ['inbound', 'outbound', 'yard'] }] },
+      body_major: { name: 'Major end or side damage', size: 'big', where: ['shop'], weight: 3, laborH: [8, 16], siteDays: [1, 2], parts: 300, cond: 12, resp: 'owner', patch: true, repairers: [{ who: 'shop', found: ['inbound', 'outbound', 'yard'] }] },
+      air_line: { name: 'Cracked air line', size: 'big', where: ['rip'], weight: 6, laborH: 2, siteH: 2, parts: 25, cond: 3, resp: 'owner', repairers: [{ who: 'rip', found: ['inbound', 'outbound', 'yard'] }] },
+      air_brake: { name: 'Air brake system work', size: 'big', where: ['rip'], weight: 5, laborH: [2, 4], parts: [40, 150], cond: 4, resp: 'owner', repairers: [{ who: 'rip', found: ['inbound', 'outbound', 'yard'] }] },
+      brake_rigging: { name: 'Brake rigging work or replacement', size: 'big', where: ['rip'], weight: 5, laborH: 3, siteH: 3, parts: 45, cond: 4, resp: 'owner', note: 'wheels slid out', repairers: [{ who: 'rip', found: ['inbound', 'outbound', 'yard'] }] },
+      // Small knocker jobs (Stephen, Dec 5): quick cash, little time, inbound/outbound interchange and yard cars only, never at a customer.
+      // Knockers only for now (step/grab and angle cock are not crew-fixable in this table). Wear is owner-responsibility; a bent step or grab after a hard impact is handling-line (see IMPACT.JOBS).
+      // Reporting marks: about 10 minutes, paint and stencil only — no art change on the car.
+      // Weights are higher than the big jobs so these show up more often.
+      step_grab: { name: 'Bent step or grab iron', size: 'small', where: ['spot', 'rip'], weight: 18, laborH: 10 / 60, knockH: 10 / 60, siteH: 10 / 60, parts: 0, cond: 1, resp: 'owner', repairers: ['knockers'] },
+      angle_cock: { name: 'Leaking, broken or bent angle cock', size: 'small', where: ['spot', 'rip'], weight: 16, laborH: 5 / 60, knockH: 5 / 60, siteH: 5 / 60, parts: 10, cond: 1, resp: 'owner', repairers: ['knockers'] },
+      hand_brake: { name: 'Bad hand brake', size: 'small', where: ['spot', 'rip'], weight: 12, laborH: 20 / 60, knockH: 20 / 60, siteH: 20 / 60, parts: 50, cond: 2, resp: 'owner', repairers: ['knockers'] },
+      reporting_marks: { name: 'Faded or scratched reporting marks', size: 'small', where: ['spot', 'rip'], weight: 14, laborH: 10 / 60, knockH: 10 / 60, siteH: 10 / 60, parts: 3, cond: 1, resp: 'owner', repairers: ['knockers'] }
     },
     ENGINE: {
       INSPECT_DAYS: 30,         // periodic inspection every this many game days
@@ -3992,12 +4254,43 @@ window.NII_SHARED = (() => {
       FIRST_SPREAD: [0.4, 1],   // first time an engine is seen, its next inspection is this share of INSPECT_DAYS away (staggered)
       BREAK_ODDS_DAY: 0.01, BREAK_OVERDUE_MULT: 2,
       DEFECTS: {
-        fuel_injector: { name: 'Bad fuel injector', size: 'big', weight: 5, siteH: 6, parts: 150 },
-        air_compressor: { name: 'Air compressor failure', size: 'big', weight: 4, siteH: 12, parts: 300 },
-        traction_motor: { name: 'Traction motor flashover', size: 'big', weight: 2, siteDays: 2, parts: 900 }
+        fuel_injector: { name: 'Bad fuel injector', size: 'big', where: ['shop'], weight: 5, siteH: 6, laborH: 6, parts: 150 },
+        air_compressor: { name: 'Air compressor failure', size: 'big', where: ['shop'], weight: 4, siteH: 12, laborH: 12, parts: 300 },
+        traction_motor: { name: 'Traction motor flashover', size: 'big', where: ['shop'], weight: 2, siteDays: 2, laborH: 16, parts: 900 }
       }
     },
-    LEDGER: { income: 'repair_income', cost: 'repair_cost', knocker: 'knocker_fee' } // fall back to earn / service until Cassie adds these keys
+    // Off-main set-out when no RIP or shop track is available (siding or run-around). Tune per town if needed.
+    CLEAR_TRACKS: {
+      mattoon: ['Y1', 'Y2', 'Y3', 'Y4', 'Y5', 'Y6', 'CB'],
+      neoga: ['RA'],
+      effingham: ['Y1', 'Y2', 'Y3', 'Y4', 'CB']
+    },
+    // Cracked/broken wheels: repaired on the spot with jacks and a wheel-truck. Tunable. Truck call-out is our expense, never billed.
+    WHEELSET: {
+      TOTAL_H: 4,             // truck arrival plus work, clock time until the car can move
+      ARRIVE_H: 1,            // of that total, this many hours is travel
+      LABOR_H: 4,             // hours billed at LABOR_RATE
+      PARTS: 350,             // a wheelset, same ballpark as a RIP/shop wheel job
+      TRUCK_FEE: 60           // our expense
+    },
+    // After a 15 min temporary spot fix (labor 0.25 h), a car with bad draft gear may move at this speed anywhere until the shop finishes the job.
+    DRAFT: { TEMP_H: 0.25, RESTRICT_MPH: 10, TEMP_BILL: false, TEMP_NAME: 'rough weld', DONE_TAG: 'SPOT REPAIRED, MOVE TO SHOP', DONE_CARD: 'Spot repaired, move to shop' },
+    // Major end/side damage is patched with the player road's paint (or a slightly different shade of it). Art comes later; only the flag is stored.
+    PAINT: {
+      ROAD: 'NII',
+      COLORS: { boxcar: '#8B2E1F', hopper: '#8a8e93', default: '#8B2E1F' },
+      MISMATCH_ODDS: 0.45,
+      MISMATCH_SHADE: 0.12
+    },
+    // Air-brake system work: 2-4 h and $40-150 parts, by sub-type.
+    AIR_BRAKE: {
+      TYPES: {
+        cylinder: { name: 'Brake cylinder work', laborH: 3, parts: 80, weight: 34 },
+        abd: { name: 'ABD valve work', laborH: 4, parts: 150, weight: 33 },
+        b_end_lines: { name: 'Small air lines through the B end', laborH: 2, parts: 40, weight: 33 }
+      }
+    },
+    LEDGER: { income: 'repair_income', cost: 'repair_cost', knocker: 'knocker_fee', truck: 'knocker_fee' }
   };
   const MT_HOSTS = {}, MT_SITES = {};
   let MT_TOAST_AT = 0;
@@ -4015,11 +4308,13 @@ window.NII_SHARED = (() => {
     return MAINT.COND_DEFAULT;
   }
   function mtWear(v) { return Math.max(MAINT.WEAR_MIN, Math.min(MAINT.WEAR_MAX, 1 + (MAINT.COND_REF - mtCond(v)) / MAINT.WEAR_SPAN)); }
-  function mtPick(table, rnd) { const ks = Object.keys(table), tot = ks.reduce((a, k) => a + (table[k].weight || 0), 0); let x = rnd() * tot; for (const k of ks) { x -= table[k].weight || 0; if (x <= 0) return k; } return ks[ks.length - 1]; }
-  function mtDef(v) { const b = v && v.badOrder; if (!b) return null; return (b.engine ? MAINT.ENGINE.DEFECTS[b.code] : MAINT.JOBS[b.code]) || (b.code === 'inspection' ? { name: 'Inspection overdue', size: 'big', siteH: MAINT.ENGINE.INSPECT_H, parts: MAINT.ENGINE.INSPECT_COST } : null); }
+  function mtPick(table, rnd) { const ks = Object.keys(table), tot = ks.reduce((a, k) => a + (table[k].weight || table[k] || 0), 0); let x = (rnd || Math.random)() * tot; for (const k of ks) { x -= (table[k].weight || table[k] || 0); if (x <= 0) return k; } return ks[ks.length - 1]; }
+  function mtDef(v) { const b = v && v.badOrder; if (!b) return null; const jobs = b.engine ? MAINT.ENGINE.DEFECTS[b.code] : (MAINT.JOBS[b.code] || (b.code === 'body' ? MAINT.JOBS.body_major : null)); return jobs || (b.code === 'inspection' ? { name: 'Inspection overdue', size: 'big', where: ['shop'], siteH: MAINT.ENGINE.INSPECT_H, laborH: MAINT.ENGINE.INSPECT_H, parts: MAINT.ENGINE.INSPECT_COST } : null); }
   function mtIsBad(v) { return !!(v && v.badOrder); }
   function mtJob(v) { return v && v.shopHold && v.shopJob && v.shopJob.mt ? v.shopJob : null; }
-  function mtHeld(v) { return !!(v && v.shopHold && v.shopJob); }
+  function mtImmobile(v) { const def = mtDef(v); return !!(v && v.badOrder && def && def.immobile); }
+  function mtBlocksTrack(v) { if (!mtImmobile(v) && !(mtDef(v) && mtDef(v).blocksTrack && v.badOrder)) return null; const j = mtJob(v); return { track: v.track || null, car: v, until: j && j.readyAt || null, why: 'cracked or broken wheels: the car cannot move until the wheelset is changed' }; }
+  function mtHeld(v) { return !!(v && v.shopHold && v.shopJob) || mtImmobile(v); }
   function mtClock(t) { const s = ((t % 86400) + 86400) % 86400, h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60), d = Math.floor(t / 86400) + 1; return 'Day ' + d + ' ' + ((h % 12) || 12) + ':' + String(m).padStart(2, '0') + (h < 12 ? ' AM' : ' PM'); }
   function mtKey(kind) {
     const want = MAINT.LEDGER[kind], L = (typeof window !== 'undefined' && window.NII_LEDGER) || null;
@@ -4029,7 +4324,7 @@ window.NII_SHARED = (() => {
   }
   function mtBook(h, kind, amt, note, v) { if (!h || !h.book || !amt) return; try { h.book(mtKey(kind), amt, { note, carId: v && v.id, town: h.town, mt: MAINT.LEDGER[kind] }); } catch (e) { } }
   function mtSites(town) { const h = MT_HOSTS[town]; let s = (MT_SITES[town] || []).slice(); if (h && h.sites) { try { s = s.concat(h.sites() || []); } catch (e) { } } return s.filter(x => x && x.track && (!h || !h.hasTrack || h.hasTrack(x.track))); }
-  function mtSiteFits(site, loco) { return !!site && (loco ? site.engines === true : site.cars !== false); } // engines only on engine tracks; cars never there
+  function mtSiteFits(site, loco) { return !!site && (loco ? site.engines === true : site.cars !== false); }
   function mtHasEngineSite(town) { return mtSites(town).some(s => s.engines === true); }
   function mtCarRepairSites(town) { return mtSites(town).filter(s => s && s.engines !== true && s.cars !== false && s.big !== false); }
   function mtHasCarSite(town) { return mtCarRepairSites(town).length > 0 || !!(MAINT.CAR_REPAIR_TOWNS && MAINT.CAR_REPAIR_TOWNS[town]); }
@@ -4037,37 +4332,291 @@ window.NII_SHARED = (() => {
   function mtFerryHint(from) { if (mtHasCarSite(from)) return mtCarSiteName(from); const names = []; for (const t of ['mattoon', 'neoga', 'effingham']) { if (t !== from && mtHasCarSite(t)) { const n = mtCarSiteName(t); if (names.indexOf(n) < 0) names.push(n); } } return names.length ? names.join(' or ') : MAINT.REPAIR_TOWN_NAME; }
   function mtTownName(t) { return String(t || '').replace(/^./, c => c.toUpperCase()); }
   function mtSiteOf(h, v) { if (!h || !h.carTrack) return null; let t = ''; try { t = String(h.carTrack(v) || ''); } catch (e) { } return t ? mtSites(h.town).find(s => s.track === t) || null : null; }
-  function mtHoldH(def) { return def ? (def.siteDays != null ? def.siteDays * 24 : (def.siteH || 0)) : 0; }
-  // Billing for a foreign car: costs + car hire for every held hour (at the highest rate) + margin. Never less than that, so the player always nets the margin.
-  function mtBill(v, cost, heldH, def) {
-    const hr = hireRate(v, !!MAINT.BILL_HIRE_WINTER) || 0, margin = Math.max(MAINT.BILL_MARGIN_MIN, (def && def.margin) || 0);
-    return Math.ceil(cost + hr * Math.max(0, heldH) + margin);
+  function mtWhere(def) { if (def && def.where && def.where.length) return def.where.slice(); return (def && def.size === 'small') ? ['spot', 'rip'] : ['rip', 'shop']; }
+  function mtIsLight(def) { return !!(def && def.size === 'small' && !def.immobile && mtWhere(def).indexOf('spot') >= 0); }
+
+  function mtRepairersOf(def) {
+    if (def && Array.isArray(def.repairers) && def.repairers.length) {
+      return def.repairers.map(function (row) {
+        if (typeof row === 'string') return { who: row, found: ['inbound', 'outbound', 'yard'] };
+        return row;
+      });
+    }
+    const rows = [];
+    const w = mtWhere(def);
+    if (w.indexOf('spot') >= 0) rows.push({ who: 'knockers', found: ['inbound', 'outbound', 'yard', 'spot'] });
+    if (w.indexOf('rip') >= 0) rows.push({ who: 'rip', found: ['inbound', 'outbound', 'yard'] });
+    if (w.indexOf('shop') >= 0) rows.push({ who: 'shop', found: ['inbound', 'outbound', 'yard'] });
+    return rows;
   }
-  function mtNetTable(sample) { // per job type: what a fix nets on a foreign car vs costs on an NII car (sample car sets the hire rate)
+  function mtWhoList(row) { return !row ? [] : (Array.isArray(row.who) ? row.who.slice() : [row.who]); }
+  function mtFoundOk(row, found) { if (!row || row.found == null) return true; const f = Array.isArray(row.found) ? row.found : [row.found]; return f.indexOf(found) >= 0; }
+  function mtReasonOk(row, reason) { if (!row || row.reasons == null || !reason) return true; const r = Array.isArray(row.reasons) ? row.reasons : [row.reasons]; return r.indexOf(reason) >= 0; }
+  function mtWhoFixes(def, found, opts) {
+    opts = opts || {};
+    const at = found || 'yard';
+    const rows = mtRepairersOf(def).filter(row => mtFoundOk(row, at) && mtReasonOk(row, opts.reason));
+    return rows[0] || null;
+  }
+  function mtWhoName(def, found, opts) { const row = mtWhoFixes(def, found, opts); return row ? mtWhoList(row)[0] : null; }
+  function mtCrewFixes(def, found, opts) { return mtWhoName(def, found || 'road', opts) === 'crew'; }
+  function mtGameYear(h, opts) {
+    if (opts && opts.year != null) return +opts.year;
+    try { if (h && typeof h.year === 'function') { const y = +h.year(); if (y > 1900) return y; } } catch (e) { }
+    try { if (h && h.year != null && +h.year > 1900) return +h.year; } catch (e) { }
+    return MAINT.COND_YEAR;
+  }
+  function mtGameMonth(h, opts) {
+    if (opts && opts.month != null) return +opts.month;
+    try { if (h && typeof h.month === 'function') { const m = +h.month(); if (m >= 1 && m <= 12) return m; } } catch (e) { }
+    return 12;
+  }
+  function mtCarBuiltYear(v) {
+    if (v) {
+      for (const k of ['year', 'built', 'builtYear', 'y']) {
+        if (v[k] != null && Number.isFinite(+v[k]) && +v[k] > 1900 && +v[k] < 2100) return +v[k];
+      }
+    }
+    try { const s = typeof hireSpecOf === 'function' && hireSpecOf(v); const y = s && (s.y || s.year); if (y != null && Number.isFinite(+y)) return +y; } catch (e) { }
+    return null;
+  }
+  function mtEnsureHoseDates(v, opts) {
+    opts = opts || {};
+    if (!v) return null;
+    const H = MAINT.HOSE, ends = H.ENDS || ['A', 'B'];
+    if (v.hose && ends.every(e => v.hose[e])) return v.hose;
+    const rnd = opts.rnd || Math.random;
+    const gameY = opts.year != null ? opts.year : MAINT.COND_YEAR;
+    const built = mtCarBuiltYear(v);
+    function stamp() {
+      if (rnd() < (H.OBLITERATED_ODDS || 0)) return { obliterated: true };
+      let yearsAgo = Math.floor(rnd() * (H.STAMP_WITHIN_YEARS || 12));
+      if (rnd() < (H.STAMP_OLD_ODDS || 0)) yearsAgo = (H.MAX_AGE_YEARS || 8) + 1 + Math.floor(rnd() * 3);
+      let y = gameY - yearsAgo;
+      if (built != null && y < built) y = built;
+      if (y > gameY) y = gameY;
+      const m = 1 + Math.floor(rnd() * 12);
+      return { y: y, m: m };
+    }
+    v.hose = v.hose || {};
+    for (const end of ends) { if (!v.hose[end]) v.hose[end] = stamp(); }
+    return v.hose;
+  }
+  function mtHoseAgeYears(stamp, year, month) {
+    if (!stamp || stamp.obliterated || stamp.y == null && stamp.year == null) return null;
+    const y = stamp.y != null ? stamp.y : stamp.year;
+    const m0 = stamp.m != null ? stamp.m : 1;
+    const m1 = month != null ? month : 12;
+    return (year - y) + (m1 - m0) / 12;
+  }
+  function mtHoseCondemnAt(v, found, opts) {
+    opts = opts || {};
+    if (!v) return null;
+    const H = MAINT.HOSE, at = H.AGE_AT || [];
+    if (at.indexOf(found) < 0) return null; // mid-run / on the road: never flag age or an obliterated date
+    mtEnsureHoseDates(v, opts);
+    const year = opts.year != null ? opts.year : MAINT.COND_YEAR;
+    const month = opts.month != null ? opts.month : 12;
+    const defs = H.DEFECTS || {};
+    for (const end of (H.ENDS || ['A', 'B'])) {
+      const st = v.hose && v.hose[end];
+      if (!st) continue;
+      if (st.obliterated) return { end: end, reason: 'obliterated', name: (defs.obliterated && defs.obliterated.name) || 'Air hose date obliterated', stamp: st };
+      const age = mtHoseAgeYears(st, year, month);
+      if (age != null && age > (H.MAX_AGE_YEARS || 8)) return { end: end, reason: 'over_age', name: (defs.over_age && defs.over_age.name) || ('Air hose over ' + (H.MAX_AGE_YEARS || 8) + ' years old'), stamp: st, age: age };
+    }
+    return null;
+  }
+  function mtInspectHose(h, v, found, opts) {
+    opts = opts || {};
+    if (!v || v.badOrder) return null;
+    if (h && mtLoco(h, v)) return null;
+    const hose = mtHoseCondemnAt(v, found, { year: mtGameYear(h, opts), month: mtGameMonth(h, opts), rnd: opts.rnd });
+    if (!hose) return null;
+    const name = hose.name + (hose.end ? ' (' + hose.end + ' end)' : '');
+    mtSetBad(h, v, 'air_hose', opts.src || found, false, { rnd: opts.rnd, hose: hose, reason: hose.reason, end: hose.end, name: name });
+    return v.badOrder;
+  }
+  function mtStampNewHose(v, end, opts) {
+    opts = opts || {};
+    if (!v) return null;
+    const year = opts.year != null ? opts.year : MAINT.COND_YEAR;
+    const month = opts.month != null ? opts.month : 1;
+    const ends = end ? [end] : (MAINT.HOSE.ENDS || ['A', 'B']);
+    v.hose = v.hose || {};
+    for (const e of ends) v.hose[e] = { y: year, m: month };
+    return v.hose;
+  }
+  function mtSiteKind(site) { if (!site) return ''; if (site.kind) return site.kind; if (site.engines) return 'engine'; const id = String(site.id || site.track || '').toLowerCase(); if (id === 'rip' || /rip/.test(id)) return 'rip'; if (id === 'cs' || /shop/.test(id)) return 'shop'; return 'rip'; }
+  function mtSiteAllows(site, def, loco) { if (!mtSiteFits(site, loco)) return false; if (loco) return site.engines === true; const w = mtWhere(def); const k = mtSiteKind(site); return w.indexOf(k) >= 0 || (k === 'rip' && w.indexOf('rip') >= 0) || (k === 'shop' && w.indexOf('shop') >= 0); }
+  function mtPickNum(lo, hi, rnd) { rnd = rnd || Math.random; if (hi == null) return lo; if (Array.isArray(lo)) { const a = lo[0], b = lo[1]; return a + (b - a) * rnd(); } return lo + (hi - lo) * rnd(); }
+  function mtLaborH(def, rnd, stored) {
+    if (stored != null) return stored;
+    if (!def) return 0;
+    if (def.laborH != null) return Array.isArray(def.laborH) ? mtPickNum(def.laborH, null, rnd) : def.laborH;
+    if (def.siteDays != null) return (Array.isArray(def.siteDays) ? mtPickNum(def.siteDays, null, rnd) : def.siteDays) * (MAINT.LABOR_H_PER_DAY || 8);
+    return def.siteH || def.knockH || 0;
+  }
+  function mtHoldH(def) {
+    if (!def) return 0;
+    if (def.siteDays != null) return (Array.isArray(def.siteDays) ? (def.siteDays[0] + def.siteDays[1]) / 2 : def.siteDays) * 24;
+    if (def.siteH != null) return def.siteH;
+    const h = def.laborH;
+    if (h != null) return Array.isArray(h) ? (h[0] + h[1]) / 2 : h;
+    return def.knockH || 0;
+  }
+  function mtKnockH(def) { return (def && (def.knockH != null ? def.knockH : (typeof def.laborH === 'number' ? def.laborH : mtLaborH(def)))) || 0.25; }
+  function mtMoney(n) { return Math.round((Number(n) || 0) * 100) / 100; }
+  function mtRespOf(v) { const b = v && v.badOrder; if (b && b.resp) return b.resp; const def = mtDef(v); return (def && def.resp) || 'owner'; }
+  function mtHirePaused(v) { return !!(v && mtForeign(v) && v.badOrder && !v.badOrder.engine && mtRespOf(v) === 'owner'); }
+  function mtWePay(v) { return !v || !mtForeign(v) || mtRespOf(v) === 'handling'; }
+  function mtCapTons(v) {
+    if (!v) return null;
+    if (v.cap != null && +v.cap > 0) return +v.cap;
+    const spec = (typeof hireSpecOf === 'function' && hireSpecOf(v)) || {};
+    if (spec.capy != null) return spec.capy / 2000;
+    try { if (typeof TYPES !== 'undefined' && TYPES[v.type] && TYPES[v.type].cap != null) return TYPES[v.type].cap; } catch (e) { }
+    return null;
+  }
+  function mtBuiltYear(v) { const spec = (typeof hireSpecOf === 'function' && hireSpecOf(v)) || {}; return spec.y || spec.year || v.builtYear || null; }
+  function mtShoeKind(v, rnd) {
+    const S = MAINT.SHOES; let p = S.COMP_ODDS_BASE;
+    const capT = mtCapTons(v), year = mtBuiltYear(v), isBox = /^boxcar/i.test((v && (v.type || v.art)) || '');
+    if (capT != null && capT >= S.TON_100) p = Math.max(p, S.COMP_ODDS_100T);
+    if (year != null && year >= S.NEW_YEAR) p = Math.max(p, S.COMP_ODDS_NEW);
+    if (isBox && ((v && v.miles >= S.HIGH_MILES) || mtCond(v) <= S.HIGH_MILES_COND)) p = Math.max(p, S.COMP_ODDS_BOX);
+    return (rnd || Math.random)() < p ? 'composition' : 'cast';
+  }
+  function mtShoeCount(rnd) { return +mtPick(MAINT.SHOES.N_WEIGHTS, rnd); }
+  function mtItemize(q) { return (q && q.lines || []).join(', '); }
+  function mtQuoteShoes(v, rnd, stored) {
+    const S = MAINT.SHOES, r = rnd || Math.random;
+    const n = stored && stored.n ? stored.n : mtShoeCount(r);
+    const kind = stored && stored.kind ? stored.kind : mtShoeKind(v, r);
+    const unit = kind === 'composition' ? S.COMP_PRICE : S.CAST_PRICE;
+    const parts = mtMoney(n * unit);
+    const laborH = S.LABOR_H, labor = mtMoney(laborH * MAINT.LABOR_RATE);
+    const key = stored && stored.key != null ? stored.key : (r() < S.KEY_ODDS);
+    const hardware = key ? S.KEY_PRICE : 0;
+    const scrap = kind === 'cast' ? (stored && stored.scrap != null ? stored.scrap : mtMoney(S.SCRAP_CAST[0] + (S.SCRAP_CAST[1] - S.SCRAP_CAST[0]) * r())) : 0;
+    const lines = [n + ' ' + (kind === 'cast' ? 'cast-iron' : 'composition') + ' shoe' + (n === 1 ? '' : 's') + ' $' + parts.toFixed(2), 'labor ' + laborH + 'h $' + labor.toFixed(2)];
+    if (hardware) lines.push('key $' + hardware.toFixed(2));
+    if (scrap) lines.push('scrap -$' + scrap.toFixed(2));
+    const total = mtMoney(parts + labor + hardware - scrap);
+    return { code: 'brake_shoes', n, kind, key: !!key, parts, laborH, labor, hardware, scrap, total, lines, shoes: { n, kind, key: !!key, scrap } };
+  }
+  function mtQuote(v, def, opts) {
+    opts = opts || {};
+    def = def || mtDef(v) || {};
+    const rnd = opts.rnd || Math.random;
+    if ((def === MAINT.JOBS.brake_shoes || (v && v.badOrder && v.badOrder.code === 'brake_shoes') || opts.code === 'brake_shoes') && !opts.engine) {
+      const stored = (v && v.badOrder && v.badOrder.quote) || opts.stored;
+      return mtQuoteShoes(v, rnd, stored);
+    }
+    let sub = opts.sub || (v && v.badOrder && (v.badOrder.sub || (v.badOrder.quote && v.badOrder.quote.sub)));
+    const types = (MAINT.AIR_BRAKE && MAINT.AIR_BRAKE.TYPES) || {};
+    if ((def === MAINT.JOBS.air_brake || (v && v.badOrder && v.badOrder.code === 'air_brake') || opts.code === 'air_brake') && !sub) {
+      sub = mtPick(types, rnd);
+    }
+    const subDef = sub && types[sub];
+    const laborH = mtLaborH(subDef || def, rnd, opts.laborH != null ? opts.laborH : (v && v.badOrder && v.badOrder.quote && v.badOrder.quote.laborH));
+    let parts = (subDef && subDef.parts != null) ? subDef.parts : (def.parts != null ? def.parts : (opts.cost || 0));
+    if (Array.isArray(parts)) parts = mtPickNum(parts, null, rnd);
+    const labor = mtMoney(laborH * MAINT.LABOR_RATE);
+    const hardware = def.hardware || 0;
+    const scrap = def.scrap || 0;
+    const lines = [];
+    if (subDef && subDef.name) lines.push(subDef.name.toLowerCase());
+    if (parts) lines.push('parts $' + mtMoney(parts).toFixed(2));
+    if (laborH) lines.push('labor ' + (Math.round(laborH * 100) / 100) + 'h $' + labor.toFixed(2));
+    if (hardware) lines.push('hardware $' + mtMoney(hardware).toFixed(2));
+    if (scrap) lines.push('scrap -$' + mtMoney(scrap).toFixed(2));
+    const total = mtMoney(parts + labor + hardware - scrap);
+    return { code: (v && v.badOrder && v.badOrder.code) || opts.code || '', parts, laborH, labor, hardware, scrap, total, lines, sub: sub || undefined, subName: subDef && subDef.name };
+  }
+  function mtEnsureQuote(v, def, rnd) {
+    if (!v || !v.badOrder) return mtQuote(v, def, { rnd: rnd });
+    if (v.badOrder.quote && v.badOrder.quote.total != null) return v.badOrder.quote;
+    const q = mtQuote(v, def || mtDef(v), { rnd: rnd });
+    v.badOrder.quote = q;
+    return q;
+  }
+  // Billing for a foreign owner-responsibility car: material + labor hours × LABOR_RATE + hardware − scrap. No flat margin, no car-hire padding.
+  function mtBill(v, cost, heldH, def) { return mtEnsureQuote(v, def || mtDef(v)).total; }
+  function mtBillNote(v, q) {
+    q = q || mtEnsureQuote(v, mtDef(v));
+    const item = mtItemize(q);
+    return item ? (mtLabel(v) + ': ' + item) : (mtLabel(v) + ' repair $' + (q && q.total || 0).toFixed(2));
+  }
+  function mtNetTable(sample) {
     const v = sample || { type: 'boxcar50', road: 'GATX', num: '1' }, out = {};
     for (const [k, d] of Object.entries(MAINT.JOBS)) {
-      const knock = d.size === 'small', midArrive = (MAINT.KNOCKER_ARRIVE_H[0] + MAINT.KNOCKER_ARRIVE_H[1]) / 2;
-      const heldH = knock ? midArrive + d.knockH : mtHoldH(d), cost = d.parts + (knock ? MAINT.KNOCKER_FEE : 0), bill = mtBill(v, cost, heldH, d), hire = (hireRate(v, !!MAINT.BILL_HIRE_WINTER) || 0) * heldH;
-      out[k] = { name: d.name, size: d.size, how: knock ? 'Car Knockers' : 'car shop (or a RIP track)', heldH: +heldH.toFixed(1), niiCost: cost, foreignBill: bill, hireWhileHeld: +hire.toFixed(2), foreignNet: +(bill - cost - hire).toFixed(2) };
-      if (knock) { const sh = d.siteH, sb = mtBill(v, d.parts, sh, d), shh = (hireRate(v, !!MAINT.BILL_HIRE_WINTER) || 0) * sh; out[k].atSite = { heldH: sh, niiCost: d.parts, foreignBill: sb, foreignNet: +(sb - d.parts - shh).toFixed(2) }; }
+      const q = k === 'brake_shoes' ? mtQuoteShoes(Object.assign({ cap: 70, type: 'boxcar50' }, v), () => 0, { n: 2, kind: 'cast', key: true, scrap: 0.40 }) : mtQuote(v, d, { rnd: () => 0.5, laborH: Array.isArray(d.laborH) ? (d.laborH[0] + d.laborH[1]) / 2 : d.laborH });
+      const knock = mtIsLight(d);
+      out[k] = { name: d.name, size: d.size, where: mtWhere(d), how: knock ? 'Car Knockers (on the spot or RIP)' : (mtWhere(d).join(' / ')), heldH: +mtHoldH(d).toFixed(2), quote: q, foreignBill: q.total, itemized: mtItemize(q), knockerFeeOurs: knock ? MAINT.KNOCKER_FEE : 0, hireInBill: 0 };
     }
     return out;
   }
-  function mtSetBad(h, v, code, src, engine) {
+  function mtSetBad(h, v, code, src, engine, extra) {
     const def = engine ? MAINT.ENGINE.DEFECTS[code] : MAINT.JOBS[code];
-    v.badOrder = { code, name: def ? def.name : (code === 'inspection' ? 'Inspection overdue' : code), size: def ? def.size : 'big', at: mtNow(h), src, engine: !!engine };
+    const resp = (extra && extra.resp) || (src === 'handling' ? 'handling' : (def && def.resp) || 'owner');
+    v.badOrder = { code, name: (extra && extra.name) || (def ? def.name : (code === 'inspection' ? 'Inspection overdue' : code)), size: def ? def.size : 'big', at: mtNow(h), src: src || 'service', engine: !!engine, resp: resp };
+    if (extra && extra.reason) v.badOrder.reason = extra.reason;
+    if (extra && extra.end) v.badOrder.end = extra.end;
+    if (extra && extra.hose) v.badOrder.hose = extra.hose;
+    if (!engine && def) mtEnsureQuote(v, def, extra && extra.rnd);
+    if (!engine && def && def.patch) mtEnsurePatch(v, { rnd: extra && extra.rnd, area: extra && extra.area });
+    if (!engine && def && def.immobile && h && !(h.visit && h.visit())) { try { mtCallWheelTruck(v, h.town, { auto: true, rnd: extra && extra.rnd }); } catch (e) { } }
     if (h && h.toast && (src !== 'arrival' || Date.now() - MT_TOAST_AT > 1500)) {
       MT_TOAST_AT = Date.now();
       const via = v.via === 'NW' ? 'N&W' : v.via === 'PC' ? 'PC' : 'ICG';
-      h.toast(src === 'arrival' ? mtLabel(v) + ' came in from the ' + via + ' bad-ordered: ' + v.badOrder.name.toLowerCase() + '.' : engine ? (code === 'inspection' ? mtLabel(v) + ' is past its inspection and is bad-ordered. Take it to ' + MAINT.ENGINE.WHERE + '.' : mtLabel(v) + ' broke down: ' + v.badOrder.name.toLowerCase() + '. It can limp at ' + MAINT.BAD_ORDER_MPH + ' mph to ' + MAINT.ENGINE.WHERE + '.') : mtLabel(v) + ' bad-ordered: ' + v.badOrder.name.toLowerCase() + '.', 'bad');
+      const who = resp === 'handling' ? ' Our handling: we pay, no bill to the owner.' : '';
+      h.toast(src === 'arrival' ? mtLabel(v) + ' came in from the ' + via + ' bad-ordered: ' + v.badOrder.name.toLowerCase() + '.' : src === 'handling' ? mtLabel(v) + ' was damaged in a hard coupling: ' + v.badOrder.name.toLowerCase() + '.' + who : engine ? (code === 'inspection' ? mtLabel(v) + ' is past its inspection and is bad-ordered. Take it to ' + MAINT.ENGINE.WHERE + '.' : mtLabel(v) + ' broke down: ' + v.badOrder.name.toLowerCase() + '. It can limp at ' + MAINT.BAD_ORDER_MPH + ' mph to ' + MAINT.ENGINE.WHERE + '.') : mtLabel(v) + ' bad-ordered: ' + v.badOrder.name.toLowerCase() + '.', 'bad');
     }
     return v.badOrder;
   }
   function mtCars(h) { try { return (h && h.allCars && h.allCars()) || []; } catch (e) { return []; } }
+  function mtMains(town) { return (typeof KICK !== 'undefined' && KICK.MAINS && KICK.MAINS[town]) || []; }
+  function mtCustomerTracks(town) { return (typeof KICK !== 'undefined' && KICK.NO_KICK && KICK.NO_KICK[town]) || []; }
+  function mtIsMainTrack(town, track) { return !!track && mtMains(town).indexOf(track) >= 0; }
+  function mtIsCustomerTrack(town, track) {
+    if (!track) return false;
+    const h = mtHost(town);
+    if (h && h.isCustomerTrack) { try { if (h.isCustomerTrack(track)) return true; } catch (e) { } }
+    return mtCustomerTracks(town).indexOf(track) >= 0;
+  }
+  function mtCarTrack(h, v, fallback) {
+    if (fallback) return fallback;
+    if (v && v.track) return v.track;
+    if (h && h.carTrack) { try { return String(h.carTrack(v) || ''); } catch (e) { } }
+    return '';
+  }
+  function mtAtCustomer(town, v, track) { return mtIsCustomerTrack(town, track || mtCarTrack(mtHost(town), v)); }
+  function mtYardLike(town, track) {
+    if (!track || mtIsCustomerTrack(town, track) || mtIsMainTrack(town, track)) return false;
+    const h = mtHost(town);
+    if (h && h.isYardTrack) { try { return !!h.isYardTrack(track); } catch (e) { } }
+    const targets = (typeof KICK !== 'undefined' && KICK.TARGETS && KICK.TARGETS[town]) || [];
+    if (targets.indexOf(track) >= 0) return true;
+    const clear = (MAINT.CLEAR_TRACKS && MAINT.CLEAR_TRACKS[town]) || [];
+    return clear.indexOf(track) >= 0;
+  }
+  function mtNoteYardIn(h, v, now) {
+    if (!v || mtLoco(h, v)) return;
+    const town = h && h.town, track = mtCarTrack(h, v);
+    if (!track || mtAtCustomer(town, v, track) || mtIsMainTrack(town, track)) {
+      if (v.mtYardTrack) { delete v.mtYardTrack; }
+      return;
+    }
+    if (mtYardLike(town, track)) {
+      if (v.mtYardTrack !== track) { v.mtYardIn = now; v.mtYardTrack = track; }
+    }
+  }
   function mtTick(town, opts) {
     opts = opts || {};
     const h = mtHost(town); if (!h) return null;
     if (h.visit && h.visit()) return null;
+    try { leaseTick(town, opts.lease); } catch (e) { } // mw59ef193: leasing + off-line car hire (daily, idempotent)
     const st = (h.townState && h.townState()) || {}, now = mtNow(h), rnd = opts.rnd || Math.random, cars = mtCars(h);
     const firstRun = !st.mt; if (firstRun) st.mt = { t: now };
     const out = { arrivals: [], service: [], engines: [], done: [] };
@@ -4075,8 +4624,9 @@ window.NII_SHARED = (() => {
       if (!v) continue;
       const loco = mtLoco(h, v);
       if (loco && v.inspDue == null) { const sp = MAINT.ENGINE.FIRST_SPREAD; v.inspDue = now + MAINT.ENGINE.INSPECT_DAYS * 86400 * (sp[0] + (sp[1] - sp[0]) * rnd()); }
-      if (!v.mtSeen) { v.mtSeen = true; if (!firstRun && !loco && mtForeign(v) && !v.badOrder && rnd() < MAINT.ARRIVE_ODDS * mtWear(v)) { const k = mtPick(MAINT.JOBS, rnd); mtSetBad(h, v, k, 'arrival'); out.arrivals.push(v); } }
+      if (!v.mtSeen) { v.mtSeen = true; if (!firstRun && !loco && mtForeign(v) && !v.badOrder) { if (mtInspectHose(h, v, 'inbound', { rnd: rnd, src: 'arrival' })) out.arrivals.push(v); else if (rnd() < MAINT.ARRIVE_ODDS * mtWear(v)) { const k = mtPick(MAINT.JOBS, rnd); mtSetBad(h, v, k, 'arrival', false, { rnd: rnd }); out.arrivals.push(v); } } }
       if (loco && !v.badOrder && !mtHeld(v) && v.inspDue != null && now >= v.inspDue + MAINT.ENGINE.GRACE_DAYS * 86400) { mtSetBad(h, v, 'inspection', 'service', true); out.engines.push(v); }
+      if (!loco) { mtEnsureHoseDates(v, { rnd: rnd, year: mtGameYear(h), month: mtGameMonth(h) }); mtNoteYardIn(h, v, now); }
     }
     // hourly in-service rolls (capped catch-up)
     let t0 = Math.max(st.mt.t || now, now - MAINT.CATCHUP_DAYS * 86400);
@@ -4085,7 +4635,7 @@ window.NII_SHARED = (() => {
       for (const v of cars) {
         if (!v || v.badOrder || mtHeld(v)) continue;
         if (mtLoco(h, v)) { const od = v.inspDue != null && t0 >= v.inspDue; if (rnd() < MAINT.ENGINE.BREAK_ODDS_DAY / 24 * (od ? MAINT.ENGINE.BREAK_OVERDUE_MULT : 1)) { mtSetBad(h, v, mtPick(MAINT.ENGINE.DEFECTS, rnd), 'service', true); out.engines.push(v); } continue; }
-        if (rnd() < MAINT.SERVICE_ODDS_DAY / 24 * mtWear(v)) { mtSetBad(h, v, mtPick(MAINT.JOBS, rnd), 'service'); out.service.push(v); }
+        if (rnd() < MAINT.SERVICE_ODDS_DAY / 24 * mtWear(v)) { mtSetBad(h, v, mtPick(MAINT.JOBS, rnd), 'service', false, { rnd: rnd }); out.service.push(v); }
       }
     }
     st.mt.t = Math.max(st.mt.t || 0, now);
@@ -4095,21 +4645,51 @@ window.NII_SHARED = (() => {
   }
   function mtFinish(h, v) {
     const j = v.shopJob; if (!j) return;
-    const now = mtNow(h), heldH = Math.max(0, (now - (j.startAt || now)) / 3600);
+    const now = mtNow(h);
+    if (j.type === 'temp') {
+      if (v.badOrder) {
+        const def = j.def || mtDef(v) || {};
+        v.badOrder.tempFixed = true;
+        v.badOrder.restrictMph = def.restrictMph || (MAINT.DRAFT && MAINT.DRAFT.RESTRICT_MPH) || 10;
+      }
+      v.shopHold = false; v.shopJob = null;
+      const stT = h.townState && h.townState(); if (stT && Array.isArray(stT.shopJobs)) stT.shopJobs = stT.shopJobs.filter(x => !(x && x.carId === v.id && x.mt));
+      const cap = v.badOrder && v.badOrder.restrictMph;
+      if (h.toast) h.toast(mtLabel(v) + ': ' + mtTempFixDoneCard(j.def || mtDef(v)) + '.', 'good');
+      if (h.save) { try { h.save(); } catch (e) { } }
+      return j;
+    }
     if (j.type === 'inspect') { v.inspDue = now + MAINT.ENGINE.INSPECT_DAYS * 86400; if (v.badOrder && v.badOrder.code === 'inspection') delete v.badOrder; }
-    else if (v.badOrder && v.badOrder.code === j.code) delete v.badOrder;
+    else if (v.badOrder && v.badOrder.code === j.code) {
+      const q = j.quote || (v.badOrder && v.badOrder.quote) || mtEnsureQuote(v, j.def || mtDef(v));
+      j.quote = q;
+      const def = j.def || mtDef(v);
+      if (def && def.patch) mtEnsurePatch(v, {});
+      if (!j.engine && !mtWePay(v) && !v.badOrder.incomeBooked) {
+        const bill = q.total, item = mtItemize(q);
+        j.bill = bill;
+        mtBook(h, 'income', bill, 'Repair billing: ' + mtBillNote(v, q), v);
+        v.badOrder.incomeBooked = true;
+        j.billedNote = ' Billed ' + (v.road || 'the owner') + ' $' + bill.toFixed(2) + (item ? ' (' + item + ')' : '') + '.';
+      }
+      if (v.badOrder.code === 'air_hose') mtStampNewHose(v, v.badOrder.end || (v.badOrder.hose && v.badOrder.hose.end), { year: mtGameYear(h), month: mtGameMonth(h) });
+      delete v.restrictMph;
+      delete v.badOrder;
+    }
     if (j.cond) { v.cond = Math.min(MAINT.COND_MAX, mtCond(v) + j.cond); }
     v.shopHold = false; v.shopJob = null;
     const st = h.townState && h.townState(); if (st && Array.isArray(st.shopJobs)) st.shopJobs = st.shopJobs.filter(x => !(x && x.carId === v.id && x.mt));
     let msg = mtLabel(v) + (j.type === 'inspect' ? ' passed its inspection. Next one in ' + MAINT.ENGINE.INSPECT_DAYS + ' days.' : ' is fixed (' + (j.name || 'repair').toLowerCase() + ') and back in service.');
-    if (!j.engine && mtForeign(v)) { const bill = mtBill(v, j.cost || 0, heldH, j.def); j.bill = bill; mtBook(h, 'income', bill, 'Repair billing: ' + mtLabel(v) + ' (' + (j.name || 'repair') + ')', v); msg += ' Billed ' + (v.road || 'the owner') + ' $' + bill + ' for the repair.'; }
+    if (j.billedNote) msg += j.billedNote;
+    else if (!j.engine && j.type !== 'inspect' && j.quote && mtForeign(v) && j.resp === 'handling') msg += ' Our handling: we paid, no bill to the owner.';
     if (h.toast) h.toast(msg, 'good');
     if (h.save) { try { h.save(); } catch (e) { } }
     return j;
   }
   function mtStart(h, v, type, extra) {
     const now = mtNow(h), def = extra.def;
-    const job = Object.assign({ mt: true, type, carId: v.id, startAt: now, code: v.badOrder ? v.badOrder.code : null, name: def ? def.name : (type === 'inspect' ? 'Inspection' : 'Repair'), engine: mtLoco(h, v), def: def ? { margin: def.margin || 0 } : null, cond: def && def.cond || 0 }, extra.job);
+    const q = extra.quote || (v.badOrder ? mtEnsureQuote(v, def) : null);
+    const job = Object.assign({ mt: true, type, carId: v.id, startAt: now, code: v.badOrder ? v.badOrder.code : null, name: def ? def.name : (type === 'inspect' ? 'Inspection' : 'Repair'), engine: mtLoco(h, v), def: def ? { where: mtWhere(def), size: def.size, laborH: mtLaborH(def) } : null, cond: def && def.cond || 0, quote: q, resp: v.badOrder ? mtRespOf(v) : 'owner' }, extra.job);
     v.shopHold = true; v.shopJob = job;
     const st = h.townState && h.townState(); if (st && extra.site) (st.shopJobs || (st.shopJobs = [])).push({ mt: true, type, carId: v.id, readyAt: job.readyAt, track: extra.site.track, name: job.name });
     if (h.save) { try { h.save(); } catch (e) { } }
@@ -4156,15 +4736,83 @@ window.NII_SHARED = (() => {
     const def = mtDef(v); if (!v.badOrder || !def) return { ok: false, why: 'nothing to fix' };
     if (mtHeld(v)) return { ok: false, why: 'already being worked on' };
     if (v.badOrder.engine) return { ok: false, why: 'engine work is done at ' + MAINT.ENGINE.WHERE };
-    if (def.size !== 'small') return { ok: false, why: 'a big job: it needs ' + MAINT.REPAIR_TOWN_NAME + ' or a RIP track' };
-    const cost = MAINT.KNOCKER_FEE + (def.parts || 0);
-    if (!opts.force && !mtCanAfford(h, cost)) return { ok: false, why: 'not enough money ($' + cost + ')' };
-    const now = mtNow(h), a = MAINT.KNOCKER_ARRIVE_H, rnd = opts.rnd || Math.random, arriveAt = now + (a[0] + (a[1] - a[0]) * rnd()) * 3600;
-    const job = mtStart(h, v, 'knock', { def, job: { arriveAt, readyAt: arriveAt + (def.knockH || 1) * 3600, cost } });
-    mtBook(h, 'knocker', MAINT.KNOCKER_FEE, 'Car Knockers call-out: ' + mtLabel(v), v);
-    mtBook(h, 'cost', def.parts || 0, 'Repair parts: ' + mtLabel(v) + ' (' + def.name + ')', v);
-    if (h.toast) h.toast('Car Knockers are on the way to ' + mtLabel(v) + ', there about ' + mtClock(arriveAt) + '. Leave it where it sits. −$' + cost + '.', 'good');
+    const who = mtWhoName(def, opts.found || 'yard', { reason: v.badOrder.reason });
+    if (who === 'crew') return { ok: false, why: 'the train crew fixes this on the spot (no knockers)' };
+    if (who && who !== 'knockers') return { ok: false, why: 'a heavy job: it needs ' + MAINT.REPAIR_TOWN_NAME + ' or a RIP track' };
+    if (!who && !mtIsLight(def)) return { ok: false, why: 'a heavy job: it needs ' + MAINT.REPAIR_TOWN_NAME + ' or a RIP track' };
+    const q = mtEnsureQuote(v, def, opts.rnd);
+    const fee = MAINT.KNOCKER_FEE, parts = q.parts || 0, ourCost = fee + parts;
+    if (!opts.force && !mtCanAfford(h, ourCost)) return { ok: false, why: 'not enough money ($' + ourCost + ')' };
+    const now = mtNow(h), a = MAINT.KNOCKER_ARRIVE_MIN, rnd = opts.rnd || Math.random;
+    const arriveAt = now + (a[0] + (a[1] - a[0]) * rnd()) * 60;
+    const workS = mtKnockH(def) * 3600;
+    const job = mtStart(h, v, 'knock', { def, quote: q, job: { arriveAt, readyAt: arriveAt + workS, cost: parts } });
+    mtBook(h, 'knocker', fee, 'Car Knockers call-out: ' + mtLabel(v) + ' (our expense, not billed)', v);
+    if (parts) mtBook(h, 'cost', parts, 'Repair parts: ' + mtBillNote(v, q), v);
+    const eta = mtClock(arriveAt);
+    if (h.toast) h.toast('Car Knockers are on the way to ' + mtLabel(v) + ', there about ' + eta + '. Leave it where it sits. Call-out $' + fee + ' is our cost.' + (mtWePay(v) ? '' : ' Owner bill when fixed: $' + q.total.toFixed(2) + ' (' + mtItemize(q) + ').') + ' −$' + ourCost + '.', 'good');
+    return { ok: true, job, quote: q };
+  }
+  function mtCallWheelTruck(v, town, opts) {
+    opts = opts || {};
+    const h = mtHost(town); if (!h || !v) return { ok: false, why: 'no car' };
+    if (h.visit && h.visit()) return { ok: false, why: 'just looking around' };
+    const def = mtDef(v); if (!v.badOrder || !def || !def.immobile) return { ok: false, why: 'this is not an on-the-spot wheel job' };
+    if (v.shopHold && v.shopJob) return { ok: false, why: 'already being worked on' };
+    const W = MAINT.WHEELSET || {}, q = mtEnsureQuote(v, def, opts.rnd);
+    const fee = W.TRUCK_FEE || 0, parts = q.parts || W.PARTS || 0, ourCost = fee + parts;
+    if (!opts.force && !opts.auto && !mtCanAfford(h, ourCost)) return { ok: false, why: 'not enough money ($' + ourCost + ')' };
+    if (opts.auto && !mtCanAfford(h, ourCost)) return { ok: false, why: 'not enough money ($' + ourCost + ')' };
+    const now = mtNow(h), totalH = W.TOTAL_H || def.laborH || 4, arriveH = W.ARRIVE_H || 0;
+    const job = mtStart(h, v, 'wheel', { def, quote: q, job: { arriveAt: now + arriveH * 3600, readyAt: now + totalH * 3600, cost: parts } });
+    if (fee) mtBook(h, 'knocker', fee, 'Wheel-truck call-out: ' + mtLabel(v) + ' (our expense, not billed)', v);
+    if (parts) { mtBook(h, 'cost', parts, 'Repair parts: ' + mtBillNote(v, q), v); v.badOrder.partsBooked = true; }
+    if (h.toast) h.toast('A wheel truck is on the way to ' + mtLabel(v) + '. The car cannot move and is blocking this spot. Ready in ' + totalH + ' h. Call-out $' + fee + ' is our cost.' + (mtWePay(v) ? '' : ' Owner bill when fixed: $' + q.total.toFixed(2) + ' (' + mtItemize(q) + ').'), 'good');
+    if (h.save) { try { h.save(); } catch (e) { } }
+    return { ok: true, job, quote: q };
+  }
+  function mtTempFix(v, town, opts) {
+    opts = opts || {};
+    const h = mtHost(town); if (!h || !v) return { ok: false, why: 'no car' };
+    if (h.visit && h.visit()) return { ok: false, why: 'just looking around' };
+    const def = mtDef(v); if (!v.badOrder || !def || !def.tempFixH) return { ok: false, why: 'no temporary fix for this job' };
+    if (v.badOrder.tempFixed) return { ok: false, why: 'already has a temporary fix' };
+    if (v.shopHold && v.shopJob) return { ok: false, why: 'already being worked on' };
+    const now = mtNow(h), hrs = def.tempFixH || (MAINT.DRAFT && MAINT.DRAFT.TEMP_H) || 1;
+    const job = mtStart(h, v, 'temp', { def, quote: v.badOrder.quote, job: { readyAt: now + hrs * 3600, cost: 0 } });
+    if (h.toast) h.toast(mtLabel(v) + ': ' + mtTempFixLabel(def) + '.', 'good');
+    if (h.save) { try { h.save(); } catch (e) { } }
     return { ok: true, job };
+  }
+  function mtRepairNow(v, town, opts) {
+    // Clear a bad order without a shop job. Books the itemized bill and parts exactly like a normal completion, without double-booking.
+    opts = opts || {};
+    const h = mtHost(town);
+    if (!v) return { ok: false, why: 'no car' };
+    if (v.shopJob && v.shopJob.mt) { const j = mtFinish(h, v); return { ok: !!j, via: 'finish', job: j }; }
+    if (!v.badOrder) return { ok: false, why: 'nothing to fix' };
+    const def = mtDef(v), q = mtEnsureQuote(v, def, opts.rnd);
+    if (def && def.patch) mtEnsurePatch(v, { rnd: opts.rnd, area: opts.area });
+    if (q && q.parts && h && !v.badOrder.partsBooked && opts.bookParts !== false) {
+      mtBook(h, 'cost', q.parts, 'Repair parts: ' + mtBillNote(v, q), v);
+      v.badOrder.partsBooked = true;
+    }
+    let billedNote = '';
+    if (!v.badOrder.engine && !mtWePay(v) && q && q.total && !v.badOrder.incomeBooked) {
+      mtBook(h, 'income', q.total, 'Repair billing: ' + mtBillNote(v, q), v);
+      v.badOrder.incomeBooked = true;
+      billedNote = ' Billed ' + (v.road || 'the owner') + ' $' + q.total.toFixed(2) + (q.lines && q.lines.length ? ' (' + mtItemize(q) + ')' : '') + '.';
+    }
+    if (v.badOrder.code === 'air_hose') mtStampNewHose(v, v.badOrder.end || (v.badOrder.hose && v.badOrder.hose.end), { year: mtGameYear(h, opts), month: mtGameMonth(h, opts) });
+    if (def && def.cond) v.cond = Math.min(MAINT.COND_MAX, mtCond(v) + def.cond);
+    delete v.restrictMph;
+    delete v.badOrder;
+    v.shopHold = false; v.shopJob = null;
+    if (h && h.townState) { const st = h.townState(); if (st && Array.isArray(st.shopJobs)) st.shopJobs = st.shopJobs.filter(x => !(x && x.carId === v.id && x.mt)); }
+    const msg = mtLabel(v) + ' is fixed' + (def && def.name ? ' (' + def.name.toLowerCase() + ')' : '') + ' and back in service.' + billedNote;
+    if (h && h.toast) h.toast(msg, 'good');
+    if (h && h.save) { try { h.save(); } catch (e) { } }
+    return { ok: true, quote: q, billedNote: billedNote, via: 'now' };
   }
   function mtRepairHere(v, town, opts) {
     opts = opts || {};
@@ -4174,42 +4822,110 @@ window.NII_SHARED = (() => {
     const loco = mtLoco(h, v), inspect = opts.inspect || (loco && v.badOrder && v.badOrder.code === 'inspection');
     const site = opts.site || mtSiteOf(h, v); if (!site) return { ok: false, why: loco ? 'not on ' + MAINT.ENGINE.WHERE : 'not on a RIP track or car shop track' };
     if (!mtSiteFits(site, loco)) return { ok: false, why: loco ? site.name + ' does not work on engines; take it to ' + MAINT.ENGINE.WHERE : site.name + ' is for engines only' };
-    let def, hrs, cost;
-    if (inspect) { if (!loco) return { ok: false, why: 'only engines get inspections' }; def = { name: 'Inspection', parts: MAINT.ENGINE.INSPECT_COST }; hrs = MAINT.ENGINE.INSPECT_H; cost = MAINT.ENGINE.INSPECT_COST; }
-    else { def = mtDef(v); if (!v.badOrder || !def) return { ok: false, why: 'nothing to fix' }; if (def.size === 'big' && site.big === false) return { ok: false, why: site.name + ' cannot do big jobs' }; hrs = mtHoldH(def); cost = def.parts || 0; }
+    let def, hrs, cost, q;
+    if (inspect) { if (!loco) return { ok: false, why: 'only engines get inspections' }; def = { name: 'Inspection', parts: MAINT.ENGINE.INSPECT_COST, laborH: MAINT.ENGINE.INSPECT_H, size: 'big', where: ['shop'] }; hrs = MAINT.ENGINE.INSPECT_H; cost = MAINT.ENGINE.INSPECT_COST; }
+    else { def = mtDef(v); if (!v.badOrder || !def) return { ok: false, why: 'nothing to fix' }; if (!mtSiteAllows(site, def, loco)) return { ok: false, why: site.name + ' cannot do this job' }; q = mtEnsureQuote(v, def, opts.rnd); hrs = mtHoldH(def); cost = q.parts || 0; }
     if (!opts.force && !mtCanAfford(h, cost)) return { ok: false, why: 'not enough money ($' + cost + ')' };
     const now = mtNow(h);
-    const job = mtStart(h, v, inspect ? 'inspect' : 'repair', { def, site, job: { readyAt: now + hrs * 3600, cost, site: site.id } });
-    mtBook(h, 'cost', cost, (inspect ? 'Engine inspection: ' : 'Repair at ' + site.name + ': ') + mtLabel(v), v);
-    if (h.toast) h.toast(mtLabel(v) + (inspect ? ' is in for its inspection' : ' is in for repairs (' + def.name.toLowerCase() + ')') + ' at ' + site.name + '. Ready ' + mtClock(job.readyAt) + '. −$' + cost + '.', 'good');
-    return { ok: true, job };
+    const job = mtStart(h, v, inspect ? 'inspect' : 'repair', { def, site, quote: q, job: { readyAt: now + hrs * 3600, cost, site: site.id } });
+    mtBook(h, 'cost', cost, (inspect ? 'Engine inspection: ' : 'Repair at ' + site.name + ': ') + (q ? mtBillNote(v, q) : mtLabel(v)), v);
+    if (h.toast) h.toast(mtLabel(v) + (inspect ? ' is in for its inspection' : ' is in for repairs (' + def.name.toLowerCase() + ')') + ' at ' + site.name + '. Ready ' + mtClock(job.readyAt) + '.' + (!inspect && q && !mtWePay(v) ? ' Owner bill when fixed: $' + q.total.toFixed(2) + ' (' + mtItemize(q) + ').' : '') + ' −$' + cost + '.', 'good');
+    return { ok: true, job, quote: q };
   }
-  // ---- what the towns ask
-  function mtCapMph(vehs, town) { // Infinity = no limit; 0 = held (being worked on)
+
+  function mtShadeHex(hex, amt) {
+    hex = String(hex || '').replace('#', '');
+    if (hex.length === 3) hex = hex[0] + hex[0] + hex[1] + hex[1] + hex[2] + hex[2];
+    const n = parseInt(hex, 16);
+    if (!Number.isFinite(n)) return '#8B2E1F';
+    let r = (n >> 16) & 255, g = (n >> 8) & 255, b = n & 255;
+    const lum = (r + g + b) / 3;
+    const s = lum > 140 ? (1 - Math.abs(amt)) : (1 + Math.abs(amt));
+    r = Math.max(0, Math.min(255, Math.round(r * s)));
+    g = Math.max(0, Math.min(255, Math.round(g * s)));
+    b = Math.max(0, Math.min(255, Math.round(b * s)));
+    return '#' + [r, g, b].map(x => x.toString(16).padStart(2, '0')).join('');
+  }
+  function mtPlayerPaint(v, opts) {
+    opts = opts || {};
+    const P = MAINT.PAINT || {}, typ = String((v && (v.type || v.art)) || '');
+    const base = /hopper/.test(typ) ? (P.COLORS && (P.COLORS.hopper || P.COLORS.default)) : (P.COLORS && (P.COLORS.boxcar || P.COLORS.default)) || '#8B2E1F';
+    const rnd = opts.rnd || Math.random;
+    const mismatch = opts.shade === 'mismatch' || (opts.shade !== 'match' && rnd() < (P.MISMATCH_ODDS || 0.45));
+    const color = mismatch ? mtShadeHex(base, P.MISMATCH_SHADE || 0.12) : base;
+    const area = opts.area || (rnd() < 0.5 ? 'end' : 'side');
+    return { area: area, color: color, shade: mismatch ? 'mismatch' : 'match', road: P.ROAD || 'NII' };
+  }
+  function mtEnsurePatch(v, opts) {
+    if (!v) return null;
+    if (v.paintPatch && v.paintPatch.color && v.paintPatch.area) return v.paintPatch;
+    v.paintPatch = mtPlayerPaint(v, opts);
+    return v.paintPatch;
+  }
+  function mtRestrictMph(v) {
+    if (!v) return Infinity;
+    if (mtImmobile(v) || (v.shopHold && v.shopJob)) return 0;
+    if (v.badOrder && v.badOrder.restrictMph != null) return v.badOrder.restrictMph;
+    if (v.restrictMph != null) return v.restrictMph;
+    if (v.badOrder) return MAINT.BAD_ORDER_MPH;
+    return Infinity;
+  }
+  function mtCapMph(vehs, town) { // Infinity = no limit; 0 = held or immobile (cannot move)
     let cap = Infinity, held = null;
-    for (const v of vehs || []) { if (!v || typeof v !== 'object') continue; if (mtHeld(v)) { held = v; cap = 0; break; } if (v.badOrder) cap = Math.min(cap, MAINT.BAD_ORDER_MPH); }
-    if (held && town) { const h = mtHost(town); if (h && h.toast && Date.now() - MT_TOAST_AT > 8000) { MT_TOAST_AT = Date.now(); const j = held.shopJob || {}; h.toast(mtLabel(held) + (j.mt ? (j.type === 'knock' ? ' has the Car Knockers on it' : ' is being worked on') : ' is in the shop') + '. Uncouple it before you move.', 'bad'); } }
+    for (const v of vehs || []) {
+      if (!v || typeof v !== 'object') continue;
+      if (mtHeld(v)) { held = v; cap = 0; break; }
+      const r = mtRestrictMph(v);
+      if (r !== Infinity) cap = Math.min(cap, r);
+    }
+    if (held && town) { const h = mtHost(town); if (h && h.toast && Date.now() - MT_TOAST_AT > 8000) { MT_TOAST_AT = Date.now(); const j = held.shopJob || {}; const why = mtImmobile(held) && !j ? ' cannot move until the wheelset is changed' : (j.mt ? (j.type === 'knock' ? ' has the Car Knockers on it' : j.type === 'wheel' ? ' has the wheel truck on it' : ' is being worked on') : ' is in the shop'); h.toast(mtLabel(held) + why + '. Uncouple it before you move.', 'bad'); } }
     return cap;
   }
   function mtDepartBlock(vehs, from, to) {
     for (const v of vehs || []) {
       if (!v || typeof v !== 'object') continue;
+      if (mtImmobile(v)) return mtLabel(v) + ' has cracked or broken wheels and cannot move until the wheelset is changed. It is blocking this spot.';
       if (mtHeld(v)) return mtLabel(v) + ' is being worked on. Uncouple it before you leave.';
       if (!v.badOrder) continue;
+      if (v.badOrder.tempFixed) continue; // temporary fix in place: may travel at restrictMph (10 mph for draft gear)
       if (v.badOrder.engine) { const here = mtHasEngineSite(from), ok = MAINT.ENGINE.TOWNS.filter(t => t !== from); if (!here && ok.includes(to)) continue;
         return mtLabel(v) + ' is bad-ordered (' + v.badOrder.name.toLowerCase() + ') and cannot leave town. ' + (here ? 'Take it to ' + MAINT.ENGINE.WHERE + ' here.' : 'It may only head toward ' + ok.map(mtTownName).join(' or ') + ' for ' + MAINT.ENGINE.WHERE + '.'); }
-      const def = mtDef(v) || {}, big = def.size === 'big';
-      if (big && MAINT.FERRY_BIG && !mtHasCarSite(from) && mtHasCarSite(to)) continue;
-      return mtLabel(v) + ' is bad-ordered (' + v.badOrder.name.toLowerCase() + ') and cannot leave town' + (big && !mtHasCarSite(from) ? ' except toward ' + mtFerryHint(from) : '') + '. ' + (big ? 'Set it out, or take it to ' + mtFerryHint(from) + '.' : 'Call the Car Knockers from its card, or set it out.');
+      const def = mtDef(v) || {}, light = mtIsLight(def);
+      if (!light && MAINT.FERRY_BIG && !mtHasCarSite(from) && mtHasCarSite(to)) continue;
+      return mtLabel(v) + ' is bad-ordered (' + v.badOrder.name.toLowerCase() + ') and cannot leave town' + (!light && !mtHasCarSite(from) ? ' except toward ' + mtFerryHint(from) : '') + '. ' + (!light ? 'Set it out, or take it to ' + mtFerryHint(from) + '.' : 'Call the Car Knockers from its card, or set it out.');
     }
     return '';
   }
-  function mtTagNote(v) { if (!v) return ''; const j = mtJob(v); if (j) return j.type === 'knock' ? 'CAR KNOCKERS' : j.type === 'inspect' ? 'INSPECTION' : 'IN REPAIR'; return v.badOrder ? 'BAD ORDER' : ''; }
+  function mtTempFixLabel(def) {
+    const D = MAINT.DRAFT || {};
+    const name = D.TEMP_NAME || 'rough weld';
+    const mins = Math.round(((def && def.tempFixH) || D.TEMP_H || 0.25) * 60);
+    const cap = (def && def.restrictMph) || D.RESTRICT_MPH || 10;
+    return name.charAt(0).toUpperCase() + name.slice(1) + ' (' + mins + ' min), ' + cap + ' MPH until shop repair';
+  }
+  function mtTempFixDoneTag() {
+    return (MAINT.DRAFT && MAINT.DRAFT.DONE_TAG) || 'SPOT REPAIRED, MOVE TO SHOP';
+  }
+  function mtTempFixDoneCard(def) {
+    const D = MAINT.DRAFT || {};
+    const cap = (def && def.restrictMph) || D.RESTRICT_MPH || 10;
+    return (D.DONE_CARD || 'Spot repaired, move to shop') + ' (' + cap + ' MPH)';
+  }
+  function mtTagNote(v) {
+    if (!v) return '';
+    const j = mtJob(v);
+    if (j) return j.type === 'knock' ? 'CAR KNOCKERS' : j.type === 'wheel' ? 'WHEEL TRUCK' : j.type === 'temp' ? 'ROUGH WELD' : j.type === 'inspect' ? 'INSPECTION' : 'IN REPAIR';
+    if (mtImmobile(v)) return 'NO MOVE';
+    if (v.badOrder && v.badOrder.tempFixed) return mtTempFixDoneTag();
+    const cap = mtRestrictMph(v);
+    if (v.badOrder && cap !== Infinity && cap > 0) return cap + ' MPH';
+    return v.badOrder ? 'BAD ORDER' : leaseTagNote(v); // mw59ef193: LEASED TO <marks> / FREE ROAM / FOR LEASE
+  }
   function mtDrawPill(g, cx, y, text, sc) {
     sc = sc || 1; if (!g || !text) return;
     g.save(); g.font = '800 ' + Math.max(7, 10 * sc) + 'px -apple-system,Segoe UI,Roboto,Arial'; g.textAlign = 'center'; g.textBaseline = 'middle';
     const w = g.measureText(text).width + 10 * sc, hh = 13 * sc;
-    g.fillStyle = text === 'BAD ORDER' ? '#b3261e' : '#8a5a00'; g.strokeStyle = '#ffffff'; g.lineWidth = Math.max(1, 1.2 * sc);
+    g.fillStyle = text === 'BAD ORDER' || text === 'NO MOVE' ? '#b3261e' : /^(LEASED TO |FREE ROAM$|FOR LEASE$)/.test(text) ? '#0b6b73' : /MPH$/.test(text) ? '#8a5a00' : '#8a5a00'; g.strokeStyle = '#ffffff'; g.lineWidth = Math.max(1, 1.2 * sc);
     g.beginPath(); if (g.roundRect) g.roundRect(cx - w / 2, y - hh, w, hh, 3 * sc); else g.rect(cx - w / 2, y - hh, w, hh); g.fill(); g.stroke();
     g.fillStyle = '#ffffff'; g.fillText(text, cx, y - hh / 2 + 0.5); g.restore();
   }
@@ -4219,21 +4935,41 @@ window.NII_SHARED = (() => {
     const btn = (a, label) => '<button type="button" data-mt="' + a + '" data-id="' + id + '" data-town="' + tw + '">' + label + '</button>';
     const lines = [], btns = [];
     if (loco) { if (v.inspDue != null) { const d = (v.inspDue - now) / 86400; lines.push(d >= 0 ? 'Next inspection in <b>' + Math.ceil(d) + ' day' + (Math.ceil(d) === 1 ? '' : 's') + '</b>.' : '<b>Inspection overdue</b> by ' + Math.ceil(-d) + ' day' + (Math.ceil(-d) === 1 ? '' : 's') + '. Take it to ' + MAINT.REPAIR_TOWN_NAME + '.'); } }
-    if (v.badOrder) lines.unshift('<b style="color:#b3261e">BAD ORDER</b>: ' + shopEsc(v.badOrder.name) + (def ? ' (' + (def.size === 'small' ? 'small job' : 'big job') + ')' : '') + '. It cannot go out in a train; switch it at ' + MAINT.BAD_ORDER_MPH + ' mph or less.');
+    if (v.badOrder) {
+      const cap = mtRestrictMph(v);
+      let blurb = '<b style="color:#b3261e">BAD ORDER</b>: ' + shopEsc(v.badOrder.name) + (def ? ' (' + (mtIsLight(def) ? 'light job' : 'heavy job') + ')' : '') + (v.badOrder.resp === 'handling' ? ', our handling' : '') + '.';
+      if (mtImmobile(v)) blurb += ' It cannot move until the wheelset is changed, and it is blocking this spot.';
+      else if (v.badOrder.tempFixed && cap !== Infinity) blurb += ' ' + mtTempFixDoneCard(def) + '.';
+      else if (def && def.tempFixH && !v.badOrder.tempFixed) blurb += ' ' + mtTempFixLabel(def) + '.';
+      else blurb += ' It cannot go out in a train; switch it at ' + (cap !== Infinity ? cap : MAINT.BAD_ORDER_MPH) + ' mph or less.';
+      if (v.paintPatch) blurb += ' Repaint patch planned: ' + shopEsc(v.paintPatch.area) + ', ' + shopEsc(v.paintPatch.color) + ' (' + (v.paintPatch.shade === 'mismatch' ? 'a slightly different shade of ' : '') + shopEsc(v.paintPatch.road || 'NII') + ' paint). Art later.';
+      lines.unshift(blurb);
+    }
     if (j) {
       if (j.type === 'knock') lines.push(now < j.arriveAt ? 'Car Knockers on the way, there about ' + mtClock(j.arriveAt) + '. Do not move it.' : 'Car Knockers at work, done about ' + mtClock(j.readyAt) + '. Do not move it.');
+      else if (j.type === 'wheel') lines.push(now < j.arriveAt ? 'Wheel truck on the way, there about ' + mtClock(j.arriveAt) + '. The car cannot move and is blocking this spot.' : 'Wheel truck at work (jacks and a new wheelset), done about ' + mtClock(j.readyAt) + '. Do not move it.');
+      else if (j.type === 'temp') lines.push('Rough weld in progress, ready ' + mtClock(j.readyAt) + '. ' + ((def && def.restrictMph) || 10) + ' MPH until shop repair.');
       else lines.push((j.type === 'inspect' ? 'In for inspection' : 'In repair') + ', ready ' + mtClock(j.readyAt) + '.');
     } else if (h && !(h.visit && h.visit())) {
       const site = mtSiteOf(h, v);
       if (v.badOrder && def) {
-        if (def.size === 'small' && !v.badOrder.engine) btns.push(btn('knock', 'Call the Car Knockers ($' + (MAINT.KNOCKER_FEE + (def.parts || 0)) + ', ' + MAINT.KNOCKER_ARRIVE_H[0] + '–' + MAINT.KNOCKER_ARRIVE_H[1] + ' h + ' + def.knockH + ' h work)'));
-        if (site && mtSiteFits(site, loco)) { const hrs = mtHoldH(def); btns.push(btn('repair', 'Repair here at ' + shopEsc(site.name) + ' ($' + (def.parts || 0) + ', ' + (hrs >= 24 ? (hrs / 24) + ' day' + (hrs === 24 ? '' : 's') : hrs + ' h') + ')')); }
+        const q = mtEnsureQuote(v, def);
+        const a = MAINT.KNOCKER_ARRIVE_MIN, workM = Math.round(mtKnockH(def) * 60);
+        if (mtIsLight(def) && !v.badOrder.engine) btns.push(btn('knock', 'Call the Car Knockers ($' + MAINT.KNOCKER_FEE + ' call-out, our cost; ' + a[0] + '–' + a[1] + ' min + ' + workM + ' min work)'));
+        if (def.immobile && !v.badOrder.engine) { const W = MAINT.WHEELSET || {}; btns.push(btn('truck', 'Call the wheel truck ($' + (W.TRUCK_FEE || 0) + ' call-out, our cost; ' + (W.TOTAL_H || 4) + ' h on the spot)')); }
+        if (def.tempFixH && !v.badOrder.tempFixed && !v.badOrder.engine) btns.push(btn('temp', mtTempFixLabel(def)));
+        if (site && mtSiteAllows(site, def, loco) && !def.immobile) { const hrs = mtHoldH(def); btns.push(btn('repair', 'Repair here at ' + shopEsc(site.name) + ' ($' + ((q && q.parts) || def.parts || 0) + ' parts, ' + (hrs >= 24 ? (Math.round(hrs / 24 * 10) / 10) + ' day' + (hrs === 24 ? '' : 's') : (Math.round(hrs * 10) / 10) + ' h') + ')')); }
         else if (loco) lines.push('Engine work: take it to ' + MAINT.ENGINE.WHERE + '.');
-        else if (def.size === 'big') lines.push('Big job: take it to ' + mtFerryHint(town) + '.');
-        if (mtForeign(v) && !v.badOrder.engine) { const cost = def.size === 'small' ? MAINT.KNOCKER_FEE + (def.parts || 0) : def.parts || 0, hh = def.size === 'small' && !site ? (MAINT.KNOCKER_ARRIVE_H[1] + def.knockH) : mtHoldH(def); lines.push('Repair billing to ' + shopEsc(v.road || 'the owner') + ' when fixed: about $' + mtBill(v, cost, hh, def) + ' (covers our costs and the car hire while it is held).'); }
+        else if (!mtIsLight(def) && !def.immobile && !(def.tempFixH && !v.badOrder.tempFixed)) lines.push('Heavy job: take it to ' + mtFerryHint(town) + '.');
+        if (q && q.lines && q.lines.length) lines.push('Card: ' + shopEsc(mtItemize(q)) + ' = $' + q.total.toFixed(2) + '.');
+        if (mtForeign(v) && !v.badOrder.engine) {
+          if (mtWePay(v)) lines.push('Our handling (or our car): we pay, no bill to the owner. Car hire still runs.');
+          else lines.push('Repair billing to ' + shopEsc(v.road || 'the owner') + ' when fixed: $' + q.total.toFixed(2) + ' (' + shopEsc(mtItemize(q)) + '). The call-out is our expense and is not on the bill. Car hire is paused while it is held bad-ordered for these owner repairs.');
+        }
       }
       if (loco && site && site.engines === true && !(v.badOrder && v.badOrder.code !== 'inspection')) btns.push(btn('inspect', 'Inspect now ($' + MAINT.ENGINE.INSPECT_COST + ', ' + MAINT.ENGINE.INSPECT_H + ' h)'));
     }
+    try { const ll = leaseCardLine(v); if (ll) lines.unshift(ll); } catch (e) { } // mw59ef193
     if (!lines.length && !btns.length) return '';
     return '<div class="mt-card" style="border:2px solid ' + (v.badOrder ? '#b3261e' : '#c9b98a') + ';background:' + (v.badOrder ? '#fdecea' : '#fbf6e6') + ';border-radius:6px;padding:6px 8px;margin:6px 0;font-size:13px">' + lines.map(l => '<div>' + l + '</div>').join('') + (btns.length ? '<div class="btns" style="margin-top:6px">' + btns.join('') + '</div>' : '') + '</div>';
   }
@@ -4241,23 +4977,1112 @@ window.NII_SHARED = (() => {
   function mtAct(a, id, town) {
     const h = mtHost(town); if (!h) return { ok: false, why: 'no host' };
     const v = mtFind(h, id); if (!v) return { ok: false, why: 'car not found' };
-    const r = a === 'knock' ? mtCallKnockers(v, town) : a === 'repair' ? mtRepairHere(v, town) : a === 'inspect' ? mtRepairHere(v, town, { inspect: true }) : { ok: false, why: 'unknown' };
+    const r = a === 'knock' ? mtCallKnockers(v, town) : a === 'repair' ? mtRepairHere(v, town) : a === 'inspect' ? mtRepairHere(v, town, { inspect: true }) : a === 'truck' ? mtCallWheelTruck(v, town) : a === 'temp' ? mtTempFix(v, town) : { ok: false, why: 'unknown' };
     if (!r.ok && h.toast) h.toast('Cannot do that: ' + r.why + '.', 'bad');
     if (h.hideModal) { try { h.hideModal(); } catch (e) { } }
     return r;
   }
   if (typeof document !== 'undefined' && document.addEventListener) document.addEventListener('click', e => { const b = e.target && e.target.closest && e.target.closest('[data-mt]'); if (!b) return; e.preventDefault(); e.stopPropagation(); mtAct(b.getAttribute('data-mt'), b.getAttribute('data-id'), b.getAttribute('data-town')); }, true);
+
+  function mtFindCar(h, id) {
+    if (!id) return null;
+    if (typeof id === 'object') return id;
+    if (h) { const v = mtFind(h, id); if (v) return v; }
+    return null;
+  }
+  // Handling-line damage from a hard kick or rough coupling (impactClass 'hard' or 'damage'). Low, tunable odds.
+  function mtOnImpact(d) {
+    if (!d || (d.cls !== 'hard' && d.cls !== 'damage')) return null;
+    if (d.type === 'stop' && !d.bumper && !d.rough) return null;
+    const odds = d.cls === 'damage' ? MAINT.IMPACT.DAMAGE_ODDS : MAINT.IMPACT.HARD_ODDS;
+    const h = mtHost(d.town), rnd = d.rnd || Math.random;
+    const out = [];
+    const seen = new Set();
+    const ids = [].concat(d.cars || [], d.onto ? [d.onto] : []);
+    for (const id of ids) {
+      const v = mtFindCar(h, id);
+      if (!v || mtLoco(h, v) || v.badOrder || mtHeld(v)) continue;
+      const key = v.id != null ? String(v.id) : id;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      if (rnd() >= odds) continue;
+      const code = mtPick(MAINT.IMPACT.JOBS, rnd);
+      mtSetBad(h, v, code, 'handling', false, { resp: 'handling', rnd: rnd });
+      out.push(v);
+    }
+    if (out.length && h && h.save) { try { h.save(); } catch (e) { } }
+    return out;
+  }
+  function mtTrackDist(h, from, to, opts) {
+    if (opts && opts.dist && opts.dist[to] != null) return opts.dist[to];
+    if (h && h.trackDist) { try { const n = h.trackDist(from, to); if (n != null && isFinite(n)) return n; } catch (e) { } }
+    return 1000;
+  }
+  function mtTrackFree(h, track, opts) {
+    if (!track) return false;
+    if (opts && opts.unavailable && opts.unavailable.indexOf(track) >= 0) return false;
+    if (h && h.hasTrack && !h.hasTrack(track)) return false;
+    if (h && h.trackBusy) { try { if (h.trackBusy(track)) return false; } catch (e) { } }
+    return true;
+  }
+  function nearestRepairTrack(town, fromTrack, opts) {
+    opts = opts || {};
+    const h = mtHost(town);
+    const want = (opts.where && opts.where.length) ? opts.where.slice() : (opts.size === 'small' || opts.light ? ['rip', 'spot'] : ['rip', 'shop']);
+    const sites = mtSites(town).filter(s => s && s.engines !== true && s.cars !== false);
+    let best = null, bestD = Infinity;
+    for (const s of sites) {
+      const k = mtSiteKind(s);
+      if (want.indexOf(k) < 0 && !(k === 'rip' && want.indexOf('rip') >= 0) && !(k === 'shop' && want.indexOf('shop') >= 0)) continue;
+      if (!mtTrackFree(h, s.track, opts)) continue;
+      const d = mtTrackDist(h, fromTrack, s.track, opts);
+      if (d < bestD) { bestD = d; best = s.track; }
+    }
+    if (best) return { track: best, kind: 'repair', why: 'closest RIP or shop' };
+    const clear = (MAINT.CLEAR_TRACKS && MAINT.CLEAR_TRACKS[town]) || [];
+    for (const t of clear) {
+      if (t === fromTrack || mtIsMainTrack(town, t) || mtIsCustomerTrack(town, t)) continue;
+      if (!mtTrackFree(h, t, opts)) continue;
+      return { track: t, kind: 'clear', why: 'no RIP or shop available; siding or run-around clear of the main' };
+    }
+    return { track: null, kind: 'none', why: 'no RIP, shop, siding, or run-around is free' };
+  }
+  function mtYardInAt(v, opts, onDuty) {
+    if (opts && opts.yardInAt && v && opts.yardInAt[v.id] != null) return opts.yardInAt[v.id];
+    if (v && v.yardInAt != null) return v.yardInAt;
+    if (v && v.mtYardIn != null) return v.mtYardIn;
+    // Unknown: treat as already in the yard a long time, so inspection does not delay the job.
+    return (onDuty != null ? onDuty : 0) - 86400;
+  }
+  // Cassie hook: inspect outbound yard cars before a scheduled job's on-duty time.
+  // Never inspects cars at a customer. delayMin follows Stephen's walk-wait rule: last known arrival
+  // + n × INSPECT_MIN_PER_CAR, and the crew waits only the part of that walk that cannot finish before
+  // on-duty; every light-repair minute then adds in full (not folded into pre-duty slack). Unknown
+  // arrivals are already in the yard (mtYardInAt). The crew waits for small (light) repairs and sets
+  // out heavier ones to the closest RIP or shop (or a siding / run-around clear of the main).
+  function outboundCheck(town, cars, onDutyTime, opts) {
+    opts = opts || {};
+    const h = mtHost(town), rnd = opts.rnd || Math.random, now = onDutyTime;
+    const per = MAINT.INSPECT_MIN_PER_CAR;
+    const skipped = [], inspected = [], work = [];
+    const list = (cars || []).map(c => (c && c.v) ? c.v : c).filter(Boolean);
+    for (const v of list) {
+      const track = (v.track != null ? v.track : null) || (opts.track && opts.track[v.id]) || mtCarTrack(h, v);
+      if (mtAtCustomer(town, v, track) || (opts.atCustomer && opts.atCustomer(v))) {
+        skipped.push({ car: v, why: 'at customer' });
+        continue;
+      }
+      inspected.push(v);
+      work.push({ v, yardIn: mtYardInAt(v, opts, onDutyTime), inspectMin: per });
+    }
+    work.sort((a, b) => a.yardIn - b.yardIn);
+    // Walk cars in arrival order, 3 minutes each, never starting a car before it is in the yard
+    // and never before the previous walk finished.
+    let t = work.length ? work[0].yardIn : onDutyTime;
+    const found = [];
+    for (const w of work) {
+      t = Math.max(t, w.yardIn) + w.inspectMin * 60;
+      w.inspectedAt = t;
+      if (!w.v.badOrder && !mtLoco(h, w.v) && !opts.noFind) {
+        if (mtInspectHose(h, w.v, 'outbound', { rnd: rnd, src: 'outbound', year: opts.year, month: opts.month })) found.push(w.v);
+        else if (rnd() < MAINT.OUTBOUND_ODDS * mtWear(w.v)) {
+          const code = mtPick(MAINT.JOBS, rnd);
+          mtSetBad(h, w.v, code, 'outbound', false, { rnd: rnd });
+          found.push(w.v);
+        }
+      }
+    }
+    const smallRepairs = [], setOuts = [];
+    let immobile = [];
+    for (const w of work) {
+      const v = w.v, def = mtDef(v);
+      if (!v.badOrder || !def || v.badOrder.engine) continue;
+      const who = mtWhoName(def, 'outbound', { reason: v.badOrder.reason });
+      if (def.immobile || mtImmobile(v) || who === 'wheel_truck') {
+        const blk = mtBlocksTrack(v) || { track: mtCarTrack(h, v) || v.track, why: 'cannot move until the wheelset is changed' };
+        (immobile || (immobile = [])).push({ car: v, track: blk.track, until: blk.until, why: blk.why, code: v.badOrder.code, name: v.badOrder.name });
+      } else if (def.tempFixH && !v.badOrder.tempFixed) {
+        smallRepairs.push({ car: v, minutes: Math.round(def.tempFixH * 60), code: v.badOrder.code, name: v.badOrder.name, who: 'knockers', stage: 'temp' });
+        const dest = nearestRepairTrack(town, mtCarTrack(h, v) || v.track, { where: mtWhere(def).filter(x => x !== 'spot'), unavailable: opts.unavailable, dist: opts.dist });
+        setOuts.push({ car: v, to: dest.track, kind: dest.kind, why: dest.why, code: v.badOrder.code, name: v.badOrder.name, after: 'temp' });
+      } else if (who === 'crew' || who === 'knockers' || (!who && mtIsLight(def))) {
+        const minutes = Math.round((who === 'crew' ? (def.laborH || mtKnockH(def)) : mtKnockH(def)) * 60);
+        smallRepairs.push({ car: v, minutes, code: v.badOrder.code, name: v.badOrder.name, who: who || 'knockers' });
+      } else {
+        const dest = nearestRepairTrack(town, mtCarTrack(h, v) || w.v.track, { where: mtWhere(def).filter(x => x !== 'spot'), unavailable: opts.unavailable, dist: opts.dist });
+        setOuts.push({ car: v, to: dest.track, kind: dest.kind, why: dest.why, code: v.badOrder.code, name: v.badOrder.name });
+      }
+    }
+    // After the walk, knockers do the light repairs (and any temporary draft-gear fix) in sequence. Heavier cars are set out. Immobile cars stay put and block the spot.
+    // Stephen (Dec 5): walk wait is last known arrival + n × per-car, not a pipelined inspectEndAt.
+    // The crew waits only the part that cannot finish before on-duty. Repair minutes always add in full.
+    const lastIn = work.length ? work.reduce(function (a, w) { return Math.max(a, w.yardIn); }, work[0].yardIn) : onDutyTime;
+    const inspectEndAt = work.length ? lastIn + inspected.length * per * 60 : t;
+    const walkLateMin = Math.max(0, Math.ceil((inspectEndAt - onDutyTime) / 60 - 1e-9));
+    const repairMin = smallRepairs.reduce(function (a, s) { return a + (s.minutes || 0); }, 0);
+    const delayMin = walkLateMin + repairMin;
+    const readyAt = (onDutyTime != null ? onDutyTime : inspectEndAt) + delayMin * 60;
+    return { delayMin, walkLateMin, inspectMin: inspected.length * per, inspected, skipped, smallRepairs, setOuts, found, immobile: immobile || [], inspectEndAt: inspectEndAt, readyAt: readyAt };
+  }
+
   const MAINT_API = {
-    version: 'mw59ef181', CONFIG: MAINT,
-    register: (town, host) => { MT_HOSTS[town] = Object.assign({ town }, host); return MT_HOSTS[town]; },
+    version: 'mw59ef192', CONFIG: MAINT,
+    register: (town, host) => { MT_HOSTS[town] = Object.assign({ town }, host); try { leaseInstallUi(); } catch (e) { } try { popInstallUi(); } catch (e) { } try { slInstallUi(); } catch (e) { } return MT_HOSTS[town]; },
     registerSite: (town, site) => { const l = MT_SITES[town] || (MT_SITES[town] = []); const i = l.findIndex(s => s.id === site.id); if (i >= 0) l[i] = site; else l.push(site); return site; },
     sites: mtSites, host: mtHost, tick: mtTick, isBad: mtIsBad, isHeld: mtHeld, job: mtJob, cond: mtCond, wear: mtWear, clearTestEngineHolds: mtClearTestEngineHolds,
     setBad: (v, code, town, src) => mtSetBad(mtHost(town), v, code, src || 'service', !!MAINT.ENGINE.DEFECTS[code] || code === 'inspection'),
     callKnockers: mtCallKnockers, repairHere: mtRepairHere, finish: (v, town) => mtFinish(mtHost(town), v),
     capMph: mtCapMph, departBlock: mtDepartBlock, tagNote: mtTagNote, drawPill: mtDrawPill, cardHtml: mtCardHtml, act: mtAct,
-    bill: mtBill, netTable: mtNetTable, ledgerKey: mtKey
+    bill: mtBill, quote: mtQuote, itemize: mtItemize, netTable: mtNetTable, ledgerKey: mtKey,
+    hirePaused: mtHirePaused, wePay: mtWePay, respOf: mtRespOf, isLight: mtIsLight, where: mtWhere,
+    repairersOf: mtRepairersOf, whoFixes: mtWhoFixes, whoName: mtWhoName, crewFixes: mtCrewFixes,
+    onImpact: mtOnImpact, outboundCheck: outboundCheck, nearestRepairTrack: nearestRepairTrack,
+    atCustomer: mtAtCustomer,
+    ensureHoseDates: mtEnsureHoseDates, hoseAgeYears: mtHoseAgeYears, hoseCondemnAt: mtHoseCondemnAt,
+    inspectHose: mtInspectHose, stampNewHose: mtStampNewHose, gameYear: mtGameYear,
+    restrictMph: mtRestrictMph, isImmobile: mtImmobile, blocksTrack: mtBlocksTrack,
+    callWheelTruck: mtCallWheelTruck, tempFix: mtTempFix, tempFixLabel: mtTempFixLabel, tempFixDoneTag: mtTempFixDoneTag, tempFixDoneCard: mtTempFixDoneCard, repairNow: mtRepairNow,
+    ensurePatch: mtEnsurePatch, playerPaint: mtPlayerPaint
   };
 
+  // ---- mw59ef193 LEASING + OFF-LINE CAR HIRE (Stephen, Dec 6): lease NI&I cars to other railroads, free roam, and per diem on our cars that are off-line.
+  // One module for every town. Nothing here names a town: per-town facts are DATA (LEASE_ROADS.ix / .rt, TOWN_IX, openVias). Hooks: niiGoAway (shared nwPickup),
+  // the away list Mattoon's End Day already keeps (state.away), mtTick (a daily tick every town already calls), mtTagNote / mtCardHtml (tags + car card).
+  // Every dollar figure, odds and term below is a PLACEHOLDER for Stephen to tune (Ronny's rates are ESTIMATES, not tariffs; see ronny-1975-lease-rates.md).
+  const LEASE_ROADS = {"source":"ronny-1975-roads-routing.json","generated_from":"2026-12-05","note":"Ronny 1975 road chart. u=1: unverified row. ix = best interchange per NI&I town (IC=ICG at Mattoon, NW=N&W at Neoga, PC=PC at Effingham). Private car lines skipped. ESTIMATE/PLACEHOLDER data, not a tariff.","roads":[{"m":"ICG","all":["ICG","IC","GM&O"],"n":"Illinois Central Gulf","c":"I","t":"line-haul","co":"US","u":0,"ix":{"mattoon":"IC","neoga":"IC","effingham":"IC"},"rt":{"mattoon":"NII-ICG","neoga":"NII-ICG","effingham":"NII-ICG"}},{"m":"PC","all":["PC","PRR","NYC","NH"],"n":"Penn Central Transportation Co.","c":"I","t":"line-haul","co":"US","u":0,"ix":{"mattoon":"PC","neoga":"PC","effingham":"PC"},"rt":{"mattoon":"NII-PC","neoga":"NII-PC","effingham":"NII-PC"}},{"m":"N&W","all":["N&W","NW","NKP","WAB","VGN"],"n":"Norfolk & Western","c":"I","t":"line-haul","co":"US","u":0,"ix":{"mattoon":"NW","neoga":"NW","effingham":"NW"},"rt":{"mattoon":"NII-N&W","neoga":"NII-N&W","effingham":"NII-N&W"}},{"m":"ATSF","all":["ATSF","SF"],"n":"Atchison, Topeka & Santa Fe (Santa Fe)","c":"I","t":"line-haul","co":"US","u":0,"ix":{"mattoon":"IC","neoga":"IC","effingham":"IC"},"rt":{"mattoon":"NII-ICG-ATSF","neoga":"NII-ICG-ATSF","effingham":"NII-ICG-ATSF"}},{"m":"CNW","all":["CNW","C&NW","CGW","M&StL"],"n":"Chicago & North Western","c":"I","t":"line-haul","co":"US","u":0,"ix":{"mattoon":"IC","neoga":"IC","effingham":"IC"},"rt":{"mattoon":"NII-ICG-CNW","neoga":"NII-ICG-CNW","effingham":"NII-ICG-CNW"}},{"m":"MILW","all":["MILW"],"n":"Chicago, Milwaukee, St. Paul & Pacific (Milwaukee Road)","c":"I","t":"line-haul","co":"US","u":0,"ix":{"mattoon":"IC","neoga":"IC","effingham":"PC"},"rt":{"mattoon":"NII-ICG-MILW","neoga":"NII-ICG-MILW","effingham":"NII-PC-MILW"}},{"m":"RI","all":["RI","CRI&P"],"n":"Chicago, Rock Island & Pacific","c":"I","t":"line-haul","co":"US","u":0,"ix":{"mattoon":"IC","neoga":"IC","effingham":"IC"},"rt":{"mattoon":"NII-ICG-RI","neoga":"NII-ICG-RI","effingham":"NII-ICG-RI"}},{"m":"SOO","all":["SOO"],"n":"Soo Line","c":"I","t":"line-haul","co":"US","u":0,"ix":{"mattoon":"IC","neoga":"IC","effingham":"IC"},"rt":{"mattoon":"NII-ICG-SOO","neoga":"NII-ICG-SOO","effingham":"NII-ICG-SOO"}},{"m":"BN","all":["BN","CB&Q","GN","NP","SP&S"],"n":"Burlington Northern","c":"I","t":"line-haul","co":"US","u":0,"ix":{"mattoon":"IC","neoga":"IC","effingham":"PC"},"rt":{"mattoon":"NII-ICG-BN","neoga":"NII-ICG-BN","effingham":"NII-PC-BN"}},{"m":"UP","all":["UP"],"n":"Union Pacific","c":"I","t":"line-haul","co":"US","u":0,"ix":{"mattoon":"IC","neoga":"IC","effingham":"IC"},"rt":{"mattoon":"NII-ICG-UP","neoga":"NII-ICG-UP","effingham":"NII-ICG-UP"}},{"m":"MKT","all":["MKT"],"n":"Missouri-Kansas-Texas (Katy)","c":"I","t":"line-haul","co":"US","u":1,"ix":{"mattoon":"IC","neoga":"IC","effingham":"IC"},"rt":{"mattoon":"NII-ICG-MKT","neoga":"NII-ICG-MKT","effingham":"NII-ICG-MKT"}},{"m":"KCS","all":["KCS"],"n":"Kansas City Southern","c":"I","t":"line-haul","co":"US","u":1,"ix":{"mattoon":"IC","neoga":"IC","effingham":"IC"},"rt":{"mattoon":"NII-ICG-KCS","neoga":"NII-ICG-KCS","effingham":"NII-ICG-KCS"}},{"m":"L&A","all":["L&A"],"n":"Louisiana & Arkansas (KCS subsidiary)","c":"R","t":"subsidiary","co":"US","u":1,"ix":{"mattoon":"IC","neoga":"IC","effingham":"IC"},"rt":{"mattoon":"NII-ICG-L&A","neoga":"NII-ICG-L&A","effingham":"NII-ICG-L&A"}},{"m":"SLSF","all":["SLSF"],"n":"St. Louis-San Francisco (Frisco)","c":"I","t":"line-haul","co":"US","u":0,"ix":{"mattoon":"IC","neoga":"IC","effingham":"PC"},"rt":{"mattoon":"NII-ICG-SLSF","neoga":"NII-ICG-SLSF","effingham":"NII-PC-SLSF"}},{"m":"SSW","all":["SSW"],"n":"St. Louis Southwestern (Cotton Belt)","c":"I","t":"line-haul","co":"US","u":0,"ix":{"mattoon":"IC","neoga":"IC","effingham":"PC"},"rt":{"mattoon":"NII-ICG-SSW","neoga":"NII-ICG-SSW","effingham":"NII-PC-SSW"}},{"m":"MP","all":["MP","MI"],"n":"Missouri Pacific","c":"I","t":"line-haul","co":"US","u":0,"ix":{"mattoon":"IC","neoga":"IC","effingham":"PC"},"rt":{"mattoon":"NII-ICG-MP","neoga":"NII-ICG-MP","effingham":"NII-PC-MP"}},{"m":"C&EI","all":["C&EI"],"n":"Chicago & Eastern Illinois (MP subsidiary)","c":"I","t":"subsidiary","co":"US","u":0,"ix":{"mattoon":"IC","neoga":"IC","effingham":"PC"},"rt":{"mattoon":"NII-ICG-C&EI","neoga":"NII-ICG-C&EI","effingham":"NII-PC-C&EI"}},{"m":"T&P","all":["T&P"],"n":"Texas & Pacific (MP subsidiary)","c":"I","t":"subsidiary","co":"US","u":1,"ix":{"mattoon":"IC","neoga":"IC","effingham":"PC"},"rt":{"mattoon":"NII-ICG-T&P","neoga":"NII-ICG-T&P","effingham":"NII-PC-T&P"}},{"m":"SP","all":["SP","T&NO","SPMW"],"n":"Southern Pacific","c":"I","t":"line-haul","co":"US","u":0,"ix":{"mattoon":"IC","neoga":"IC","effingham":"PC"},"rt":{"mattoon":"NII-ICG-SP","neoga":"NII-ICG-SP","effingham":"NII-PC-SP"}},{"m":"D&RGW","all":["D&RGW","DRGW"],"n":"Denver & Rio Grande Western (Rio Grande)","c":"I","t":"line-haul","co":"US","u":1,"ix":{"mattoon":"IC","neoga":"IC","effingham":"PC"},"rt":{"mattoon":"NII-ICG-MP-D&RGW","neoga":"NII-ICG-MP-D&RGW","effingham":"NII-PC-MP-D&RGW"}},{"m":"WP","all":["WP"],"n":"Western Pacific","c":"I","t":"line-haul","co":"US","u":1,"ix":{"mattoon":"IC","neoga":"IC","effingham":"PC"},"rt":{"mattoon":"NII-ICG-UP-WP","neoga":"NII-ICG-UP-WP","effingham":"NII-PC-UP-WP"}},{"m":"FWD","all":["FWD"],"n":"Fort Worth & Denver (BN subsidiary)","c":"I","t":"subsidiary","co":"US","u":1,"ix":{"mattoon":"IC","neoga":"IC","effingham":"PC"},"rt":{"mattoon":"NII-ICG-BN-FWD","neoga":"NII-ICG-BN-FWD","effingham":"NII-PC-BN-FWD"}},{"m":"C&S","all":["C&S"],"n":"Colorado & Southern (BN subsidiary)","c":"I","t":"subsidiary","co":"US","u":1,"ix":{"mattoon":"IC","neoga":"IC","effingham":"PC"},"rt":{"mattoon":"NII-ICG-BN-C&S","neoga":"NII-ICG-BN-C&S","effingham":"NII-PC-BN-C&S"}},{"m":"B&O","all":["B&O"],"n":"Baltimore & Ohio (Chessie System)","c":"I","t":"line-haul","co":"US","u":0,"ix":{"mattoon":"IC","neoga":"IC","effingham":"PC"},"rt":{"mattoon":"NII-ICG-B&O","neoga":"NII-ICG-B&O","effingham":"NII-PC-B&O"}},{"m":"C&O","all":["C&O"],"n":"Chesapeake & Ohio (Chessie System)","c":"I","t":"line-haul","co":"US","u":0,"ix":{"mattoon":"IC","neoga":"IC","effingham":"PC"},"rt":{"mattoon":"NII-ICG-C&O","neoga":"NII-ICG-C&O","effingham":"NII-PC-C&O"}},{"m":"WM","all":["WM"],"n":"Western Maryland (Chessie System)","c":"I","t":"line-haul","co":"US","u":1,"ix":{"mattoon":"IC","neoga":"IC","effingham":"PC"},"rt":{"mattoon":"NII-ICG-B&O-WM","neoga":"NII-ICG-B&O-WM","effingham":"NII-PC-B&O-WM"}},{"m":"RDG","all":["RDG"],"n":"Reading Company","c":"I","t":"line-haul","co":"US","u":0,"ix":{"mattoon":"PC","neoga":"PC","effingham":"PC"},"rt":{"mattoon":"NII-PC-RDG","neoga":"NII-PC-RDG","effingham":"NII-PC-RDG"}},{"m":"CNJ","all":["CNJ"],"n":"Central Railroad of New Jersey","c":"I","t":"line-haul","co":"US","u":1,"ix":{"mattoon":"PC","neoga":"PC","effingham":"PC"},"rt":{"mattoon":"NII-PC-CNJ","neoga":"NII-PC-CNJ","effingham":"NII-PC-CNJ"}},{"m":"LV","all":["LV"],"n":"Lehigh Valley Railroad","c":"I","t":"line-haul","co":"US","u":1,"ix":{"mattoon":"PC","neoga":"PC","effingham":"PC"},"rt":{"mattoon":"NII-PC-LV","neoga":"NII-PC-LV","effingham":"NII-PC-LV"}},{"m":"EL","all":["EL"],"n":"Erie Lackawanna","c":"I","t":"line-haul","co":"US","u":1,"ix":{"mattoon":"IC","neoga":"IC","effingham":"PC"},"rt":{"mattoon":"NII-ICG-EL","neoga":"NII-ICG-EL","effingham":"NII-PC-EL"}},{"m":"D&H","all":["D&H"],"n":"Delaware & Hudson","c":"I","t":"line-haul","co":"US","u":1,"ix":{"mattoon":"PC","neoga":"PC","effingham":"PC"},"rt":{"mattoon":"NII-PC-D&H","neoga":"NII-PC-D&H","effingham":"NII-PC-D&H"}},{"m":"B&M","all":["B&M"],"n":"Boston & Maine","c":"I","t":"line-haul","co":"US","u":0,"ix":{"mattoon":"PC","neoga":"PC","effingham":"PC"},"rt":{"mattoon":"NII-PC-B&M","neoga":"NII-PC-B&M","effingham":"NII-PC-B&M"}},{"m":"MEC","all":["MEC"],"n":"Maine Central","c":"I","t":"line-haul","co":"US","u":1,"ix":{"mattoon":"PC","neoga":"PC","effingham":"PC"},"rt":{"mattoon":"NII-PC-B&M-MEC","neoga":"NII-PC-B&M-MEC","effingham":"NII-PC-B&M-MEC"}},{"m":"BAR","all":["BAR"],"n":"Bangor & Aroostook","c":"I","t":"line-haul","co":"US","u":1,"ix":{"mattoon":"PC","neoga":"PC","effingham":"PC"},"rt":{"mattoon":"NII-PC-B&M-MEC-BAR","neoga":"NII-PC-B&M-MEC-BAR","effingham":"NII-PC-B&M-MEC-BAR"}},{"m":"CV","all":["CV"],"n":"Central Vermont Railway (CN subsidiary)","c":"R","t":"subsidiary","co":"US","u":1,"ix":{"mattoon":"PC","neoga":"PC","effingham":"PC"},"rt":{"mattoon":"NII-PC-CV","neoga":"NII-PC-CV","effingham":"NII-PC-CV"}},{"m":"LI","all":["LI"],"n":"Long Island Rail Road","c":"I","t":"passenger/freight","co":"US","u":1,"ix":{"mattoon":"PC","neoga":"PC","effingham":"PC"},"rt":{"mattoon":"NII-PC-LI","neoga":"NII-PC-LI","effingham":"NII-PC-LI"}},{"m":"P&LE","all":["P&LE"],"n":"Pittsburgh & Lake Erie (PC subsidiary)","c":"I","t":"subsidiary","co":"US","u":0,"ix":{"mattoon":"PC","neoga":"PC","effingham":"PC"},"rt":{"mattoon":"NII-PC-P&LE","neoga":"NII-PC-P&LE","effingham":"NII-PC-P&LE"}},{"m":"MGA","all":["MGA"],"n":"Monongahela Railway","c":"I","t":"line-haul","co":"US","u":1,"ix":{"mattoon":"PC","neoga":"PC","effingham":"PC"},"rt":{"mattoon":"NII-PC-MGA","neoga":"NII-PC-MGA","effingham":"NII-PC-MGA"}},{"m":"P&WV","all":["P&WV"],"n":"Pittsburgh & West Virginia (N&W lease)","c":"R","t":"leased","co":"US","u":1,"ix":{"mattoon":"NW","neoga":"NW","effingham":"NW"},"rt":{"mattoon":"NII-N&W-P&WV","neoga":"NII-N&W-P&WV","effingham":"NII-N&W-P&WV"}},{"m":"W&LE","all":["W&LE"],"n":"Wheeling & Lake Erie (N&W lease)","c":"R","t":"leased","co":"US","u":1,"ix":{"mattoon":"NW","neoga":"NW","effingham":"NW"},"rt":{"mattoon":"NII-N&W-W&LE","neoga":"NII-N&W-W&LE","effingham":"NII-N&W-W&LE"}},{"m":"B&LE","all":["B&LE"],"n":"Bessemer & Lake Erie (US Steel)","c":"I","t":"line-haul","co":"US","u":1,"ix":{"mattoon":"PC","neoga":"PC","effingham":"PC"},"rt":{"mattoon":"NII-PC-B&LE","neoga":"NII-PC-B&LE","effingham":"NII-PC-B&LE"}},{"m":"DM&IR","all":["DM&IR"],"n":"Duluth, Missabe & Iron Range (US Steel)","c":"I","t":"line-haul","co":"US","u":1,"ix":{"mattoon":"IC","neoga":"IC","effingham":"PC"},"rt":{"mattoon":"NII-ICG-BN-DM&IR","neoga":"NII-ICG-BN-DM&IR","effingham":"NII-PC-BN-DM&IR"}},{"m":"DW&P","all":["DW&P"],"n":"Duluth, Winnipeg & Pacific (CN subsidiary)","c":"R","t":"subsidiary","co":"US","u":1,"ix":{"mattoon":"IC","neoga":"IC","effingham":"IC"},"rt":{"mattoon":"NII-ICG-BN-DW&P","neoga":"NII-ICG-BN-DW&P","effingham":"NII-ICG-BN-DW&P"}},{"m":"RF&P","all":["RF&P"],"n":"Richmond, Fredericksburg & Potomac","c":"I","t":"line-haul","co":"US","u":0,"ix":{"mattoon":"PC","neoga":"PC","effingham":"PC"},"rt":{"mattoon":"NII-PC-RF&P","neoga":"NII-PC-RF&P","effingham":"NII-PC-RF&P"}},{"m":"SOU","all":["SOU","CNO&TP","AGS","CG","GS&F","NS"],"n":"Southern Railway","c":"I","t":"line-haul","co":"US","u":0,"ix":{"mattoon":"IC","neoga":"IC","effingham":"PC"},"rt":{"mattoon":"NII-ICG-SOU","neoga":"NII-ICG-SOU","effingham":"NII-PC-SOU"}},{"m":"CNO&TP","all":["CNO&TP"],"n":"Cincinnati, New Orleans & Texas Pacific (Southern subsidiary)","c":"I","t":"subsidiary","co":"US","u":0,"ix":{"mattoon":"IC","neoga":"IC","effingham":"PC"},"rt":{"mattoon":"NII-ICG-SOU-CNO&TP","neoga":"NII-ICG-SOU-CNO&TP","effingham":"NII-PC-SOU-CNO&TP"}},{"m":"AGS","all":["AGS"],"n":"Alabama Great Southern (Southern subsidiary)","c":"I","t":"subsidiary","co":"US","u":0,"ix":{"mattoon":"IC","neoga":"IC","effingham":"PC"},"rt":{"mattoon":"NII-ICG-SOU-AGS","neoga":"NII-ICG-SOU-AGS","effingham":"NII-PC-SOU-AGS"}},{"m":"CG","all":["CG","CofG"],"n":"Central of Georgia (Southern subsidiary)","c":"I","t":"subsidiary","co":"US","u":1,"ix":{"mattoon":"IC","neoga":"IC","effingham":"PC"},"rt":{"mattoon":"NII-ICG-SOU-CG","neoga":"NII-ICG-SOU-CG","effingham":"NII-PC-SOU-CG"}},{"m":"NS","all":["NS"],"n":"Norfolk Southern Railway (original; Southern subsidiary)","c":"I","t":"subsidiary","co":"US","u":1,"ix":{"mattoon":"IC","neoga":"IC","effingham":"PC"},"rt":{"mattoon":"NII-ICG-SOU-NS","neoga":"NII-ICG-SOU-NS","effingham":"NII-PC-SOU-NS"}},{"m":"SCL","all":["SCL","ACL","SAL"],"n":"Seaboard Coast Line (Family Lines)","c":"I","t":"line-haul","co":"US","u":1,"ix":{"mattoon":"IC","neoga":"IC","effingham":"IC"},"rt":{"mattoon":"NII-ICG-SCL","neoga":"NII-ICG-SCL","effingham":"NII-ICG-SCL"}},{"m":"FEC","all":["FEC"],"n":"Florida East Coast","c":"I","t":"line-haul","co":"US","u":1,"ix":{"mattoon":"IC","neoga":"IC","effingham":"IC"},"rt":{"mattoon":"NII-ICG-SCL-FEC","neoga":"NII-ICG-SCL-FEC","effingham":"NII-ICG-SCL-FEC"}},{"m":"CRR","all":["CRR","CRD"],"n":"Clinchfield Railroad (Family Lines)","c":"I","t":"line-haul","co":"US","u":1,"ix":{"mattoon":"IC","neoga":"IC","effingham":"IC"},"rt":{"mattoon":"NII-ICG-SCL-CRR","neoga":"NII-ICG-SCL-CRR","effingham":"NII-ICG-SCL-CRR"}},{"m":"L&N","all":["L&N","MON","NC&StL"],"n":"Louisville & Nashville","c":"I","t":"line-haul","co":"US","u":0,"ix":{"mattoon":"IC","neoga":"IC","effingham":"IC"},"rt":{"mattoon":"NII-ICG-L&N","neoga":"NII-ICG-L&N","effingham":"NII-ICG-L&N"}},{"m":"GA","all":["GA"],"n":"Georgia Railroad (Family Lines)","c":"I","t":"line-haul","co":"US","u":1,"ix":{"mattoon":"IC","neoga":"IC","effingham":"IC"},"rt":{"mattoon":"NII-ICG-SCL-GA","neoga":"NII-ICG-SCL-GA","effingham":"NII-ICG-SCL-GA"}},{"m":"WRA","all":["WRA","A&WP"],"n":"Western Railway of Alabama / Atlanta & West Point (Family Lines)","c":"I","t":"line-haul","co":"US","u":1,"ix":{"mattoon":"IC","neoga":"IC","effingham":"IC"},"rt":{"mattoon":"NII-ICG-SCL-WRA","neoga":"NII-ICG-SCL-WRA","effingham":"NII-ICG-SCL-WRA"}},{"m":"ITC","all":["ITC"],"n":"Illinois Terminal Railroad","c":"I","t":"line-haul","co":"US","u":1,"ix":{"mattoon":"IC","neoga":"IC","effingham":"IC"},"rt":{"mattoon":"NII-ICG-ITC","neoga":"NII-ICG-ITC","effingham":"NII-ICG-ITC"}},{"m":"EJ&E","all":["EJ&E"],"n":"Elgin, Joliet & Eastern (US Steel)","c":"I","t":"line-haul","co":"US","u":0,"ix":{"mattoon":"IC","neoga":"IC","effingham":"PC"},"rt":{"mattoon":"NII-ICG-EJ&E","neoga":"NII-ICG-EJ&E","effingham":"NII-PC-EJ&E"}},{"m":"TP&W","all":["TP&W"],"n":"Toledo, Peoria & Western","c":"I","t":"line-haul","co":"US","u":0,"ix":{"mattoon":"IC","neoga":"IC","effingham":"PC"},"rt":{"mattoon":"NII-ICG-TP&W","neoga":"NII-ICG-TP&W","effingham":"NII-PC-TP&W"}},{"m":"GTW","all":["GTW"],"n":"Grand Trunk Western (CN subsidiary)","c":"I","t":"subsidiary","co":"US","u":0,"ix":{"mattoon":"IC","neoga":"IC","effingham":"PC"},"rt":{"mattoon":"NII-ICG-GTW","neoga":"NII-ICG-GTW","effingham":"NII-PC-GTW"}},{"m":"DT&I","all":["DT&I"],"n":"Detroit, Toledo & Ironton (PC-affiliated)","c":"I","t":"line-haul","co":"US","u":1,"ix":{"mattoon":"PC","neoga":"IC","effingham":"PC"},"rt":{"mattoon":"NII-PC-DT&I (Mattoon) / NII-ICG-DT&I (Neoga)","neoga":"NII-PC-DT&I (Mattoon) / NII-ICG-DT&I (Neoga)","effingham":"NII-PC-DT&I"}},{"m":"DTSL","all":["DTSL","D&TSL"],"n":"Detroit & Toledo Shore Line","c":"I","t":"line-haul","co":"US","u":1,"ix":{"mattoon":"NW","neoga":"NW","effingham":"NW"},"rt":{"mattoon":"NII-N&W-DTSL","neoga":"NII-N&W-DTSL","effingham":"NII-N&W-DTSL"}},{"m":"AA","all":["AA"],"n":"Ann Arbor Railroad","c":"I","t":"line-haul","co":"US","u":1,"ix":{"mattoon":"PC","neoga":"PC","effingham":"PC"},"rt":{"mattoon":"NII-PC-AA","neoga":"NII-PC-AA","effingham":"NII-PC-AA"}},{"m":"BRC","all":["BRC"],"n":"Belt Railway of Chicago","c":"I","t":"terminal","co":"US","u":1,"ix":{"mattoon":"IC","neoga":"IC","effingham":"IC"},"rt":{"mattoon":"NII-ICG-BRC","neoga":"NII-ICG-BRC","effingham":"NII-ICG-BRC"}},{"m":"IHB","all":["IHB"],"n":"Indiana Harbor Belt","c":"I","t":"terminal","co":"US","u":1,"ix":{"mattoon":"PC","neoga":"PC","effingham":"PC"},"rt":{"mattoon":"NII-PC-IHB","neoga":"NII-PC-IHB","effingham":"NII-PC-IHB"}},{"m":"C&WI","all":["C&WI"],"n":"Chicago & Western Indiana","c":"I","t":"terminal","co":"US","u":1,"ix":{"mattoon":"IC","neoga":"IC","effingham":"IC"},"rt":{"mattoon":"NII-ICG-C&WI","neoga":"NII-ICG-C&WI","effingham":"NII-ICG-C&WI"}},{"m":"CRI","all":["CRI"],"n":"Chicago River & Indiana (PC subsidiary)","c":"I","t":"terminal","co":"US","u":1,"ix":{"mattoon":"PC","neoga":"PC","effingham":"PC"},"rt":{"mattoon":"NII-PC-CRI","neoga":"NII-PC-CRI","effingham":"NII-PC-CRI"}},{"m":"TRRA","all":["TRRA"],"n":"Terminal Railroad Association of St. Louis","c":"I","t":"terminal","co":"US","u":1,"ix":{"mattoon":"IC","neoga":"IC","effingham":"PC"},"rt":{"mattoon":"NII-ICG-TRRA","neoga":"NII-ICG-TRRA","effingham":"NII-PC-TRRA"}},{"m":"ALS","all":["ALS"],"n":"Alton & Southern","c":"I","t":"terminal","co":"US","u":1,"ix":{"mattoon":"IC","neoga":"IC","effingham":"PC"},"rt":{"mattoon":"NII-ICG-ALS","neoga":"NII-ICG-ALS","effingham":"NII-PC-ALS"}},{"m":"KCT","all":["KCT"],"n":"Kansas City Terminal Railway","c":"I","t":"terminal","co":"US","u":1,"ix":{"mattoon":"IC","neoga":"IC","effingham":"PC"},"rt":{"mattoon":"NII-ICG-KCT","neoga":"NII-ICG-KCT","effingham":"NII-PC-KCT"}},{"m":"HB&T","all":["HB&T"],"n":"Houston Belt & Terminal","c":"I","t":"terminal","co":"US","u":1,"ix":{"mattoon":"IC","neoga":"IC","effingham":"PC"},"rt":{"mattoon":"NII-ICG-HB&T","neoga":"NII-ICG-HB&T","effingham":"NII-PC-HB&T"}},{"m":"CSS","all":["CSS"],"n":"Chicago South Shore & South Bend","c":"R","t":"electric freight","co":"US","u":1,"ix":{"mattoon":"IC","neoga":"IC","effingham":"IC"},"rt":{"mattoon":"NII-ICG-CSS","neoga":"NII-ICG-CSS","effingham":"NII-ICG-CSS"}},{"m":"C&IM","all":["C&IM"],"n":"Chicago & Illinois Midland (Peabody)","c":"R","t":"coal short line","co":"US","u":0,"ix":{"mattoon":"IC","neoga":"IC","effingham":"IC"},"rt":{"mattoon":"NII-ICG-C&IM","neoga":"NII-ICG-C&IM","effingham":"NII-ICG-C&IM"}},{"m":"P&PU","all":["P&PU"],"n":"Peoria & Pekin Union","c":"S","t":"terminal","co":"US","u":0,"ix":{"mattoon":"IC","neoga":"IC","effingham":"IC"},"rt":{"mattoon":"NII-ICG-P&PU","neoga":"NII-ICG-P&PU","effingham":"NII-ICG-P&PU"}},{"m":"P&E","all":["P&E"],"n":"Peoria & Eastern (PC lease)","c":"S","t":"short line","co":"US","u":1,"ix":{"mattoon":"PC","neoga":"PC","effingham":"PC"},"rt":{"mattoon":"NII-PC-P&E","neoga":"NII-PC-P&E","effingham":"NII-PC-P&E"}},{"m":"L&M","all":["L&M"],"n":"Litchfield & Madison Railway (C&NW)","c":"S","t":"short line","co":"US","u":1,"ix":{"mattoon":"IC","neoga":"IC","effingham":"IC"},"rt":{"mattoon":"NII-ICG-CNW-L&M","neoga":"NII-ICG-CNW-L&M","effingham":"NII-ICG-CNW-L&M"}},{"m":"CHTT","all":["CHTT"],"n":"Chicago Heights Terminal Transfer","c":"S","t":"terminal","co":"US","u":1,"ix":{"mattoon":"IC","neoga":"IC","effingham":"PC"},"rt":{"mattoon":"NII-ICG-EJ&E-CHTT","neoga":"NII-ICG-EJ&E-CHTT","effingham":"NII-PC-EJ&E-CHTT"}},{"m":"CSL","all":["CSL"],"n":"Chicago Short Line Railway","c":"S","t":"terminal","co":"US","u":1,"ix":{"mattoon":"IC","neoga":"IC","effingham":"IC"},"rt":{"mattoon":"NII-ICG-BRC-CSL","neoga":"NII-ICG-BRC-CSL","effingham":"NII-ICG-BRC-CSL"}},{"m":"ESLJ","all":["ESLJ"],"n":"East St. Louis Junction Railroad","c":"S","t":"terminal","co":"US","u":1,"ix":{"mattoon":"IC","neoga":"IC","effingham":"PC"},"rt":{"mattoon":"NII-ICG-ESLJ","neoga":"NII-ICG-ESLJ","effingham":"NII-PC-ESLJ"}},{"m":"MRS","all":["MRS"],"n":"Manufacturers Railway (Anheuser-Busch)","c":"S","t":"terminal","co":"US","u":1,"ix":{"mattoon":"IC","neoga":"IC","effingham":"PC"},"rt":{"mattoon":"NII-ICG-TRRA-MRS","neoga":"NII-ICG-TRRA-MRS","effingham":"NII-PC-TRRA-MRS"}},{"m":"CIC","all":["CIC"],"n":"Cedar Rapids & Iowa City (Crandic)","c":"S","t":"interurban freight","co":"US","u":1,"ix":{"mattoon":"IC","neoga":"IC","effingham":"IC"},"rt":{"mattoon":"NII-ICG-RI-CIC","neoga":"NII-ICG-RI-CIC","effingham":"NII-ICG-RI-CIC"}},{"m":"GBW","all":["GBW"],"n":"Green Bay & Western","c":"R","t":"bridge","co":"US","u":0,"ix":{"mattoon":"IC","neoga":"IC","effingham":"IC"},"rt":{"mattoon":"NII-ICG-CNW-GBW","neoga":"NII-ICG-CNW-GBW","effingham":"NII-ICG-CNW-GBW"}},{"m":"INUN","all":["INUN"],"n":"Indianapolis Union Railway","c":"S","t":"terminal","co":"US","u":1,"ix":{"mattoon":"PC","neoga":"PC","effingham":"PC"},"rt":{"mattoon":"NII-PC-INUN","neoga":"NII-PC-INUN","effingham":"NII-PC-INUN"}},{"m":"K&IT","all":["K&IT"],"n":"Kentucky & Indiana Terminal","c":"S","t":"terminal","co":"US","u":1,"ix":{"mattoon":"IC","neoga":"IC","effingham":"IC"},"rt":{"mattoon":"NII-ICG-L&N-K&IT","neoga":"NII-ICG-L&N-K&IT","effingham":"NII-ICG-L&N-K&IT"}},{"m":"L&J","all":["L&J"],"n":"Louisville & Jeffersonville Bridge","c":"S","t":"bridge","co":"US","u":1,"ix":{"mattoon":"IC","neoga":"IC","effingham":"IC"},"rt":{"mattoon":"NII-ICG-L&N-L&J","neoga":"NII-ICG-L&N-L&J","effingham":"NII-ICG-L&N-L&J"}},{"m":"LNAC","all":["LNAC"],"n":"Louisville, New Albany & Corydon","c":"S","t":"short line","co":"US","u":1,"ix":{"mattoon":"IC","neoga":"IC","effingham":"PC"},"rt":{"mattoon":"NII-ICG-SOU-LNAC","neoga":"NII-ICG-SOU-LNAC","effingham":"NII-PC-SOU-LNAC"}},{"m":"DM","all":["DM"],"n":"Detroit & Mackinac Railway","c":"S","t":"short line","co":"US","u":1,"ix":{"mattoon":"IC","neoga":"IC","effingham":"PC"},"rt":{"mattoon":"NII-ICG-GTW-DM","neoga":"NII-ICG-GTW-DM","effingham":"NII-PC-GTW-DM"}},{"m":"LSI","all":["LSI"],"n":"Lake Superior & Ishpeming","c":"S","t":"ore road","co":"US","u":1,"ix":{"mattoon":"IC","neoga":"IC","effingham":"IC"},"rt":{"mattoon":"NII-ICG-SOO-LSI","neoga":"NII-ICG-SOO-LSI","effingham":"NII-ICG-SOO-LSI"}},{"m":"ELS","all":["ELS"],"n":"Escanaba & Lake Superior","c":"S","t":"short line","co":"US","u":1,"ix":{"mattoon":"IC","neoga":"IC","effingham":"IC"},"rt":{"mattoon":"NII-ICG-CNW-ELS","neoga":"NII-ICG-CNW-ELS","effingham":"NII-ICG-CNW-ELS"}},{"m":"MN&S","all":["MN&S"],"n":"Minneapolis, Northfield & Southern","c":"S","t":"short line","co":"US","u":1,"ix":{"mattoon":"IC","neoga":"IC","effingham":"IC"},"rt":{"mattoon":"NII-ICG-SOO-MN&S","neoga":"NII-ICG-SOO-MN&S","effingham":"NII-ICG-SOO-MN&S"}},{"m":"MTFR","all":["MTFR"],"n":"Minnesota Transfer Railway","c":"S","t":"terminal","co":"US","u":1,"ix":{"mattoon":"IC","neoga":"IC","effingham":"IC"},"rt":{"mattoon":"NII-ICG-SOO-MTFR","neoga":"NII-ICG-SOO-MTFR","effingham":"NII-ICG-SOO-MTFR"}},{"m":"YS","all":["YS"],"n":"Youngstown & Southern","c":"S","t":"short line","co":"US","u":1,"ix":{"mattoon":"PC","neoga":"PC","effingham":"PC"},"rt":{"mattoon":"NII-PC-YS","neoga":"NII-PC-YS","effingham":"NII-PC-YS"}},{"m":"A&B","all":["A&B"],"n":"Akron & Barberton Belt","c":"S","t":"terminal","co":"US","u":1,"ix":{"mattoon":"PC","neoga":"PC","effingham":"PC"},"rt":{"mattoon":"NII-PC-A&B","neoga":"NII-PC-A&B","effingham":"NII-PC-A&B"}},{"m":"LTR","all":["LTR"],"n":"Lake Terminal Railroad (US Steel)","c":"S","t":"terminal","co":"US","u":1,"ix":{"mattoon":"PC","neoga":"PC","effingham":"PC"},"rt":{"mattoon":"NII-PC-LTR","neoga":"NII-PC-LTR","effingham":"NII-PC-LTR"}},{"m":"TTRR","all":["TTRR"],"n":"Toledo Terminal Railroad","c":"S","t":"terminal","co":"US","u":1,"ix":{"mattoon":"PC","neoga":"PC","effingham":"PC"},"rt":{"mattoon":"NII-PC-TTRR","neoga":"NII-PC-TTRR","effingham":"NII-PC-TTRR"}},{"m":"URR","all":["URR"],"n":"Union Railroad (US Steel)","c":"S","t":"terminal","co":"US","u":1,"ix":{"mattoon":"PC","neoga":"PC","effingham":"PC"},"rt":{"mattoon":"NII-PC-URR","neoga":"NII-PC-URR","effingham":"NII-PC-URR"}},{"m":"ALQS","all":["ALQS"],"n":"Aliquippa & Southern","c":"S","t":"industrial","co":"US","u":1,"ix":{"mattoon":"PC","neoga":"PC","effingham":"PC"},"rt":{"mattoon":"NII-PC-ALQS","neoga":"NII-PC-ALQS","effingham":"NII-PC-ALQS"}},{"m":"PS","all":["PS"],"n":"Pittsburgh & Shawmut","c":"S","t":"coal","co":"US","u":1,"ix":{"mattoon":"PC","neoga":"PC","effingham":"PC"},"rt":{"mattoon":"NII-PC-PS","neoga":"NII-PC-PS","effingham":"NII-PC-PS"}},{"m":"BCK","all":["BCK"],"n":"Buffalo Creek Railroad","c":"S","t":"terminal","co":"US","u":1,"ix":{"mattoon":"PC","neoga":"PC","effingham":"PC"},"rt":{"mattoon":"NII-PC-BCK","neoga":"NII-PC-BCK","effingham":"NII-PC-BCK"}},{"m":"LHR","all":["LHR"],"n":"Lehigh & Hudson River","c":"S","t":"bridge","co":"US","u":1,"ix":{"mattoon":"PC","neoga":"PC","effingham":"PC"},"rt":{"mattoon":"NII-PC-LHR","neoga":"NII-PC-LHR","effingham":"NII-PC-LHR"}},{"m":"NYSW","all":["NYSW"],"n":"New York, Susquehanna & Western (Delaware Otsego)","c":"R","t":"short line","co":"US","u":1,"ix":{"mattoon":"PC","neoga":"PC","effingham":"PC"},"rt":{"mattoon":"NII-PC-NYSW","neoga":"NII-PC-NYSW","effingham":"NII-PC-NYSW"}},{"m":"A&A","all":["A&A"],"n":"Arcade & Attica","c":"S","t":"short line","co":"US","u":1,"ix":{"mattoon":"PC","neoga":"PC","effingham":"PC"},"rt":{"mattoon":"NII-PC-A&A","neoga":"NII-PC-A&A","effingham":"NII-PC-A&A"}},{"m":"BH","all":["BH"],"n":"Bath & Hammondsport","c":"S","t":"short line","co":"US","u":1,"ix":{"mattoon":"PC","neoga":"PC","effingham":"PC"},"rt":{"mattoon":"NII-PC-BH","neoga":"NII-PC-BH","effingham":"NII-PC-BH"}},{"m":"SRC","all":["SRC"],"n":"Strasburg Rail Road","c":"S","t":"short line","co":"US","u":1,"ix":{"mattoon":"PC","neoga":"PC","effingham":"PC"},"rt":{"mattoon":"NII-PC-SRC","neoga":"NII-PC-SRC","effingham":"NII-PC-SRC"}},{"m":"MER","all":["MER"],"n":"Morristown & Erie","c":"S","t":"short line","co":"US","u":1,"ix":{"mattoon":"IC","neoga":"IC","effingham":"PC"},"rt":{"mattoon":"NII-ICG-EL-MER","neoga":"NII-ICG-EL-MER","effingham":"NII-PC-EL-MER"}},{"m":"MPA","all":["MPA"],"n":"Maryland & Pennsylvania","c":"S","t":"short line","co":"US","u":1,"ix":{"mattoon":"PC","neoga":"PC","effingham":"PC"},"rt":{"mattoon":"NII-PC-MPA","neoga":"NII-PC-MPA","effingham":"NII-PC-MPA"}},{"m":"NPBL","all":["NPBL"],"n":"Norfolk & Portsmouth Belt Line","c":"S","t":"terminal","co":"US","u":1,"ix":{"mattoon":"NW","neoga":"NW","effingham":"NW"},"rt":{"mattoon":"NII-N&W-NPBL","neoga":"NII-N&W-NPBL","effingham":"NII-N&W-NPBL"}},{"m":"A&D","all":["A&D"],"n":"Atlantic & Danville (Southern lease)","c":"S","t":"leased","co":"US","u":1,"ix":{"mattoon":"IC","neoga":"IC","effingham":"PC"},"rt":{"mattoon":"NII-ICG-SOU-A&D","neoga":"NII-ICG-SOU-A&D","effingham":"NII-PC-SOU-A&D"}},{"m":"CLIF","all":["CLIF"],"n":"Cliffside Railroad","c":"S","t":"industrial","co":"US","u":1,"ix":{"mattoon":"IC","neoga":"IC","effingham":"PC"},"rt":{"mattoon":"NII-ICG-SOU-CLIF","neoga":"NII-ICG-SOU-CLIF","effingham":"NII-PC-SOU-CLIF"}},{"m":"YRR","all":["YRR"],"n":"Yadkin Railroad","c":"S","t":"short line","co":"US","u":1,"ix":{"mattoon":"IC","neoga":"IC","effingham":"PC"},"rt":{"mattoon":"NII-ICG-SOU-YRR","neoga":"NII-ICG-SOU-YRR","effingham":"NII-PC-SOU-YRR"}},{"m":"ASAB","all":["ASAB"],"n":"Atlanta & St. Andrews Bay","c":"S","t":"short line","co":"US","u":1,"ix":{"mattoon":"IC","neoga":"IC","effingham":"IC"},"rt":{"mattoon":"NII-ICG-SCL-ASAB","neoga":"NII-ICG-SCL-ASAB","effingham":"NII-ICG-SCL-ASAB"}},{"m":"LOPG","all":["LOPG"],"n":"Live Oak, Perry & Gulf","c":"S","t":"short line","co":"US","u":1,"ix":{"mattoon":"IC","neoga":"IC","effingham":"IC"},"rt":{"mattoon":"NII-ICG-SCL-LOPG","neoga":"NII-ICG-SCL-LOPG","effingham":"NII-ICG-SCL-LOPG"}},{"m":"BS","all":["BS"],"n":"Birmingham Southern Railroad (US Steel)","c":"S","t":"industrial","co":"US","u":1,"ix":{"mattoon":"IC","neoga":"IC","effingham":"PC"},"rt":{"mattoon":"NII-ICG-SOU-BS","neoga":"NII-ICG-SOU-BS","effingham":"NII-PC-SOU-BS"}},{"m":"CAGY","all":["CAGY"],"n":"Columbus & Greenville (new independent road)","c":"S","t":"short line","co":"US","u":1,"ix":{"mattoon":"IC","neoga":"IC","effingham":"IC"},"rt":{"mattoon":"NII-ICG-CAGY","neoga":"NII-ICG-CAGY","effingham":"NII-ICG-CAGY"}},{"m":"MSE","all":["MSE"],"n":"Mississippi Export Railroad","c":"S","t":"port","co":"US","u":1,"ix":{"mattoon":"IC","neoga":"IC","effingham":"IC"},"rt":{"mattoon":"NII-ICG-MSE","neoga":"NII-ICG-MSE","effingham":"NII-ICG-MSE"}},{"m":"TM","all":["TM"],"n":"Texas Mexican Railway","c":"R","t":"bridge to Mexico","co":"US","u":1,"ix":{"mattoon":"IC","neoga":"IC","effingham":"PC"},"rt":{"mattoon":"NII-ICG-MP-TM","neoga":"NII-ICG-MP-TM","effingham":"NII-PC-MP-TM"}},{"m":"BRI","all":["BRI"],"n":"Burlington-Rock Island","c":"R","t":"short line","co":"US","u":1,"ix":{"mattoon":"IC","neoga":"IC","effingham":"PC"},"rt":{"mattoon":"NII-ICG-BN-BRI","neoga":"NII-ICG-BN-BRI","effingham":"NII-PC-BN-BRI"}},{"m":"TCT","all":["TCT"],"n":"Texas City Terminal Railway","c":"S","t":"terminal","co":"US","u":1,"ix":{"mattoon":"IC","neoga":"IC","effingham":"PC"},"rt":{"mattoon":"NII-ICG-MP-TCT","neoga":"NII-ICG-MP-TCT","effingham":"NII-PC-MP-TCT"}},{"m":"PTRA","all":["PTRA"],"n":"Port Terminal Railroad Association","c":"S","t":"terminal","co":"US","u":1,"ix":{"mattoon":"IC","neoga":"IC","effingham":"PC"},"rt":{"mattoon":"NII-ICG-MP-PTRA","neoga":"NII-ICG-MP-PTRA","effingham":"NII-PC-MP-PTRA"}},{"m":"RSP","all":["RSP"],"n":"Roscoe, Snyder & Pacific","c":"S","t":"short line","co":"US","u":1,"ix":{"mattoon":"IC","neoga":"IC","effingham":"IC"},"rt":{"mattoon":"NII-ICG-ATSF-RSP","neoga":"NII-ICG-ATSF-RSP","effingham":"NII-ICG-ATSF-RSP"}},{"m":"QAP","all":["QAP"],"n":"Quanah, Acme & Pacific","c":"S","t":"short line","co":"US","u":1,"ix":{"mattoon":"IC","neoga":"IC","effingham":"IC"},"rt":{"mattoon":"NII-ICG-ATSF-QAP","neoga":"NII-ICG-ATSF-QAP","effingham":"NII-ICG-ATSF-QAP"}},{"m":"WFS","all":["WFS"],"n":"Wichita Falls & Southern","c":"S","t":"short line","co":"US","u":1,"ix":{"mattoon":"IC","neoga":"IC","effingham":"IC"},"rt":{"mattoon":"NII-ICG-MKT-WFS","neoga":"NII-ICG-MKT-WFS","effingham":"NII-ICG-MKT-WFS"}},{"m":"AS","all":["AS"],"n":"Abilene & Southern","c":"S","t":"short line","co":"US","u":1,"ix":{"mattoon":"IC","neoga":"IC","effingham":"IC"},"rt":{"mattoon":"NII-ICG-MKT-AS","neoga":"NII-ICG-MKT-AS","effingham":"NII-ICG-MKT-AS"}},{"m":"CSP","all":["CSP"],"n":"Camas Prairie Railroad","c":"R","t":"short line","co":"US","u":1,"ix":{"mattoon":"IC","neoga":"IC","effingham":"IC"},"rt":{"mattoon":"NII-ICG-UP-CSP","neoga":"NII-ICG-UP-CSP","effingham":"NII-ICG-UP-CSP"}},{"m":"LPN","all":["LPN"],"n":"Longview, Portland & Northern","c":"S","t":"industrial","co":"US","u":1,"ix":{"mattoon":"IC","neoga":"IC","effingham":"PC"},"rt":{"mattoon":"NII-ICG-BN-LPN","neoga":"NII-ICG-BN-LPN","effingham":"NII-PC-BN-LPN"}},{"m":"MH","all":["MH"],"n":"Mount Hood Railroad","c":"S","t":"short line","co":"US","u":1,"ix":{"mattoon":"IC","neoga":"IC","effingham":"IC"},"rt":{"mattoon":"NII-ICG-UP-MH","neoga":"NII-ICG-UP-MH","effingham":"NII-ICG-UP-MH"}},{"m":"OCE","all":["OCE"],"n":"Oregon, California & Eastern","c":"S","t":"short line","co":"US","u":1,"ix":{"mattoon":"IC","neoga":"IC","effingham":"PC"},"rt":{"mattoon":"NII-ICG-SP-OCE","neoga":"NII-ICG-SP-OCE","effingham":"NII-PC-SP-OCE"}},{"m":"PTC","all":["PTC"],"n":"Portland Traction","c":"S","t":"short line","co":"US","u":1,"ix":{"mattoon":"IC","neoga":"IC","effingham":"IC"},"rt":{"mattoon":"NII-ICG-UP-PTC","neoga":"NII-ICG-UP-PTC","effingham":"NII-ICG-UP-PTC"}},{"m":"PIN","all":["PIN"],"n":"Pacific & Idaho Northern","c":"S","t":"short line","co":"US","u":1,"ix":{"mattoon":"IC","neoga":"IC","effingham":"IC"},"rt":{"mattoon":"NII-ICG-UP-PIN","neoga":"NII-ICG-UP-PIN","effingham":"NII-ICG-UP-PIN"}},{"m":"BAP","all":["BAP"],"n":"Butte, Anaconda & Pacific","c":"S","t":"industrial","co":"US","u":1,"ix":{"mattoon":"IC","neoga":"IC","effingham":"PC"},"rt":{"mattoon":"NII-ICG-BN-BAP","neoga":"NII-ICG-BN-BAP","effingham":"NII-PC-BN-BAP"}},{"m":"URC","all":["URC"],"n":"Utah Railway","c":"R","t":"coal","co":"US","u":1,"ix":{"mattoon":"IC","neoga":"IC","effingham":"PC"},"rt":{"mattoon":"NII-ICG-D&RGW-URC","neoga":"NII-ICG-D&RGW-URC","effingham":"NII-PC-D&RGW-URC"}},{"m":"NN","all":["NN"],"n":"Nevada Northern","c":"S","t":"short line","co":"US","u":1,"ix":{"mattoon":"IC","neoga":"IC","effingham":"PC"},"rt":{"mattoon":"NII-ICG-SP-NN","neoga":"NII-ICG-SP-NN","effingham":"NII-PC-SP-NN"}},{"m":"MAA","all":["MAA"],"n":"Magma Arizona Railroad","c":"S","t":"industrial","co":"US","u":1,"ix":{"mattoon":"IC","neoga":"IC","effingham":"PC"},"rt":{"mattoon":"NII-ICG-SP-MAA","neoga":"NII-ICG-SP-MAA","effingham":"NII-PC-SP-MAA"}},{"m":"ARY","all":["ARY"],"n":"Apache Railway","c":"S","t":"short line","co":"US","u":1,"ix":{"mattoon":"IC","neoga":"IC","effingham":"IC"},"rt":{"mattoon":"NII-ICG-ATSF-ARY","neoga":"NII-ICG-ATSF-ARY","effingham":"NII-ICG-ATSF-ARY"}},{"m":"SDAE","all":["SDAE"],"n":"San Diego & Arizona Eastern (SP subsidiary)","c":"S","t":"subsidiary","co":"US","u":1,"ix":{"mattoon":"IC","neoga":"IC","effingham":"PC"},"rt":{"mattoon":"NII-ICG-SP-SDAE","neoga":"NII-ICG-SP-SDAE","effingham":"NII-PC-SP-SDAE"}},{"m":"SMV","all":["SMV"],"n":"Santa Maria Valley Railroad","c":"S","t":"short line","co":"US","u":1,"ix":{"mattoon":"IC","neoga":"IC","effingham":"PC"},"rt":{"mattoon":"NII-ICG-SP-SMV","neoga":"NII-ICG-SP-SMV","effingham":"NII-PC-SP-SMV"}},{"m":"MET","all":["MET"],"n":"Modesto & Empire Traction","c":"S","t":"short line","co":"US","u":1,"ix":{"mattoon":"IC","neoga":"IC","effingham":"PC"},"rt":{"mattoon":"NII-ICG-SP-MET","neoga":"NII-ICG-SP-MET","effingham":"NII-PC-SP-MET"}},{"m":"CCT","all":["CCT"],"n":"Central California Traction","c":"S","t":"terminal","co":"US","u":1,"ix":{"mattoon":"IC","neoga":"IC","effingham":"PC"},"rt":{"mattoon":"NII-ICG-SP-CCT","neoga":"NII-ICG-SP-CCT","effingham":"NII-PC-SP-CCT"}},{"m":"NWP","all":["NWP"],"n":"Northwestern Pacific (SP subsidiary)","c":"S","t":"subsidiary","co":"US","u":1,"ix":{"mattoon":"IC","neoga":"IC","effingham":"PC"},"rt":{"mattoon":"NII-ICG-SP-NWP","neoga":"NII-ICG-SP-NWP","effingham":"NII-PC-SP-NWP"}},{"m":"SERA","all":["SERA"],"n":"Sierra Railroad","c":"S","t":"short line","co":"US","u":1,"ix":{"mattoon":"IC","neoga":"IC","effingham":"PC"},"rt":{"mattoon":"NII-ICG-SP-SERA","neoga":"NII-ICG-SP-SERA","effingham":"NII-PC-SP-SERA"}},{"m":"MCR","all":["MCR"],"n":"McCloud River Railroad","c":"S","t":"lumber","co":"US","u":1,"ix":{"mattoon":"IC","neoga":"IC","effingham":"PC"},"rt":{"mattoon":"NII-ICG-SP-MCR","neoga":"NII-ICG-SP-MCR","effingham":"NII-PC-SP-MCR"}},{"m":"YW","all":["YW"],"n":"Yreka Western","c":"S","t":"short line","co":"US","u":1,"ix":{"mattoon":"IC","neoga":"IC","effingham":"PC"},"rt":{"mattoon":"NII-ICG-SP-YW","neoga":"NII-ICG-SP-YW","effingham":"NII-PC-SP-YW"}},{"m":"ARR","all":["ARR"],"n":"Alaska Railroad","c":"R","t":"isolated","co":"US","u":1,"ix":{"mattoon":"IC","neoga":"IC","effingham":"IC"},"rt":{"mattoon":"NII-ICG-ARR","neoga":"NII-ICG-ARR","effingham":"NII-ICG-ARR"}},{"m":"WPY","all":["WPY"],"n":"White Pass & Yukon Route","c":"S","t":"isolated","co":"US","u":1,"ix":{"mattoon":"IC","neoga":"IC","effingham":"IC"},"rt":{"mattoon":"NII-ICG-WPY","neoga":"NII-ICG-WPY","effingham":"NII-ICG-WPY"}},{"m":"PW","all":["PW"],"n":"Providence & Worcester","c":"R","t":"short line","co":"US","u":1,"ix":{"mattoon":"PC","neoga":"PC","effingham":"PC"},"rt":{"mattoon":"NII-PC-PW","neoga":"NII-PC-PW","effingham":"NII-PC-PW"}},{"m":"K&E","all":["K&E"],"n":"Kensington & Eastern (IC subsidiary)","c":"S","t":"terminal","co":"US","u":1,"ix":{"mattoon":"IC","neoga":"IC","effingham":"IC"},"rt":{"mattoon":"NII-ICG-K&E","neoga":"NII-ICG-K&E","effingham":"NII-ICG-K&E"}},{"m":"MI","all":["MI"],"n":"Missouri-Illinois Railroad","c":"S","t":"short line","co":"US","u":1,"ix":{"mattoon":"IC","neoga":"IC","effingham":"PC"},"rt":{"mattoon":"NII-ICG-MI","neoga":"NII-ICG-MI","effingham":"NII-PC-MI"}},{"m":"SP&S","all":["SP&S"],"n":"Spokane, Portland & Seattle (BN-leased)","c":"I","t":"leased","co":"US","u":1,"ix":{"mattoon":"IC","neoga":"IC","effingham":"PC"},"rt":{"mattoon":"NII-ICG-BN-SP&S","neoga":"NII-ICG-BN-SP&S","effingham":"NII-PC-BN-SP&S"}},{"m":"CN","all":["CN","CNR"],"n":"Canadian National Railways","c":"I","t":"line-haul","co":"Canada","u":1,"ix":{"mattoon":"IC","neoga":"IC","effingham":"PC"},"rt":{"mattoon":"NII-ICG-GTW-CN","neoga":"NII-ICG-GTW-CN","effingham":"NII-PC-GTW-CN"}},{"m":"CP","all":["CP","CPR"],"n":"CP Rail (Canadian Pacific)","c":"I","t":"line-haul","co":"Canada","u":1,"ix":{"mattoon":"IC","neoga":"IC","effingham":"IC"},"rt":{"mattoon":"NII-ICG-SOO-CP","neoga":"NII-ICG-SOO-CP","effingham":"NII-ICG-SOO-CP"}},{"m":"ONR","all":["ONR"],"n":"Ontario Northland Railway","c":"R","t":"provincial","co":"Canada","u":1,"ix":{"mattoon":"IC","neoga":"IC","effingham":"IC"},"rt":{"mattoon":"NII-ICG-SOO-CP-ONR","neoga":"NII-ICG-SOO-CP-ONR","effingham":"NII-ICG-SOO-CP-ONR"}},{"m":"BCR","all":["BCR","PGE"],"n":"BC Rail","c":"R","t":"provincial","co":"Canada","u":1,"ix":{"mattoon":"IC","neoga":"IC","effingham":"PC"},"rt":{"mattoon":"NII-ICG-BN-BCR","neoga":"NII-ICG-BN-BCR","effingham":"NII-PC-BN-BCR"}},{"m":"ACR","all":["ACR"],"n":"Algoma Central Railway","c":"R","t":"bridge/ore","co":"Canada","u":1,"ix":{"mattoon":"IC","neoga":"IC","effingham":"IC"},"rt":{"mattoon":"NII-ICG-SOO-ACR","neoga":"NII-ICG-SOO-ACR","effingham":"NII-ICG-SOO-ACR"}},{"m":"THB","all":["THB"],"n":"Toronto, Hamilton & Buffalo","c":"R","t":"bridge","co":"Canada","u":0,"ix":{"mattoon":"PC","neoga":"PC","effingham":"PC"},"rt":{"mattoon":"NII-PC-THB","neoga":"NII-PC-THB","effingham":"NII-PC-THB"}},{"m":"QNSL","all":["QNSL"],"n":"Quebec North Shore & Labrador","c":"R","t":"isolated ore","co":"Canada","u":1,"ix":{"mattoon":"IC","neoga":"IC","effingham":"PC"},"rt":{"mattoon":"N/A (no rail interchange; isolated)","neoga":"N/A (no rail interchange; isolated)","effingham":"N/A (no rail interchange; isolated)"}},{"m":"QC","all":["QC"],"n":"Quebec Central Railway (CP lease)","c":"S","t":"leased","co":"Canada","u":1,"ix":{"mattoon":"IC","neoga":"IC","effingham":"IC"},"rt":{"mattoon":"NII-ICG-SOO-CP-QC","neoga":"NII-ICG-SOO-CP-QC","effingham":"NII-ICG-SOO-CP-QC"}},{"m":"E&N","all":["E&N"],"n":"Esquimalt & Nanaimo (CP subsidiary)","c":"S","t":"rail barge","co":"Canada","u":1,"ix":{"mattoon":"IC","neoga":"IC","effingham":"IC"},"rt":{"mattoon":"NII-ICG-SOO-CP-E&N","neoga":"NII-ICG-SOO-CP-E&N","effingham":"NII-ICG-SOO-CP-E&N"}},{"m":"DAR","all":["DAR"],"n":"Dominion Atlantic Railway (CP subsidiary)","c":"S","t":"subsidiary","co":"Canada","u":1,"ix":{"mattoon":"IC","neoga":"IC","effingham":"IC"},"rt":{"mattoon":"NII-ICG-SOO-CP-DAR","neoga":"NII-ICG-SOO-CP-DAR","effingham":"NII-ICG-SOO-CP-DAR"}},{"m":"NAR","all":["NAR"],"n":"Northern Alberta Railways (CN/CP joint)","c":"S","t":"joint","co":"Canada","u":1,"ix":{"mattoon":"IC","neoga":"IC","effingham":"PC"},"rt":{"mattoon":"NII-ICG-GTW-CN-NAR","neoga":"NII-ICG-GTW-CN-NAR","effingham":"NII-PC-GTW-CN-NAR"}},{"m":"NFLD","all":["NFLD"],"n":"Newfoundland Railway (CN)","c":"S","t":"isolated","co":"Canada","u":1,"ix":{"mattoon":"IC","neoga":"IC","effingham":"PC"},"rt":{"mattoon":"N/A (no rail interchange; isolated)","neoga":"N/A (no rail interchange; isolated)","effingham":"N/A (no rail interchange; isolated)"}}]};
+  const LEASE = {
+    VERSION: 'mw59ef193',
+    // Term: a 1975 operating lease to a railroad ran 5 years (Ronny), far too long to see in play, so the game-scale default is 3 game months. PLACEHOLDER.
+    TERM_DEFAULT_DAYS: 90, TERM_OPTIONS: [30, 60, 90, 180], REAL_TERM_DAYS: 1826,
+    PICKUP_DAYS: 7,            // a lease starts only once the cars are interchanged; if they have not left within this many days the deal is void (no charge). PLACEHOLDER
+    REQ_ODDS_DAY: 0.15, REQ_OPEN_MAX: 3, REQ_EXPIRE_DAYS: [4, 8], REQ_COUNT_MAX: 3, // a railroad sends a lease request about once a week; each stays open 4-8 days. PLACEHOLDER
+    BOARD_ODDS_DAY: 0.30, BOARD_PRICE_PENALTY: 0.6, BOARD_MAX_DAYS: 60, // a listed car finds a lessee about 3 days in 10 at the bottom of its range, rarer at the top. PLACEHOLDER
+    REPAIR_RESERVE: 45,        // $ per car-month the lessor (us) sets aside on a FULL-SERVICE lease (Ronny: ~$40-50/month); a NET lease has none. PLACEHOLDER
+    FREE: { MIN_DAYS: 5, MAX_DAYS: 45, RETURN_ODDS_DAY: 0.06 }, // free-roam cars come home on a recall, or at random after MIN_DAYS (about 3 weeks on average), always by MAX_DAYS. PLACEHOLDER
+    OFFLINE_NOTE: 'Normal-service cars stay off-line for ECON.NII_BACK_DAYS (3-6 days; ECON.RENT_DAYS 5-10 for the old Rent-to-ICG button), a random hidden number set by Mattoon End Day. PLACEHOLDER',
+    // Per diem is ECON.HIRE_DAY (1975 ESTIMATES by type and age, both directions). No flat HIRE_SCALE. No winter add-on on basic hire (Ronny's file has none).
+    // IPD (incentive per diem) is added for PLAIN BOXCARS only. Ronny: on all year in 1975 (ON_MONTHS null = all year). His table has it back to Sep-Feb from Sep 1975; set ON_MONTHS to [9,10,11,12,1,2] to turn it off Mar-Aug 1976. PLACEHOLDER
+    IPD: { ON_MONTHS: null, BY_AGE: [[5, 5.00], [10, 3.00], [15, 1.50], [30, 0.50], [Infinity, 0.10]] }, // $/day by car age in years (Ronny: new box ~$5-13, old low-value cents to ~$1)
+    CLASSES: { // monthly rent $/car-month, Ronny's summary table (ESTIMATES). net: null = not offered. ipd: plain boxcars only.
+      box40: { name: '40 ft plain boxcar', fs: [120, 200], net: [90, 160], ipd: true },
+      box50: { name: '50 ft plain boxcar', fs: [220, 300], net: [170, 240], ipd: true },
+      cov_hopper: { name: 'covered hopper', fs: [200, 300], net: [160, 240], ipd: false },
+      open_hopper: { name: 'open-top hopper', fs: [180, 260], net: [140, 210], ipd: false },
+      gondola: { name: 'gondola', fs: [220, 320], net: [180, 260], ipd: false },
+      tank: { name: 'tank car', fs: [250, 400], net: null, ipd: false },
+      flat: { name: 'flatcar', fs: [180, 280], net: [140, 230], ipd: false }
+    },
+    NOT_LESSEES: ['terminal', 'isolated', 'isolated ore', 'port', 'rail barge', 'joint', 'provincial', 'passenger/freight', 'bridge to Mexico'], // Ronny road types that do not lease freight cars from us
+    CLASS_W: { I: 3, R: 2, S: 1 }, UNVERIFIED_W: 0.33,
+    // Ledger: the Finance tab has no lease keys yet. We book to these keys when ledger.js has them, else to earn (income) / repair_cost (reserve) with the category in the note. See LEASE-HOOK-FOR-CASSIE.md.
+    LEDGER: { lease: 'lease_income', hire: 'hire_income', ipd: 'ipd_income', repair: 'lease_repair' },
+    LABEL: { lease: 'Lease income', hire: 'Car hire income', ipd: 'IPD income', repair: 'Lease repair reserve' },
+    CATCHUP_DAYS: 30, HIST_MAX: 40
+  };
+  const leaseR2 = n => Math.round((Number(n) || 0) * 100) / 100;
+  function leaseEnv() {
+    try { const E = (typeof NII !== 'undefined' && NII.env && NII.env()) || null; if (E) return E; } catch (e) { }
+    LEASE._box = LEASE._box || {}; return LEASE._box;
+  }
+  function leaseState() {
+    const E = leaseEnv();
+    if (!E.lease || E.lease.v !== 1) E.lease = { v: 1, seq: 1, lastDay: 0, reqs: [], board: [], recs: [], hist: [], earn: { lease: 0, hire: 0, ipd: 0, repair: 0 } };
+    return E.lease;
+  }
+  function leaseMt() {
+    try { const E = (typeof NII !== 'undefined' && NII.env) ? NII.env() : null; return (E && E.towns && E.towns.mattoon) || (typeof window !== 'undefined' && window.__game && window.__game.state) || null; } catch (e) { return null; }
+  }
+  function leaseHost() { for (const k of Object.keys(MT_HOSTS)) { const h = MT_HOSTS[k]; if (h && h.book && !(h.visit && h.visit())) return h; } return null; }
+  function leaseDayOfTime(t) { return Math.floor((t || 0) / 86400) + 1; }
+  function leaseDimOf(day) { const y = efYmd(day); return new Date(Date.UTC(y.y, y.m + 1, 0)).getUTCDate(); }
+  function leaseMonthOf(day) { const y = efYmd(day); return y.y * 12 + y.m; }
+  // ---- data: roads, classes, ages
+  function leaseRoad(marks) {
+    const k = String(marks || '').toUpperCase();
+    return LEASE_ROADS.roads.find(r => r.m.toUpperCase() === k || r.all.some(x => x.toUpperCase() === k)) || null;
+  }
+  function leaseClassOf(v) {
+    if (!v) return null;
+    const t = String(v.type || ''), art = String(v.art || '');
+    if (v.cls === 'caboose' || t === 'caboose' || isLocoUnit(v)) return null;
+    if (t === 'boxcar40' || /^boxcar40/.test(art)) return 'box40';
+    if (/^boxcar/.test(t) || /^boxcar/.test(art)) return 'box50';
+    if (v.coal || /^coal_hopper/.test(art) || /^coal_hopper/.test(t)) return 'open_hopper';
+    if (/^hopper/.test(t) || /^hopper/.test(art)) return 'cov_hopper';
+    if (/^gon/.test(t) || /^gondola/.test(art)) return 'gondola';
+    if (/^tank/.test(t) || /^tank/.test(art)) return 'tank';
+    if (/^flat/.test(t) || /^flat/.test(art)) return 'flat';
+    return null;
+  }
+  function leaseCarAge(car, day) { let y = null; try { const s = hireSpecOf(car); y = s && s.y; } catch (e) { } const gy = efYmd(day || 1).y; return y != null ? Math.max(0, gy - y) : 15; }
+  function leaseRange(cls, mode) { const c = LEASE.CLASSES[cls]; return c ? (c[mode === 'net' ? 'net' : 'fs'] || null) : null; }
+  function leaseIsPlainBox(car) {
+    const t = String(car && car.type || ''), art = String(car && car.art || '');
+    return (/^boxcar/.test(t) || /^boxcar/.test(art)) && !/ins|plug|rbl|reefer|auto|dd|_df|equip/i.test(art) && !(car && (car.ins || car.plug));
+  }
+  // $/day for a car of ours that is off-line (not on lease). time = the same 1975 type-and-age rate every foreign car costs us; ipd = plain boxcars only. No winter add-on.
+  function leasePerDiem(car, day) {
+    const ymd = efYmd(day || 1);
+    const c = { type: car && car.type, art: car && car.art, road: (car && car.road) || 'NII', num: car && car.num, year: car && car.year };
+    const time = leaseR2(hireRate(c, null, day) * 24);
+    let ipd = 0;
+    const on = LEASE.IPD.ON_MONTHS, mm = ymd.m + 1;
+    if (leaseIsPlainBox(c) && (!on || on.indexOf(mm) >= 0)) { const age = leaseCarAge(c, day), row = LEASE.IPD.BY_AGE.find(b => age <= b[0]); ipd = row ? row[1] : 0; }
+    return { time, ipd, total: leaseR2(time + ipd) };
+  }
+  // ---- money
+  function leaseKey(cat) {
+    const want = LEASE.LEDGER[cat], L = (typeof window !== 'undefined' && window.NII_LEDGER) || null, keys = (L && L.LED_KEYS) || [];
+    if (keys.indexOf(want) >= 0) return { key: want, native: true };
+    if (cat === 'repair') return { key: keys.indexOf('repair_cost') >= 0 ? 'repair_cost' : 'service', native: false };
+    return { key: 'earn', native: false };
+  }
+  function leaseBook(cat, amt, note, rec) {
+    amt = leaseR2(amt); if (!amt) return 0;
+    const L = leaseState(), h = leaseHost(), k = leaseKey(cat);
+    L.earn[cat] = leaseR2((L.earn[cat] || 0) + amt);
+    if (rec) rec.earned = leaseR2((rec.earned || 0) + (cat === 'repair' ? -amt : amt));
+    if (h) { try { h.book(k.key, amt, { note: (k.native ? '' : '[' + LEASE.LABEL[cat] + '] ') + note, carId: rec && rec.carId, town: h.town, lease: cat }); } catch (e) { } }
+    return amt;
+  }
+  // ---- cars across every town (same walk collectIdleNii uses)
+  function leaseScan() {
+    const out = [], seen = new Set();
+    const add = (v, town, cut) => { if (!v || seen.has(v) || !isRevenueFreight(v) || !isNii(v) || isCaboose(v) || isLocoUnit(v)) return; seen.add(v); out.push({ v, town, cut }); };
+    try {
+      const E = (typeof NII !== 'undefined' && NII.env) ? NII.env() : null, mt = leaseMt();
+      if (mt && mt.veh) Object.values(mt.veh).forEach(v => add(v, 'mattoon', null));
+      const towns = Object.keys((E && E.towns) || {}).filter(t => t !== 'mattoon');
+      for (const town of towns) {
+        const live = (typeof window !== 'undefined' && window['__' + town]) || null, S = (live && live.S) || (E && E.towns && E.towns[town]);
+        for (const c of ((S && S.cuts) || [])) for (const v of (c.veh || [])) add(v, town, c);
+      }
+    } catch (e) { }
+    return out;
+  }
+  function leaseFree(ref) { const v = ref && ref.v; return !!v && isIdleNiiEmpty(v) && !mtIsBad(v) && !mtHeld(v) && !niiOnEngine(v, ref.cut) && !!leaseClassOf(v); }
+  function leaseIdle() { return leaseScan().filter(leaseFree); }
+  function leaseFind(num) { return leaseScan().find(r => String(r.v.num) === String(num)) || null; }
+  // ---- routing: the route string and the town's best interchange come from the roads data
+  function leaseLessees() {
+    return LEASE_ROADS.roads.filter(r => r.co !== 'Mexico' && LEASE.NOT_LESSEES.indexOf(r.t) < 0 && r.rt && r.ix);
+  }
+  function leaseVia(row, town) {
+    const open = openVias(); let via = (row && row.ix && row.ix[town]) || TOWN_IX[town] || 'IC';
+    if (open.indexOf(via) < 0) via = 'IC';
+    return via;
+  }
+  const LEASE_IX_NAME = { IC: 'ICG at Mattoon', NW: 'N&W at Neoga', PC: 'PC at Effingham' };
+  function leaseRoute(row, town, via) {
+    const rt = row && row.rt && (row.rt[town] || row.rt.mattoon);
+    if (rt && (row.ix[town] === via)) return String(rt);
+    return 'NII-' + (via === 'PC' ? 'PC' : via === 'NW' ? 'N&W' : 'ICG') + (row && row.m && !/^(ICG|PC|N&W)$/.test(row.m) ? '-' + row.m : '');
+  }
+  const leaseViaMark = via => via === 'PC' ? 'PC' : via === 'NW' ? 'N&W' : 'ICG';
+  function leasePickLessee(rnd) {
+    const rows = leaseLessees(), w = rows.map(r => (LEASE.CLASS_W[r.c] || 1) * (r.u ? LEASE.UNVERIFIED_W : 1)), tot = w.reduce((a, b) => a + b, 0);
+    let x = rnd() * tot; for (let i = 0; i < rows.length; i++) { x -= w[i]; if (x <= 0) return rows[i]; }
+    return rows[rows.length - 1];
+  }
+  // ---- staging: flag the car, set its destination to the interchange (an empty move), tag it
+  function leaseSnap(v) { const s = { type: v.type, num: v.num, art: v.art, road: 'NII' }; if (v.L != null) s.L = v.L; return s; }
+  function leaseStage(rec, ref) {
+    const v = ref.v;
+    v.lease = { id: rec.id, kind: rec.kind, to: rec.to || '', via: rec.via, mode: rec.mode || null };
+    v.idle = false; v.dest = viaToDest(rec.via); v.outVia = rec.via; v.reassigned = false;
+    rec.carId = v.id || rec.carId || null; rec.town = ref.town || rec.town;
+  }
+  function leaseUnflag(v) { if (!v) return; delete v.lease; if (v.dest === 'IC-INT' || v.dest === 'NW-INT' || v.dest === 'PC-INT') { v.dest = null; v.idle = true; delete v.outVia; } }
+  function leaseNewRec(kind, ref, o) {
+    const L = leaseState(), v = ref.v, town = ref.town || 'mattoon', day = o.day || 1;
+    let row = null, via, route;
+    if (kind === 'lease') { row = leaseRoad(o.to); via = leaseVia(row, town); route = leaseRoute(row, town, via); }
+    else { via = leaseVia(null, town); route = 'NII-' + leaseViaMark(via); }
+    const rec = {
+      id: 'ls' + (L.seq++), kind, state: 'staged', num: String(v.num), type: v.type, art: v.art, cls: leaseClassOf(v), town, carId: v.id || null,
+      to: kind === 'lease' ? (row ? row.m : o.to) : '', toName: kind === 'lease' ? (row ? row.n : o.to) : '', via, route, mode: kind === 'lease' ? (o.mode || 'fs') : null,
+      rate: kind === 'lease' ? o.rate : 0, termDays: kind === 'lease' ? (o.termDays || LEASE.TERM_DEFAULT_DAYS) : 0,
+      staged: day, pickupBy: day + LEASE.PICKUP_DAYS, earned: 0, via0: via
+    };
+    L.recs.push(rec); leaseStage(rec, ref); return rec;
+  }
+  // ---- requests (railroads ask) and the Lease Board (we list)
+  function leaseMakeRequest(day, rnd, idle) {
+    const L = leaseState(); idle = idle || leaseIdle();
+    const have = {}; idle.forEach(r => { const c = leaseClassOf(r.v); if (c) have[c] = (have[c] || 0) + 1; });
+    const hk = Object.keys(have), all = Object.keys(LEASE.CLASSES);
+    const cls = (hk.length && rnd() < 0.8) ? hk[Math.floor(rnd() * hk.length)] : all[Math.floor(rnd() * all.length)];
+    const row = leasePickLessee(rnd), mode = (LEASE.CLASSES[cls].net && rnd() < 0.5) ? 'net' : 'fs', rg = leaseRange(cls, mode);
+    const count = 1 + Math.floor(rnd() * Math.min(LEASE.REQ_COUNT_MAX, Math.max(1, (have[cls] || 0) + 1)));
+    const opts = LEASE.TERM_OPTIONS, termDays = rnd() < 0.5 ? LEASE.TERM_DEFAULT_DAYS : opts[Math.floor(rnd() * opts.length)];
+    const rate = Math.round((rg[0] + (rg[1] - rg[0]) * (0.15 + 0.7 * rnd())) / 5) * 5;
+    const ex = LEASE.REQ_EXPIRE_DAYS, req = { id: 'rq' + (L.seq++), day, expires: day + ex[0] + Math.floor(rnd() * (ex[1] - ex[0] + 1)), to: row.m, toName: row.n, cls, count, mode, termDays, rate };
+    L.reqs.push(req); return req;
+  }
+  function leasePickIdle(cls, n, idle) {
+    const list = (idle || leaseIdle()).filter(r => leaseClassOf(r.v) === cls);
+    list.sort((a, b) => String(a.v.num).localeCompare(String(b.v.num), undefined, { numeric: true }));
+    return list.slice(0, n);
+  }
+  function leaseAcceptRequest(id, day) {
+    const L = leaseState(), i = L.reqs.findIndex(r => r.id === id); if (i < 0) return { ok: false, why: 'That request is gone.' };
+    const q = L.reqs[i], refs = leasePickIdle(q.cls, q.count);
+    if (refs.length < q.count) return { ok: false, why: 'You need ' + q.count + ' idle ' + LEASE.CLASSES[q.cls].name + (q.count > 1 ? 's' : '') + ' (empty, not in a customer job, not bad-ordered); you have ' + refs.length + '.' };
+    L.reqs.splice(i, 1);
+    const recs = refs.map(ref => leaseNewRec('lease', ref, { to: q.to, mode: q.mode, rate: q.rate, termDays: q.termDays, day: day || L.lastDay || 1 }));
+    return { ok: true, recs };
+  }
+  function leaseDeclineRequest(id) { const L = leaseState(), i = L.reqs.findIndex(r => r.id === id); if (i >= 0) L.reqs.splice(i, 1); return i >= 0; }
+  function leaseListBoard(o, day) {
+    const L = leaseState(), rg = leaseRange(o.cls, o.mode); if (!rg) return { ok: false, why: 'That car type is not leased that way.' };
+    const rate = Math.max(rg[0], Math.min(rg[1], Math.round(+o.rate || rg[0])));
+    const refs = leasePickIdle(o.cls, Math.max(1, o.count | 0));
+    if (!refs.length) return { ok: false, why: 'No idle ' + LEASE.CLASSES[o.cls].name + ' to list.' };
+    const e = { id: 'bd' + (L.seq++), cls: o.cls, mode: o.mode, rate, termDays: o.termDays || LEASE.TERM_DEFAULT_DAYS, nums: refs.map(r => String(r.v.num)), listed: day || L.lastDay || 1 };
+    refs.forEach(r => { r.v.lease = { id: e.id, kind: 'board' }; r.v.idle = false; });
+    L.board.push(e); return { ok: true, entry: e, n: refs.length };
+  }
+  function leaseWithdraw(id) {
+    const L = leaseState(), i = L.board.findIndex(b => b.id === id); if (i < 0) return false;
+    const e = L.board[i]; L.board.splice(i, 1);
+    e.nums.forEach(n => { const r = leaseFind(n); if (r && r.v.lease && r.v.lease.id === e.id) { delete r.v.lease; r.v.idle = true; } });
+    return true;
+  }
+  function leaseBoardOdds(e) { const rg = leaseRange(e.cls, e.mode) || [0, 1], pos = rg[1] > rg[0] ? (e.rate - rg[0]) / (rg[1] - rg[0]) : 0; return LEASE.BOARD_ODDS_DAY * (1 - LEASE.BOARD_PRICE_PENALTY * Math.max(0, Math.min(1, pos))); }
+  // ---- free roam
+  function leaseMarkFree(nums, day) {
+    const L = leaseState(), out = [];
+    for (const n of nums) { const r = leaseFind(n); if (!r || !leaseFree(r)) continue; out.push(leaseNewRec('free', r, { day: day || L.lastDay || 1 })); }
+    return out;
+  }
+  function leaseRecall(id) { const rec = leaseState().recs.find(r => r.id === id); if (!rec || rec.kind !== 'free') return false; if (rec.state === 'staged') return leaseCancelStaged(rec, 'recalled'); rec.recall = true; return true; }
+  function leaseCancelStaged(rec, why) { const r = leaseFind(rec.num); if (r && r.v.lease && r.v.lease.id === rec.id) leaseUnflag(r.v); rec.state = 'closed'; rec.closed = why; leaseArchive(rec); return true; }
+  function leaseArchive(rec) { const L = leaseState(); const i = L.recs.indexOf(rec); if (i >= 0) L.recs.splice(i, 1); rec.state = 'closed'; L.hist.unshift({ id: rec.id, kind: rec.kind, num: rec.num, to: rec.to, earned: rec.earned || 0, out: rec.out, back: rec.back, closed: rec.closed || 'returned' }); if (L.hist.length > LEASE.HIST_MAX) L.hist.length = LEASE.HIST_MAX; }
+  // ---- departure (cars gone through the interchange) and return (same interchange)
+  function leaseDepartRec(rec, day, snap) {
+    rec.state = 'away'; rec.out = day; rec.billedThru = day; rec.paidThru = day; rec.snap = snap || { type: rec.type, num: rec.num, art: rec.art, road: 'NII' };
+    const h = leaseHost(); if (h && h.toast && rec.kind !== 'service') { try { h.toast('NII ' + rec.num + (rec.kind === 'lease' ? ' is on lease to ' + rec.to + '.' : ' is out on free roam.'), 'good'); } catch (e) { } }
+    return rec;
+  }
+  function leaseDepart(v, day) { // from niiGoAway: a staged lease / free-roam car was taken at an interchange
+    const L = leaseState(), l = v && v.lease, rec = l && L.recs.find(r => r.id === l.id);
+    if (!rec || rec.state !== 'staged') return false;
+    delete v.lease; return !!leaseDepartRec(rec, day, leaseSnap(v));
+  }
+  function leaseDeliver(rec) { // the car comes back empty on the interchange it left by
+    const s = Object.assign({}, rec.snap || { type: rec.type, num: rec.num, art: rec.art, road: 'NII' }), E = leaseEnv();
+    let via = rec.via || 'IC';
+    try {
+      if (via === 'NW' && E.towns && E.towns.neoga) { const ng = E.towns.neoga; (ng.nwPend = ng.nwPend || []).push(Object.assign(s, { road: 'NII', loaded: false, load: null, forLoad: null, dest: null, idle: true, niiBack: true })); return via; }
+      if (via === 'PC' && E.towns && E.towns.effingham) { const ef = E.towns.effingham; (ef.pcPend = ef.pcPend || []).push(Object.assign(s, { road: 'NII', loaded: false, load: null, forLoad: null, dest: null, idle: true, niiBack: true })); return via; }
+      const mt = leaseMt(); if (mt) { (mt.icHold = mt.icHold || []).unshift({ vtype: s.type, num: s.num, art: s.art, road: 'NII', dest: null, load: null, niiBack: true }); return 'IC'; }
+    } catch (e) { }
+    return null;
+  }
+  // ---- billing (pure-ish): term leases pay a monthly rent, never per diem; free roam / off-line service pay per diem + IPD, never rent.
+  function leaseBillThrough(rec, through) { // rent (and full-service reserve) for the days after rec.billedThru up to and including `through`
+    if (!rec || rec.kind !== 'lease' || rec.state !== 'away') return { rent: 0, reserve: 0, days: 0 };
+    let rent = 0, reserve = 0, days = 0;
+    for (let d = (rec.billedThru || rec.out) + 1; d <= through; d++) { const dim = leaseDimOf(d); rent += rec.rate / dim; if (rec.mode === 'fs') reserve += LEASE.REPAIR_RESERVE / dim; days++; }
+    rec.billedThru = Math.max(rec.billedThru || 0, through);
+    return { rent: leaseR2(rent), reserve: leaseR2(reserve), days };
+  }
+  function leaseBillRec(rec, through) {
+    const b = leaseBillThrough(rec, through); if (!b.days) return b;
+    const tag = 'NII ' + rec.num + ' on lease to ' + rec.to + ' (' + (rec.mode === 'fs' ? 'full service' : 'net') + ', ' + b.days + ' day' + (b.days === 1 ? '' : 's') + ')';
+    leaseBook('lease', b.rent, 'Lease rent: ' + tag, rec);
+    if (rec.mode === 'fs') leaseBook('repair', b.reserve, 'Repair reserve, we pay repairs: ' + tag, rec);
+    return b;
+  }
+  function leaseAccrue(rec, through) { // car hire (+ IPD on plain boxcars) for each day off-line after rec.paidThru; the same function runs free roam and normal-service cars
+    if (!rec || (rec.kind !== 'free' && rec.kind !== 'service') || rec.state !== 'away') return { time: 0, ipd: 0, days: 0 }; // a leased car NEVER earns per diem
+    let time = 0, ipd = 0, days = 0;
+    for (let d = (rec.paidThru != null ? rec.paidThru : rec.out) + 1; d <= through; d++) { const p = leasePerDiem(rec, d); time += p.time; ipd += p.ipd; days++; }
+    rec.paidThru = Math.max(rec.paidThru != null ? rec.paidThru : 0, through);
+    time = leaseR2(time); ipd = leaseR2(ipd);
+    if (days) {
+      const what = rec.kind === 'free' ? 'free roam' : 'off-line';
+      leaseBook('hire', time, 'Car hire: NII ' + rec.num + ' ' + what + ' ' + days + ' day' + (days === 1 ? '' : 's'), rec);
+      if (ipd) leaseBook('ipd', ipd, 'Incentive per diem (plain boxcar): NII ' + rec.num + ' ' + days + ' day' + (days === 1 ? '' : 's'), rec);
+    }
+    return { time, ipd, days };
+  }
+  // ---- the away list Mattoon's End Day keeps: lease cars leave it, normal-service cars are tracked for hire
+  function leaseSyncAway(day, t) {
+    const L = leaseState(), mt = leaseMt(); if (!mt) return;
+    const away = mt.away = mt.away || [], estOut = a => {
+      if (a.out != null) return a.out;
+      const s = t != null ? Math.round(t / 86400) : day - 1, lo = Math.floor(a.back - ECON.NII_BACK_DAYS[0]);
+      return Math.max(0, Math.min(s, day - 1, Number.isFinite(lo) ? lo : s));
+    };
+    for (const rec of L.recs.slice()) { // staged lease / free-roam cars the ICG took (inline in End Day, so we find them here)
+      if (rec.state !== 'staged') continue;
+      const i = away.findIndex(a => String(a.num) === rec.num && a.rentFrom == null);
+      if (i >= 0) { const a = away.splice(i, 1)[0]; leaseDepartRec(rec, estOut(a), { type: a.vtype, num: a.num, art: a.art, road: 'NII' }); }
+    }
+    const seen = new Set();
+    for (const a of away) { // normal service: start tracking the day we first see it off-line
+      if (a.rentFrom != null) continue;
+      const key = String(a.num); seen.add(key);
+      if (!L.recs.some(r => r.kind === 'service' && r.state === 'away' && r.num === key)) {
+        const out = estOut(a); a.out = a.out != null ? a.out : out;
+        L.recs.push({ id: 'ls' + (L.seq++), kind: 'service', state: 'away', num: key, type: a.vtype, art: a.art, cls: null, out, billedThru: out, paidThru: out, earned: 0, to: '', via: 'IC' });
+      }
+    }
+    for (const rec of L.recs.slice()) { // service cars no longer in the away list have come back on an interchange
+      if (rec.kind !== 'service' || rec.state !== 'away' || seen.has(rec.num)) continue;
+      leaseAccrue(rec, day - 1); rec.back = day; rec.closed = 'returned'; leaseArchive(rec);
+    }
+  }
+  // ---- daily
+  function leaseProcessDay(D, o) {
+    o = o || {}; const L = leaseState(), rnd = ngRng(((D * 2654435761) ^ 0x1ea5e) >>> 0); rnd(); rnd();
+    const monthRoll = leaseMonthOf(D) !== leaseMonthOf(D - 1);
+    for (const rec of L.recs.slice()) {
+      if (rec.state === 'staged') { if (D > rec.pickupBy) leaseCancelStaged(rec, 'not picked up in time'); continue; }
+      if (rec.state !== 'away') continue;
+      if (rec.kind === 'service') { leaseAccrue(rec, D - 1); continue; }
+      if (rec.kind === 'free') {
+        leaseAccrue(rec, D - 1); const gone = D - rec.out, F = LEASE.FREE;
+        if (rec.recall || gone >= F.MAX_DAYS || (gone >= F.MIN_DAYS && rnd() < F.RETURN_ODDS_DAY)) { rec.back = D; rec.closed = rec.recall ? 'recalled' : 'returned'; leaseDeliver(rec); leaseArchive(rec); }
+        continue;
+      }
+      if (rec.kind === 'lease') {
+        const end = rec.out + rec.termDays;
+        if (D > end) { leaseBillRec(rec, end); rec.back = D; rec.closed = 'term ended'; leaseDeliver(rec); leaseArchive(rec); }
+        else if (monthRoll) leaseBillRec(rec, D - 1);
+      }
+    }
+    L.reqs = L.reqs.filter(q => q.expires >= D);
+    for (const e of L.board.slice()) {
+      const live = e.nums.map(n => leaseFind(n)).filter(r => r && r.v.lease && r.v.lease.id === e.id);
+      if (!live.length) { L.board.splice(L.board.indexOf(e), 1); continue; }
+      if (D - e.listed > LEASE.BOARD_MAX_DAYS) { leaseWithdraw(e.id); continue; }
+      if (rnd() < leaseBoardOdds(e)) {
+        const row = leasePickLessee(rnd); L.board.splice(L.board.indexOf(e), 1);
+        for (const r of live) { delete r.v.lease; leaseNewRec('lease', r, { to: row.m, mode: e.mode, rate: e.rate, termDays: e.termDays, day: D }); }
+        const h = leaseHost(); if (h && h.toast) { try { h.toast(row.m + ' will take your listed ' + LEASE.CLASSES[e.cls].name + (live.length > 1 ? 's' : '') + '. Move ' + (live.length > 1 ? 'them' : 'it') + ' to the interchange.', 'good'); } catch (er) { } }
+      }
+    }
+    if (L.reqs.length < LEASE.REQ_OPEN_MAX && (o.forceRequest || rnd() < LEASE.REQ_ODDS_DAY)) leaseMakeRequest(D, rnd);
+  }
+  function leaseTick(town, opts) {
+    opts = opts || {}; const h = leaseHost(); if (!h) return null;
+    const hh = town ? MT_HOSTS[town] : null; if (hh && hh.visit && hh.visit()) return null;
+    const t = mtNow(hh || h), D = opts.day != null ? opts.day : leaseDayOfTime(t), L = leaseState();
+    if (!(D > 0) || D < L.lastDay) return null; // another town's clock running behind: ignore
+    leaseSyncAway(D, t); // every call (cheap): cars leave and come back inside Mattoon's End Day, which also moves the clock
+    if (D === L.lastDay) return null;
+    const first = !L.lastDay;
+    const from = first ? D : Math.max(L.lastDay + 1, D - LEASE.CATCHUP_DAYS);
+    for (let d = from; d <= D; d++) leaseProcessDay(d, { forceRequest: first && d === D });
+    L.lastDay = D; return true;
+  }
+  // ---- tags, card, panel
+  function leaseTagNote(v) { const l = v && v.lease; if (!l) return ''; return l.kind === 'free' ? 'FREE ROAM' : l.kind === 'board' ? 'FOR LEASE' : 'LEASED TO ' + (l.to || '?'); }
+  function leaseCardLine(v) {
+    const l = v && v.lease; if (!l) return '';
+    if (l.kind === 'board') return '<b style="color:#0b6b73">FOR LEASE</b>: listed on the Lease Board; a railroad will pick it up in a few days.';
+    const rec = leaseState().recs.find(r => r.id === l.id);
+    return '<b style="color:#0b6b73">' + (l.kind === 'free' ? 'FREE ROAM' : 'LEASED TO ' + earnEsc(l.to)) + '</b>: ' + (rec ? 'route ' + earnEsc(rec.route) + '. ' : '') + 'Move it to ' + earnEsc(LEASE_IX_NAME[l.via] || 'the interchange') + '; it earns nothing until the ' + earnEsc(leaseViaMark(l.via)) + ' takes it.';
+  }
+  const lsE = earnEsc, lsM = earnMoney;
+  function leaseSummary() {
+    const L = leaseState(), E = L.earn, net = leaseR2((E.lease || 0) + (E.hire || 0) + (E.ipd || 0) - (E.repair || 0));
+    return { lease: E.lease || 0, hire: E.hire || 0, ipd: E.ipd || 0, repair: E.repair || 0, net, out: L.recs.filter(r => r.state === 'away').length };
+  }
+  function leasePanelHtml() {
+    const L = leaseState(), idle = leaseIdle(), S = leaseSummary(), day = L.lastDay || 1;
+    const btn = (a, lab, attrs) => '<button type="button" data-ls="' + a + '" ' + (attrs || '') + ' style="margin:2px 4px 2px 0;padding:4px 8px">' + lab + '</button>';
+    const sec = (t, body) => '<div style="margin:10px 0 4px"><b>' + t + '</b></div>' + body;
+    const nm = r => 'NII ' + lsE(r.num);
+    let h = '<div style="display:flex;justify-content:space-between;align-items:center"><h2 style="margin:0">Leasing</h2>' + btn('close', 'Close') + '</div>';
+    h += '<div style="font-size:12px;color:#555;margin:2px 0 6px">1975 rates are estimates. Leased cars earn a monthly rent and no car hire; free-roam and off-line cars earn car hire (and IPD on plain boxcars) and no rent.</div>';
+    h += '<div data-ls-earn style="background:#eef6f6;border:1px solid #9cc;padding:6px 8px;border-radius:6px;font-size:13px"><b>Earnings to date</b>: lease rent ' + lsM(S.lease) + ' · car hire ' + lsM(S.hire) + ' · IPD ' + lsM(S.ipd) + ' · repair reserve paid -' + lsM(S.repair).replace('-', '') + ' · <b>net ' + lsM(S.net) + '</b>. Cars out: ' + S.out + '.</div>';
+    h += sec('Incoming requests', L.reqs.length ? L.reqs.map(q => '<div style="border:1px solid #ccc;border-radius:6px;padding:5px 7px;margin:3px 0;font-size:13px"><b>' + lsE(q.toName || q.to) + '</b> (' + lsE(q.to) + ') wants ' + q.count + ' ' + lsE(LEASE.CLASSES[q.cls].name) + (q.count > 1 ? 's' : '') + ' · ' + (q.mode === 'fs' ? 'full service' : 'net') + ' · $' + q.rate + '/car-month · ' + Math.round(q.termDays / 30 * 10) / 10 + ' months · open to day ' + q.expires + '<br>' + btn('accept', 'Accept', 'data-id="' + q.id + '"') + btn('decline', 'Decline', 'data-id="' + q.id + '"') + '</div>').join('') : '<div style="font-size:13px;color:#666">None right now. Railroads ask now and then.</div>');
+    const classes = Object.keys(LEASE.CLASSES).filter(c => idle.some(r => leaseClassOf(r.v) === c));
+    h += sec('Lease Board (list cars for a railroad to pick up)', classes.length ? '<div style="font-size:13px">' +
+      '<select data-ls-f="cls">' + classes.map(c => '<option value="' + c + '">' + lsE(LEASE.CLASSES[c].name) + ' (' + idle.filter(r => leaseClassOf(r.v) === c).length + ' idle)</option>').join('') + '</select> ' +
+      '<select data-ls-f="count">' + [1, 2, 3, 4].map(n => '<option>' + n + '</option>').join('') + '</select> cars ' +
+      '<select data-ls-f="mode"><option value="fs">full service</option><option value="net">net</option></select> ' +
+      '<select data-ls-f="term">' + LEASE.TERM_OPTIONS.map(d => '<option value="' + d + '"' + (d === LEASE.TERM_DEFAULT_DAYS ? ' selected' : '') + '>' + Math.round(d / 30 * 10) / 10 + ' months</option>').join('') + '</select> ' +
+      '$<input data-ls-f="rate" type="number" step="5" style="width:70px"> /car-month <span data-ls-range style="color:#666"></span> ' + btn('list', 'List on board') + '</div>' : '<div style="font-size:13px;color:#666">No idle company cars to list (empty NI&amp;I cars not in a customer job).</div>');
+    h += L.board.length ? '<div style="margin-top:4px">' + L.board.map(b => '<div style="font-size:13px">' + lsE(LEASE.CLASSES[b.cls].name) + ' x' + b.nums.length + ' (NII ' + b.nums.map(lsE).join(', ') + ') · ' + (b.mode === 'fs' ? 'full service' : 'net') + ' $' + b.rate + ' · ' + Math.round(b.termDays / 30 * 10) / 10 + ' mo · waiting since day ' + b.listed + ' ' + btn('withdraw', 'Withdraw', 'data-id="' + b.id + '"') + '</div>').join('') + '</div>' : '';
+    h += sec('Free roam (cars earn car hire off-line; recall any time)', idle.length ? '<div style="font-size:13px">' + idle.map(r => nm(r.v) + ' <span style="color:#666">(' + lsE(LEASE.CLASSES[leaseClassOf(r.v)].name) + ', ' + lsE(r.town) + ')</span> ' + btn('free', 'Free roam', 'data-num="' + lsE(r.v.num) + '"')).join('<br>') + '<br>' + btn('freeall', 'Free roam all idle') + '</div>' : '<div style="font-size:13px;color:#666">No idle company cars.</div>');
+    const rows = L.recs.filter(r => r.kind !== 'service' || r.state === 'away');
+    h += sec('Cars out and cars waiting to leave', rows.length ? '<div style="font-size:13px">' + rows.map(r => {
+      const what = r.kind === 'lease' ? 'LEASED TO ' + lsE(r.to) + ' (' + (r.mode === 'fs' ? 'full service' : 'net') + ' $' + r.rate + '/mo)' : r.kind === 'free' ? 'FREE ROAM' : 'off-line (normal service)';
+      const st = r.state === 'staged' ? 'waiting at ' + lsE(r.town) + ': take it to ' + lsE(LEASE_IX_NAME[r.via]) + ' by day ' + r.pickupBy + ' · ' + lsE(r.route) : 'out since day ' + r.out + (r.kind === 'lease' ? ', back day ' + (r.out + r.termDays) : '') + ' · via ' + lsE(leaseViaMark(r.via));
+      const pd = r.kind !== 'lease' && r.state === 'away' ? ' · ' + lsM(leasePerDiem(r, day).total) + '/day' : '';
+      return '<div style="border-top:1px solid #eee;padding:3px 0">' + nm(r) + ' · <b>' + what + '</b> · ' + st + pd + ' · earned ' + lsM(r.earned || 0) + (r.kind === 'free' ? ' ' + btn('recall', r.recall ? 'Recalled' : 'Recall', 'data-id="' + r.id + '"' + (r.recall ? ' disabled' : '')) : '') + '</div>';
+    }).join('') + '</div>' : '<div style="font-size:13px;color:#666">Nothing out yet.</div>');
+    if (L.hist.length) h += sec('Back home', '<div style="font-size:12px;color:#555">' + L.hist.slice(0, 6).map(x => 'NII ' + lsE(x.num) + ' ' + (x.kind === 'lease' ? 'leased to ' + lsE(x.to) : x.kind === 'free' ? 'free roam' : 'off-line') + ' ' + lsE(x.closed) + ' ' + lsM(x.earned)).join(' · ') + '</div>');
+    return h;
+  }
+  function leaseRender() {
+    const bg = document.getElementById('leasePanelBg'); if (!bg) return;
+    const keep = {}; bg.querySelectorAll('[data-ls-f]').forEach(el => { keep[el.getAttribute('data-ls-f')] = el.value; });
+    bg.firstChild.innerHTML = leasePanelHtml();
+    bg.querySelectorAll('[data-ls-f]').forEach(el => { const k = el.getAttribute('data-ls-f'); if (keep[k] != null && k !== 'rate') { try { el.value = keep[k]; } catch (e) { } } });
+    leaseSyncRange(bg, keep.rate);
+  }
+  function leaseSyncRange(bg, keepRate) {
+    const f = k => bg.querySelector('[data-ls-f="' + k + '"]'); if (!f('cls')) return;
+    const rg = leaseRange(f('cls').value, f('mode').value), r = f('rate'), sp = bg.querySelector('[data-ls-range]');
+    if (!rg) { if (sp) sp.textContent = '(not leased that way)'; return; }
+    if (sp) sp.textContent = '(range $' + rg[0] + '-$' + rg[1] + '; a higher ask waits longer for a taker)';
+    r.min = rg[0]; r.max = rg[1]; if (!r.value || keepRate == null || +keepRate < rg[0] || +keepRate > rg[1]) r.value = Math.round((rg[0] + rg[1]) / 2 / 5) * 5; else r.value = keepRate;
+  }
+  function leasePanelClick(e) {
+    const b = e.target.closest && e.target.closest('[data-ls]'); if (!b) return; e.preventDefault();
+    const a = b.getAttribute('data-ls'), id = b.getAttribute('data-id'), h = leaseHost(), L = leaseState(), say = (m, k) => { if (h && h.toast) { try { h.toast(m, k || 'good'); } catch (er) { } } };
+    const bg = document.getElementById('leasePanelBg'), f = k => bg.querySelector('[data-ls-f="' + k + '"]'), day = L.lastDay || 1;
+    if (a === 'close') return leaseClosePanel();
+    if (a === 'accept') { const r = leaseAcceptRequest(id, day); if (!r.ok) say(r.why, 'bad'); else say(r.recs.length + ' car' + (r.recs.length > 1 ? 's' : '') + ' tagged LEASED TO ' + r.recs[0].to + '. Move them to ' + LEASE_IX_NAME[r.recs[0].via] + ' (route ' + r.recs[0].route + ') within ' + LEASE.PICKUP_DAYS + ' days.'); }
+    else if (a === 'decline') leaseDeclineRequest(id);
+    else if (a === 'list') { const r = leaseListBoard({ cls: f('cls').value, count: +f('count').value, mode: f('mode').value, rate: +f('rate').value, termDays: +f('term').value }, day); say(r.ok ? r.n + ' car' + (r.n > 1 ? 's' : '') + ' listed on the Lease Board.' : r.why, r.ok ? 'good' : 'bad'); }
+    else if (a === 'withdraw') leaseWithdraw(id);
+    else if (a === 'free') { const r = leaseMarkFree([b.getAttribute('data-num')], day); say(r.length ? 'NII ' + r[0].num + ' is FREE ROAM. Move it to ' + LEASE_IX_NAME[r[0].via] + '.' : 'That car is not idle.', r.length ? 'good' : 'bad'); }
+    else if (a === 'freeall') { const r = leaseMarkFree(leaseIdle().map(x => x.v.num), day); say(r.length + ' car' + (r.length === 1 ? '' : 's') + ' marked FREE ROAM.'); }
+    else if (a === 'recall') leaseRecall(id);
+    try { if (h && h.save) h.save(); } catch (er) { }
+    leaseRender();
+  }
+  function leaseOpenPanel() {
+    if (typeof document === 'undefined') return false;
+    let bg = document.getElementById('leasePanelBg');
+    if (!bg) {
+      bg = document.createElement('div'); bg.id = 'leasePanelBg';
+      bg.style.cssText = 'position:fixed;inset:0;background:rgba(0,0,0,.45);z-index:99990;display:flex;align-items:center;justify-content:center;padding:8px';
+      const card = document.createElement('div'); card.id = 'leasePanel';
+      card.style.cssText = 'background:#fff;color:#222;border-radius:10px;max-width:760px;width:100%;max-height:92vh;overflow:auto;padding:12px 14px;font:14px -apple-system,Segoe UI,Roboto,Arial,sans-serif;box-shadow:0 8px 30px rgba(0,0,0,.4)';
+      bg.appendChild(card); document.body.appendChild(bg);
+      bg.addEventListener('click', e => { if (e.target === bg) leaseClosePanel(); else leasePanelClick(e); });
+      bg.addEventListener('change', e => { if (e.target.getAttribute && /cls|mode/.test(e.target.getAttribute('data-ls-f') || '')) leaseSyncRange(bg, null); });
+    }
+    try { leaseTick(); } catch (e) { } // make sure today's requests exist even if the clock has not run yet
+    bg.style.display = 'flex'; leaseRender(); return true;
+  }
+  function leaseClosePanel() { const bg = document.getElementById('leasePanelBg'); if (bg) bg.style.display = 'none'; }
+  function leaseInstallUi() {
+    if (typeof document === 'undefined' || !document.body || document.getElementById('leaseBtn')) return;
+    const b = document.createElement('button'); b.id = 'leaseBtn'; b.type = 'button'; b.textContent = 'Lease'; b.title = 'Leasing: lease NI&I cars to other railroads, free roam'; b.setAttribute('aria-label', 'Leasing');
+    b.addEventListener('click', ev => { ev.preventDefault(); ev.stopPropagation(); leaseOpenPanel(); });
+    const wrap = document.getElementById('scenewrap'), menu = document.getElementById('menuBtn');
+    // under the TAGS / UNCOUPLE row, right edge of the scene: the top bar has no room for it on a phone
+    if (wrap) { b.style.cssText = 'position:absolute;right:6px;top:54px;z-index:4;width:44px;height:42px;border-radius:10px;border:1px solid rgba(28,43,80,.35);background:rgba(255,255,255,.9);font-size:11px;font-weight:700;color:#1c2b50;padding:0;letter-spacing:.2px'; wrap.appendChild(b); }
+    else if (menu && menu.parentNode) { b.className = 'tb'; menu.parentNode.insertBefore(b, menu); }
+    else { b.style.cssText = 'position:fixed;top:6px;right:6px;z-index:99980'; document.body.appendChild(b); }
+  }
+  const LEASE_API = {
+    version: LEASE.VERSION, CONFIG: LEASE, roads: LEASE_ROADS, state: leaseState, tick: leaseTick, processDay: leaseProcessDay, syncAway: leaseSyncAway,
+    scan: leaseScan, idle: leaseIdle, classOf: leaseClassOf, range: leaseRange, road: leaseRoad, lessees: leaseLessees, via: leaseVia, route: leaseRoute,
+    perDiem: leasePerDiem, accrue: leaseAccrue, billThrough: leaseBillThrough, billRec: leaseBillRec, isPlainBox: leaseIsPlainBox, key: leaseKey, book: leaseBook,
+    makeRequest: leaseMakeRequest, accept: leaseAcceptRequest, decline: leaseDeclineRequest, listBoard: leaseListBoard, withdraw: leaseWithdraw,
+    markFree: leaseMarkFree, recall: leaseRecall, depart: leaseDepart, departRec: leaseDepartRec, deliver: leaseDeliver, newRec: leaseNewRec,
+    tagNote: leaseTagNote, cardLine: leaseCardLine, summary: leaseSummary, openPanel: leaseOpenPanel, closePanel: leaseClosePanel, installUi: leaseInstallUi, panelHtml: leasePanelHtml
+  };
+
+  // ---- mw59ef194 POP-OUT MAP + SWITCH LIST (NII_SHARED; main tab is the only source of truth)
+  const POP = {
+    VERSION: 'mw59ef194',
+    CH_PREFIX: 'nii-pop-194-',
+    WANT_KEY: 'nii-pop-194-want',          // remembers which pop-outs were open (NOT the game save)
+    FEED_KEY: 'nii-pop-194-feed-',         // storage-event fallback (NOT the game save)
+    MAP_HZ: 8, LIST_HZ: 4, PING_MS: 800,
+    SAVE_KEYS: /^nii-towns-v10|^nii-mattoon-test-v9|^nii-no-v9/,
+    PHONE_MAX: 899                     // hide pop-out UI on narrow or touch-only screens; phone play stays as in mw193
+  };
+  function popIsPhone() {
+    // Stephen tests on his phone: no new buttons, no reopen prompt, no live feed wrapping the main view.
+    if (typeof window === 'undefined' || typeof matchMedia !== 'function') return true;
+    try {
+      const narrow = matchMedia('(max-width: ' + POP.PHONE_MAX + 'px)').matches || (window.innerWidth || 0) < (POP.PHONE_MAX + 1);
+      const coarse = matchMedia('(pointer: coarse)').matches;
+      const fine = matchMedia('(pointer: fine)').matches || matchMedia('(any-pointer: fine)').matches;
+      return !!(narrow || (coarse && !fine));
+    } catch (e) { return (window.innerWidth || 0) < (POP.PHONE_MAX + 1); }
+  }
+  function popSlot() {
+    try {
+      const m = /[?&]test=(rep100|rep200|[a-z][a-z0-9]{2,15})(&|$)/i.exec(location.search);
+      const t = m ? m[1].toLowerCase() : null;
+      return t === 'rep200' ? 'rep200' : t === 'rep100' ? 'rep100' : (t || 'live');
+    } catch (e) { return 'live'; }
+  }
+  function popTownId() {
+    try { const e = (typeof NII !== 'undefined' && NII.env) ? NII.env() : null; if (e && e.town) return e.town; } catch (e) { }
+    try { const u = new URL(location.href).searchParams.get('town'); if (u) return u; } catch (e) { }
+    return 'mattoon';
+  }
+  function popTownName(id) { return ({ mattoon: 'Mattoon', neoga: 'Neoga', effingham: 'Effingham' })[id] || id; }
+  function popChName() { return POP.CH_PREFIX + popSlot(); }
+  function popStrip(s) { return String(s || '').replace(/<[^>]+>/g, '').replace(/&amp;/g, '&').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&#9776;/g, '☰').replace(/&rarr;/g, '→'); }
+  function popApi() {
+    try { if (window.__game && typeof __game.mapSnap === 'function') return { kind: 'mattoon', g: window.__game }; } catch (e) { }
+    try { if (window.__neoga && typeof __neoga.mapSnap === 'function') return { kind: 'neoga', g: window.__neoga }; } catch (e) { }
+    try { if (window.__effingham && typeof __effingham.mapSnap === 'function') return { kind: 'effingham', g: window.__effingham }; } catch (e) { }
+    return null;
+  }
+  function popMapSnap() {
+    const a = popApi();
+    if (a) { try { return a.g.mapSnap(); } catch (e) { } }
+    if (POP.liveSnap) { try { return POP.liveSnap(); } catch (e) { } }
+    try { const id = popTownId(); return window.NII && NII.mapTabs && NII.mapTabs.snap && NII.mapTabs.snap(id); } catch (e) { }
+    return null;
+  }
+  function popJobs() {
+    const town = popTownId(), name = popTownName(town), bar = document.getElementById('jobText'), st = document.getElementById('jobStatus');
+    const current = popStrip(bar && (bar.innerText || bar.textContent) || '');
+    const status = popStrip(st && (st.innerText || st.textContent) || '');
+    let title = 'Switch list · ' + name, day = null, tasks = [], sel = null, rep = null;
+    try {
+      const a = popApi();
+      if (a && a.kind === 'mattoon' && a.g) {
+        try { if (a.g.syncTasks) a.g.syncTasks(); } catch (e) { }
+        const S = a.g.state, list = (S && S.tasks) || (a.g.buildCustJobs ? a.g.buildCustJobs() : []);
+        tasks = (list || []).map(t => ({ id: t.id || t.key || t.text, done: !!t.done, sel: !!(S && t.id === S.sel), text: popStrip(t.text) }));
+        sel = S && S.sel; rep = S && S.rep; try { day = a.g.dayNo && a.g.dayNo(); } catch (e) { }
+        title = "Today's jobs · " + name;
+      } else if (a && a.g && a.g.jobs) {
+        const L = a.g.jobs() || [];
+        tasks = L.map((t, i) => ({ id: t.key || t.text || String(i), done: !!t.done, sel: !t.done && !L.slice(0, i).some(x => !x.done), text: popStrip(t.text) }));
+        title = name + ' jobs';
+      }
+    } catch (e) { }
+    if (!day) { try { const e = NII.env(); if (e && e.time != null) day = Math.floor(e.time / 86400) + 1; } catch (e) { } }
+    let sheet = null; try { sheet = slSheet({ pop: true }); } catch (e) { } // mw59ef195: the pop-out draws Danny's switch-list form from this
+    return { title, day, current, status, tasks, sel, rep, town, sheet };
+  }
+  // ---- channel (BroadcastChannel, storage-event fallback). Pop-outs never write the game save.
+  let popBC = null, popFeedTimer = 0, popLastMap = null, popLastList = null, popLastListJson = '';
+  function popPost(msg) {
+    msg.v = 1; msg.slot = popSlot(); msg.town = popTownId(); msg.build = POP.VERSION; msg.t = Date.now();
+    try { if (popBC) popBC.postMessage(msg); } catch (e) { }
+    // storage fallback for browsers without BroadcastChannel; never use a game-save key
+    try {
+      const copy = Object.assign({}, msg);
+      if (copy.typ === 'map' && copy.snap && popFeedTimer) return; // maps are frequent: only the interval write is used
+      const key = POP.FEED_KEY + popSlot();
+      localStorage.setItem(key, JSON.stringify(copy));
+    } catch (e) { }
+  }
+  function popSendMap(force) {
+    const snap = popMapSnap(); if (!snap) return;
+    // skip identical car paths to cut chatter (still ping so the pop-out knows we are alive)
+    const sig = snap.t + ':' + (snap.cars ? snap.cars.length : 0) + ':' + JSON.stringify(snap.cars || []);
+    if (!force && sig === popLastMap) return;
+    popLastMap = sig; popPost({ typ: 'map', snap });
+  }
+  function popSendList(force) {
+    const list = popJobs(); const js = JSON.stringify(list);
+    if (!force && js === popLastListJson) return;
+    popLastList = list; popLastListJson = js; popPost({ typ: 'list', list });
+  }
+  function popOnLook(x, y) {
+    const a = popApi();
+    try {
+      if (a && a.kind === 'mattoon' && a.g) {
+        const v = a.g.view && a.g.view();
+        if (v) { v.follow = false; if (v.x != null) v.x = x; }
+        if (a.g.follow && v) { /* leave follow off */ }
+        if (a.g.draw) a.g.draw();
+        return;
+      }
+      if (a && a.g && a.g.cam) { a.g.cam.follow = false; a.g.cam.x = x; a.g.cam.y = y; if (a.g.draw) a.g.draw(); }
+    } catch (e) { }
+  }
+  function popOnMsg(msg) {
+    if (!msg || msg.v !== 1 || msg.slot !== popSlot()) return;
+    if (msg.typ === 'look' && msg.x != null) popOnLook(msg.x, msg.y);
+    if (msg.typ === 'hello' || msg.typ === 'need') { popSendMap(true); popSendList(true); popPost({ typ: 'ping' }); }
+    if (msg.typ === 'bye' && msg.kind) popRemember(msg.kind, false);
+  }
+  function popOpenChan() {
+    try { popBC = new BroadcastChannel(popChName()); popBC.onmessage = ev => popOnMsg(ev.data); } catch (e) { popBC = null; }
+    window.addEventListener('storage', ev => {
+      if (!ev || ev.key !== POP.FEED_KEY + popSlot() || !ev.newValue) return;
+      try { popOnMsg(JSON.parse(ev.newValue)); } catch (e) { }
+    });
+  }
+  function popRemember(kind, on) {
+    let w = {}; try { w = JSON.parse(localStorage.getItem(POP.WANT_KEY) || '{}') || {}; } catch (e) { w = {}; }
+    if (on) w[kind] = 1; else delete w[kind];
+    w.slot = popSlot();
+    try { localStorage.setItem(POP.WANT_KEY, JSON.stringify(w)); } catch (e) { }
+  }
+  function popWanted() {
+    try { const w = JSON.parse(localStorage.getItem(POP.WANT_KEY) || '{}') || {}; return w.slot === popSlot() ? w : {}; } catch (e) { return {}; }
+  }
+  function popUrl(kind) {
+    const u = new URL(location.href);
+    u.searchParams.delete('fresh'); // never let a pop-out wipe a test save
+    u.searchParams.set('view', kind);
+    u.searchParams.set('town', popTownId());
+    const test = /[?&]test=([^&]+)/i.exec(location.search); if (test) u.searchParams.set('test', test[1]);
+    return u.pathname + u.search;
+  }
+  async function popPlaceWin(win, kind) {
+    if (!win || typeof window.getScreenDetails !== 'function') return; // browsers will not place windows on a given monitor without this API
+    try {
+      const sd = await window.getScreenDetails(); // permission prompt; same click that opened the window
+      const here = sd.currentScreen, others = (sd.screens || []).filter(s => s !== here);
+      const target = kind === 'map' ? others[0] : (others[1] || others[0]);
+      if (!target) return;
+      const w = Math.max(640, target.availWidth - 80), h = Math.max(480, target.availHeight - 80);
+      win.moveTo(target.availLeft + 40, target.availTop + 40);
+      win.resizeTo(w, h);
+    } catch (e) { /* permission denied or not available: the player drags the window once; the browser usually remembers */ }
+  }
+  function popOpen(kind, ev) {
+    if (ev) { ev.preventDefault(); ev.stopPropagation(); }
+    // window.open must run directly from the click, before any await, so the popup blocker allows it
+    const name = 'nii-pop-' + kind; // named window: a second click focuses the existing one instead of spawning a duplicate
+    const w = window.open(popUrl(kind), name, 'popup=1,width=1280,height=800,menubar=0,toolbar=0,location=0');
+    if (!w) { try { const h = popHost(); if (h && h.toast) h.toast('The browser blocked the pop-out. Allow pop-ups for this site.', 'bad'); } catch (e) { } return null; }
+    popRemember(kind, true);
+    popPlaceWin(w, kind);
+    setTimeout(() => { popSendMap(true); popSendList(true); }, 200);
+    return w;
+  }
+  function popHost() { try { for (const k of Object.keys(MT_HOSTS || {})) { const h = MT_HOSTS[k]; if (h && !(h.visit && h.visit())) return h; } } catch (e) { } return null; }
+  function popOfferReopen() {
+    const w = popWanted(); if (!w.map && !w.switchlist) return;
+    if (document.getElementById('popReopen')) return;
+    const bar = document.createElement('div'); bar.id = 'popReopen';
+    bar.style.cssText = 'position:fixed;left:50%;top:8px;transform:translateX(-50%);z-index:99970;background:#1c2b50;color:#fff;font:600 13px/1.3 -apple-system,Segoe UI,Roboto,Arial,sans-serif;padding:8px 10px;border-radius:10px;box-shadow:0 2px 10px rgba(0,0,0,.25);display:flex;gap:8px;align-items:center;flex-wrap:wrap;max-width:92vw';
+    bar.innerHTML = '<span>Reopen popped windows?</span>';
+    const mk = (lab, kind) => { const b = document.createElement('button'); b.type = 'button'; b.textContent = lab; b.style.cssText = 'font:700 12px sans-serif;padding:5px 10px;border:0;border-radius:8px;background:#f0a030;color:#1b2a4a;cursor:pointer'; b.addEventListener('click', ev => { popOpen(kind, ev); if (!popWanted().map && !popWanted().switchlist) bar.remove(); }); return b; };
+    if (w.map) bar.appendChild(mk('Map', 'map'));
+    if (w.switchlist) bar.appendChild(mk('Switch list', 'switchlist'));
+    const no = document.createElement('button'); no.type = 'button'; no.textContent = 'Not now'; no.style.cssText = 'font:600 12px sans-serif;padding:5px 10px;border:0;border-radius:8px;background:rgba(255,255,255,.2);color:#fff;cursor:pointer';
+    no.addEventListener('click', () => { try { localStorage.removeItem(POP.WANT_KEY); } catch (e) { } bar.remove(); });
+    bar.appendChild(no);
+    document.body.appendChild(bar);
+  }
+  function popTeardown() {
+    try { if (POP._raf) cancelAnimationFrame(POP._raf); } catch (e) { } POP._raf = 0;
+    try { if (popBC && popBC.close) popBC.close(); } catch (e) { } popBC = null;
+    ['popMapBtn', 'popListBtn', 'popReopen'].forEach(id => { const el = document.getElementById(id); if (el) el.remove(); });
+    POP._on = false;
+  }
+  function popInstallUi() {
+    if (typeof document === 'undefined' || !document.body) return;
+    if (popIsPhone()) { popTeardown(); return; } // phone / narrow / touch-only: leave the main view exactly as mw193
+    if (document.getElementById('popMapBtn')) return;
+    POP._on = true;
+    popOpenChan();
+    // wrap mapTabs.show so we can call a town's liveSnap without opening the in-game map
+    try {
+      const tabs = window.NII && NII.mapTabs;
+      if (tabs && tabs.show && !tabs._popWrapped) {
+        const orig = tabs.show.bind(tabs);
+        tabs.show = function (id, opts) { if (opts && opts.liveSnap) POP.liveSnap = opts.liveSnap; return orig(id, opts); };
+        tabs._popWrapped = true;
+      }
+    } catch (e) { }
+    const css = 'position:absolute;right:6px;z-index:4;height:28px;border-radius:8px;border:1px solid rgba(28,43,80,.35);background:rgba(255,255,255,.9);font:700 10px/1 -apple-system,Segoe UI,Roboto,Arial,sans-serif;color:#1c2b50;padding:0 7px;letter-spacing:.15px;white-space:nowrap';
+    const wrap = document.getElementById('scenewrap');
+    function mk(id, label, title, kind, top) {
+      const b = document.createElement('button'); b.id = id; b.type = 'button'; b.textContent = label; b.title = title; b.setAttribute('aria-label', title);
+      b.style.cssText = css + ';top:' + top + 'px';
+      b.addEventListener('click', ev => popOpen(kind, ev));
+      if (wrap) wrap.appendChild(b); else { b.style.position = 'fixed'; b.style.zIndex = '99980'; document.body.appendChild(b); }
+    }
+    // under the Lease button (which sits under TAGS / UNCOUPLE). Desktop / three-monitor use; they stay readable on a phone.
+    mk('popMapBtn', 'Pop out map', 'Open the yard map in another window (same map as the in-game Map button)', 'map', 102);
+    mk('popListBtn', 'Pop out switch list', "Open today's switch list in another window", 'switchlist', 134);
+    let lastMap = 0, lastList = 0, lastPing = 0;
+    function tick(now) {
+      if (now - lastMap > 1000 / POP.MAP_HZ) { lastMap = now; try { popSendMap(false); } catch (e) { } }
+      if (now - lastList > 1000 / POP.LIST_HZ) { lastList = now; try { popSendList(false); } catch (e) { } }
+      if (now - lastPing > POP.PING_MS) { lastPing = now; try { popPost({ typ: 'ping' }); } catch (e) { } }
+      POP._raf = requestAnimationFrame(tick);
+    }
+    POP._raf = requestAnimationFrame(tick);
+    if (!popIsPhone()) setTimeout(popOfferReopen, 600);
+    window.addEventListener('beforeunload', () => { try { popPost({ typ: 'main-bye' }); } catch (e) { } });
+    // if the window is later resized down to a phone, take the buttons and the live feed off so the layout matches mw193 again
+    try {
+      const mq = matchMedia('(max-width: ' + POP.PHONE_MAX + 'px)');
+      const onMQ = () => { if (popIsPhone()) popTeardown(); };
+      if (mq.addEventListener) mq.addEventListener('change', onMQ); else if (mq.addListener) mq.addListener(onMQ);
+    } catch (e) { }
+  }
+  const POP_API = {
+    version: POP.VERSION, CONFIG: POP, open: popOpen, snap: popMapSnap, jobs: popJobs, channel: popChName,
+    slot: popSlot, url: popUrl, send: () => { popSendMap(true); popSendList(true); }, lastList: () => popLastList,
+    isPhone: popIsPhone, teardown: popTeardown
+  };
+  // ---- mw59ef195 SWITCH LIST: Danny's v2c clipboard form (art/ui/switch-list/v2c) is the game's switch list, in every town (NII_SHARED, data only per town)
+function niiSlForm() {
+  // mw59ef195: Danny's pocket switch list v2c (art/ui/switch-list/v2c/) as live HTML. Used by the in-game list and by the pop-out page (same source in both).
+  // Blue ink #1b4388, rules #4a72a8, logo B top left. Pure functions of the `sheet` data; nothing here touches the game or the save.
+  const CSS = "@font-face { font-family: \"NSL Oswald\"; src: url(\"art/ui/switch-list/v2c/fonts/Oswald-Medium.ttf\") format(\"truetype\"); font-weight: 500; font-style: normal; font-display: block; } @font-face { font-family: \"NSL Antonio\"; src: url(\"art/ui/switch-list/v2c/fonts/Antonio-Bold.ttf\") format(\"truetype\"); font-weight: 700; font-style: normal; font-display: block; } @font-face { font-family: \"NSL Hand\"; src: url(\"art/ui/switch-list/v2c/fonts/PatrickHand-Regular.ttf\") format(\"truetype\"); font-weight: 400; font-style: normal; font-display: block; }.nsl{--logo-primary: #7a3426; --logo-secondary: #c6a44e; --logo-ivory: #f4efe2; --form-ink: #1b4388; --form-ink-deep: #1b4388; --form-rule: #4a72a8; --paper-hi: #f7edd6; --paper-mid: #f0e1c0; --paper-lo: #e6d2a8; --paper-edge: #c9b07e; --graphite: #2a2722; --graph-soft: rgba(42, 39, 34, 0.86); --board: #4a3122; --board-hi: #6a4a32; --board-lo: #2e1d14; --clip: #c5c8cc; --clip-dk: #8b9096; --tag-cust: #b3261e; --tag-icg: #dc621d; --tag-pc: #3b6a4f; --tag-nw: #1a1a1a;} .nsl,.nsl *{box-sizing:border-box} .nsl .clipboard{position: relative; background: linear-gradient(180deg, rgba(255,255,255,.08), transparent 18%), linear-gradient(90deg, rgba(0,0,0,.18), transparent 8%, transparent 92%, rgba(0,0,0,.22)), repeating-linear-gradient(90deg, rgba(0,0,0,.04) 0 2px, transparent 2px 5px), linear-gradient(145deg, var(--board-hi), var(--board) 40%, var(--board-lo)); border-radius: 4px; box-shadow: 0 1px 0 rgba(255,255,255,.12) inset, 0 -2px 0 rgba(0,0,0,.25) inset, 0 18px 40px rgba(0,0,0,.45), 0 4px 10px rgba(0,0,0,.3);} .nsl .clip{position: absolute; left: 50%; top: 0; transform: translate(-50%, -42%); z-index: 5; filter: drop-shadow(0 3px 3px rgba(0,0,0,.4));} .nsl .sheet{position: relative; background: radial-gradient(120% 80% at 50% 0%, rgba(255,255,255,.35), transparent 46%), radial-gradient(80% 60% at 100% 100%, rgba(90,60,20,.1), transparent 50%), linear-gradient(180deg, var(--paper-hi), var(--paper-mid) 55%, var(--paper-lo)); color: var(--form-ink); overflow: hidden;} .nsl .sheet::before{content: \"\"; position: absolute; inset: 0; pointer-events: none; z-index: 4; opacity: 0.33; mix-blend-mode: multiply; background-image: url(\"art/ui/switch-list/v2c/assets/paper-grain.svg\"); background-size: 280px 280px;} .nsl .sheet::after{content: \"\"; position: absolute; top: 0; bottom: 0; left: 38%; width: 14px; z-index: 3; pointer-events: none; background: linear-gradient(90deg, rgba(80,50,20,.00), rgba(80,50,20,.10) 40%, rgba(255,255,255,.22) 50%, rgba(80,50,20,.12) 62%, rgba(80,50,20,.00)); mix-blend-mode: multiply;} .nsl .sheet-inner{position: relative; z-index: 2; height: 100%; display: flex; flex-direction: column;} .nsl .edge-wear{position: absolute; inset: 0; pointer-events: none; z-index: 5; box-shadow: inset 0 0 0 1px rgba(90, 60, 25, .22), inset 0 8px 16px rgba(255,255,255,.12), inset 0 -10px 18px rgba(90,60,20,.08);} .nsl .hdr{display: grid; grid-template-columns: auto 1fr auto; align-items: center; gap: 0.7em; padding: 0.55em 0.75em 0.35em; border-bottom: none;} .nsl .logo{height: 5.6em; width: auto; display: block; filter: drop-shadow(0 1px 0 rgba(255,255,255,.25));} .nsl .titles{text-align: center; min-width: 0;} .nsl .road-name{font-family: \"NSL Antonio\", \"Arial Narrow\", sans-serif; font-weight: 700; font-size: 1.72em; letter-spacing: 0.085em; line-height: 1; color: var(--form-ink-deep); margin: 0; text-transform: uppercase;} .nsl .slogan{font-family: \"NSL Oswald\", \"Arial Narrow\", sans-serif; font-size: 0.58em; letter-spacing: 0.28em; color: #ee7414; margin: 0.28em 0 0.38em; text-transform: uppercase;} .nsl .form-title{font-family: \"NSL Oswald\", \"Arial Narrow\", sans-serif; font-weight: 500; font-size: 1.38em; letter-spacing: 0.34em; line-height: 1; color: var(--form-ink); margin: 0; text-transform: uppercase; padding: 0.18em 0 0.08em; border-top: 2.4px solid var(--form-ink); border-bottom: 2.4px solid var(--form-ink); box-shadow: 0 4px 0 var(--form-ink), 0 5px 0 var(--paper-hi); display: inline-block; padding-left: 0.6em; padding-right: 0.4em;} .nsl .form-meta{font-family: \"NSL Oswald\", \"Arial Narrow\", sans-serif; text-align: right; font-size: 0.52em; letter-spacing: 0.08em; line-height: 1.35; color: var(--form-ink); text-transform: uppercase; align-self: start; padding-top: 0.4em;} .nsl .form-meta .fn{display: block; font-size: 1.35em; letter-spacing: 0.12em; color: var(--form-ink-deep);} .nsl .job{display: grid; grid-template-columns: 1.15fr 1.25fr 1.2fr 0.9fr 1.2fr 1.4fr; gap: 0.2em 0.7em; padding: 0.45em 0.75em 0.5em; font-family: \"NSL Oswald\", \"Arial Narrow\", sans-serif; font-size: 0.55em; letter-spacing: 0.08em; text-transform: uppercase; color: var(--form-ink);} .nsl .job .fld{border-bottom: 1.2px solid var(--form-rule); min-height: 3.6em; display: flex; flex-direction: column; justify-content: flex-end; gap: 0.12em; padding: 0 0.1em 0.08em;} .nsl .job .fld .lab{position: static; font-size: 0.92em; letter-spacing: 0.12em; opacity: 0.95; line-height: 1;} .nsl .job .fld .hand{position: static; text-transform: none; letter-spacing: 0.01em; font-size: 2.05em; line-height: 1; align-self: flex-start;} .nsl .grid-wrap{flex: 1; padding: 0 0.55em 0.15em; min-height: 0;} .nsl table.list{width: 100%; border-collapse: collapse; table-layout: fixed; font-family: \"NSL Oswald\", \"Arial Narrow\", sans-serif; color: var(--form-ink-deep);} .nsl table.list thead th{font-weight: 500; text-transform: uppercase; letter-spacing: 0.06em; font-size: 0.50em; line-height: 1.15; padding: 0.35em 0.2em 0.28em; border: 1.15px solid var(--form-rule); background: rgba(27, 67, 136, 0.08); vertical-align: bottom; text-align: center;} .nsl table.list thead th .sub{display: block; font-size: 0.82em; letter-spacing: 0.04em; opacity: 0.85; margin-top: 0.1em;} .nsl table.list td{border: 1.05px solid var(--form-rule); height: var(--row-h, 3.15em); padding: 0 0.22em; vertical-align: middle; text-align: center; position: relative; overflow: hidden;} .nsl table.list tbody tr.blank td{height: var(--row-h, 3.15em);} .nsl .col-pos{width: 5.4%;} .nsl .col-init{width: 8.0%;} .nsl .col-num{width: 9.8%;} .nsl .col-com{width: 22.2%;} .nsl .col-dst{width: 14.8%;} .nsl .col-wt{width: 7.2%;} .nsl .col-ln{width: 7.2%;} .nsl .col-le{width: 6.2%;} .nsl .col-hm{width: 8.2%;} .nsl .col-un{width: 11.0%;} .nsl th.col-pos{background: rgba(27, 67, 136, 0.08);} .nsl .hand{font-family: \"NSL Hand\", \"Segoe Print\", cursive; font-weight: 400; color: var(--graph-soft); text-transform: none; letter-spacing: 0.01em; line-height: 1; display: inline-block; transform-origin: 50% 70%;} .nsl td .hand{font-size: 1.22em;} .nsl td.com .hand, .nsl td.dst .hand{font-size: 1.12em;} .nsl tr.r0 .hand{transform: rotate(-0.5deg);} .nsl tr.r1 .hand{transform: rotate(0.35deg);} .nsl tr.r2 .hand{transform: rotate(-0.25deg);} .nsl tr.r3 .hand{transform: rotate(0.45deg);} .nsl tr.r4 .hand{transform: rotate(-0.4deg);} .nsl tr.r5 .hand{transform: rotate(0.2deg);} .nsl tr.r6 .hand{transform: rotate(-0.3deg);} .nsl tr.r7 .hand{transform: rotate(0.4deg);} .nsl tr.done td{background: rgba(80, 60, 30, 0.03);} .nsl tr.done .strike{position: absolute; left: -2%; right: -2%; top: 52%; height: 0; z-index: 3; pointer-events: none;} .nsl tr.done .strike svg{width: 100%; height: 14px; display: block; margin-top: -7px; overflow: visible;} .nsl .foot{font-family: \"NSL Oswald\", \"Arial Narrow\", sans-serif; font-size: 0.42em; letter-spacing: 0.12em; text-transform: uppercase; color: var(--form-ink); display: flex; justify-content: space-between; padding: 0.35em 0.75em 0.45em; opacity: 0.9;} .nsl .dogear{position: absolute; right: 0; bottom: 0; width: 28px; height: 28px; z-index: 6; pointer-events: none; background: linear-gradient(135deg, transparent 49%, #d7c295 50%, #c4ad7a 100%); box-shadow: -2px -2px 4px rgba(80,50,20,.12); clip-path: polygon(100% 0, 100% 100%, 0 100%);} .nsl .sheet.compact .hdr{padding: 0.32em 0.55em 0.18em; gap: 0.45em;} .nsl .sheet.compact .logo{height: 3.35em;} .nsl .sheet.compact .road-name{font-size: 1.22em; letter-spacing: 0.07em;} .nsl .sheet.compact .slogan{font-size: 0.50em; margin: 0.16em 0 0.22em; letter-spacing: 0.22em;} .nsl .sheet.compact .form-title{font-size: 1.02em; letter-spacing: 0.26em; padding: 0.12em 0.45em 0.04em; box-shadow: 0 3px 0 var(--form-ink), 0 4px 0 var(--paper-hi);} .nsl .sheet.compact .form-meta{font-size: 0.46em; padding-top: 0.15em;} .nsl .sheet.compact .job{font-size: 0.48em; padding: 0.28em 0.55em 0.3em; gap: 0.15em 0.45em;} .nsl .sheet.compact .job .fld{min-height: 3.25em; padding: 0 0.08em 0.04em;} .nsl .sheet.compact .job .fld .hand{font-size: 1.85em;} .nsl .sheet.compact .job .fld .lab{font-size: 0.88em;} .nsl .sheet.compact table.list thead th{font-size: 0.46em; padding: 0.22em 0.12em 0.16em;} .nsl .sheet.compact td .hand{font-size: 1.18em;} .nsl .sheet.compact td.com .hand, .nsl .sheet.compact td.dst .hand{font-size: 1.05em;} .nsl .sheet.compact .foot{font-size: 0.38em; padding: 0.2em 0.55em 0.28em;} .nsl .sheet.compact .dogear{width: 18px; height: 18px;} .nsl tr.done td::after{content: \"\"; position: absolute; left: -1px; right: -1px; top: 48%; height: 2px; background: rgba(42, 39, 34, 0.72); transform: rotate(-0.7deg); z-index: 3; pointer-events: none; box-shadow: 0 1px 0 rgba(42, 39, 34, 0.28);} .nsl tr.add .hand{color:rgba(60,58,54,.72);} .nsl tr.add:nth-child(odd) .hand{transform:rotate(-1.1deg) skewX(-6deg);} .nsl tr.add:nth-child(even) .hand{transform:rotate(.9deg) skewX(-5deg);}";
+  const LOGO = 'art/logos/ni-i-prairie-route/v4/option-b-orange-blue-tight-256.png';
+  const W = 1060; // design width of the clipboard, in px (Danny's in-game placement)
+  const CLIP = '<svg class="clip" viewBox="0 0 220 86" width="220" height="86" aria-hidden="true"><defs><linearGradient id="nslcg" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#e7e9ec"/><stop offset="0.45" stop-color="#c4c7cc"/><stop offset="1" stop-color="#8e9399"/></linearGradient><linearGradient id="nslcg2" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="#9aa0a6"/><stop offset="0.5" stop-color="#dfe2e6"/><stop offset="1" stop-color="#8c9197"/></linearGradient></defs><rect x="18" y="38" width="184" height="36" rx="4" fill="url(#nslcg)" stroke="#6e7378" stroke-width="1.2"/><rect x="24" y="44" width="172" height="10" rx="2" fill="url(#nslcg2)" opacity="0.9"/><circle cx="38" cy="62" r="3.2" fill="#d5d8dc" stroke="#6e7378" stroke-width="0.7"/><circle cx="182" cy="62" r="3.2" fill="#d5d8dc" stroke="#6e7378" stroke-width="0.7"/><path d="M70 42 L70 22 Q70 8 110 8 Q150 8 150 22 L150 42" fill="none" stroke="#9aa0a6" stroke-width="7" stroke-linecap="round"/><path d="M70 42 L70 22 Q70 8 110 8 Q150 8 150 22 L150 42" fill="none" stroke="#e8eaee" stroke-width="3.2" stroke-linecap="round"/><rect x="78" y="64" width="64" height="14" rx="2" fill="#b8bcc1" stroke="#6e7378" stroke-width="0.8"/><rect x="82" y="67" width="56" height="4" rx="1" fill="#eceff2"/></svg>';
+  const COLS = ['pos', 'init', 'num', 'com', 'dst', 'wt', 'ln', 'le', 'hm', 'un'];
+  function esc(s) { return String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;'); }
+  function ensureCss(doc) {
+    doc = doc || document;
+    if (doc.getElementById('nslCss')) return;
+    const st = doc.createElement('style'); st.id = 'nslCss'; st.textContent = CSS; (doc.head || doc.documentElement).appendChild(st);
+  }
+  function cells(r) {
+    const hz = r.hz ? 'Y' : 'N';
+    return [r.pos == null ? '' : r.pos, r.init, r.num, r.com, r.dst, r.wt, r.ln, r.le, hz, r.hz ? r.un : ''];
+  }
+  function rowHtml(r, i) {
+    const cls = 'r' + (i % 8) + (r && r.done ? ' done' : '') + (r && r.add ? ' add' : '') + (r ? '' : ' blank');
+    const v = r ? cells(r) : COLS.map(() => '');
+    return '<tr class="' + cls + '"' + (r ? ' data-sl="' + esc(r.k || '') + '"' : '') + '>' + COLS.map((c, j) => '<td class="col-' + c + (c === 'com' ? ' com' : c === 'dst' ? ' dst' : '') + '"><span class="hand">' + esc(v[j]) + '</span></td>').join('') + '</tr>';
+  }
+  function html(sh, o) {
+    o = o || {}; sh = sh || {};
+    const rows = sh.rows || [], n = Math.max(rows.length + (o.extraBlank == null ? 1 : o.extraBlank), o.minRows || 8);
+    let tb = ''; for (let i = 0; i < n; i++) tb += rowHtml(rows[i] || null, i);
+    const fld = (lab, val) => '<div class="fld"><span class="lab">' + lab + '</span><span class="hand">' + esc(val) + '</span></div>';
+    return '<div class="nsl"><div class="clipboard" style="width:' + W + 'px;padding:50px 34px 24px">' + CLIP +
+      '<div class="sheet compact" style="font-size:16.5px;--row-h:2.42em;height:auto"><div class="sheet-inner">' +
+      '<div class="hdr"><img class="logo" src="' + LOGO + '" alt="NI&amp;I — The Prairie State Route"/><div class="titles"><p class="road-name">Northern Indiana and Illinois Railway</p><p class="slogan">The Prairie State Route</p><p class="form-title">Switch List</p></div><div class="form-meta"><span class="fn">Form SL-1</span>Rev. 9-75<br/>NI&amp;I Ry.</div></div>' +
+      '<div class="job">' + fld('Yard', sh.yard) + fld('Job', sh.job) + fld('Date', sh.date) + fld('Time', sh.time) + fld('Engine', sh.engine) + fld('Conductor', sh.conductor) + '</div>' +
+      '<div class="grid-wrap"><table class="list"><thead><tr><th class="col-pos">Pos<span class="sub">No.</span></th><th class="col-init">Init<span class="sub">Mark</span></th><th class="col-num">No.<span class="sub">Car</span></th><th class="col-com">Commodity</th><th class="col-dst">Destination</th><th class="col-wt">Wt<span class="sub">' + (sh.wtUnit === 'lb' ? 'Lbs' : 'Tons') + '</span></th><th class="col-ln">Ln<span class="sub">Feet</span></th><th class="col-le">L/E</th><th class="col-hm">Hazmat<span class="sub">Y or N</span></th><th class="col-un">UN No.</th></tr></thead><tbody>' + tb + '</tbody></table></div>' +
+      '<div class="foot"><span>NI&amp;I Ry. — Cross off moves when complete</span><span>Printed in U.S.A.</span></div></div><div class="edge-wear"></div><div class="dogear"></div></div></div></div>';
+  }
+  // scale the 1060 px board into `host`'s width; min = smallest scale (phones scroll sideways instead of shrinking the ink to nothing)
+  function fit(host, o) {
+    o = o || {};
+    const board = host.querySelector('.nsl .clipboard'), box = host.querySelector('.nsl-fit'); if (!board || !box) return 1;
+    let k = Math.max(0.2, (host.clientWidth - (o.pad == null ? 16 : o.pad)) / W);
+    k = Math.min(o.max || 1, k); if (o.min && k < o.min) k = o.min;
+    board.style.transformOrigin = '0 0'; board.style.transform = 'scale(' + k + ')';
+    box.style.width = Math.round(W * k) + 'px'; box.style.height = Math.round(board.offsetHeight * k + 28 * k) + 'px';
+    return k;
+  }
+  return { html, ensureCss, fit, W, LOGO, CSS_LEN: CSS.length };
+}
+  const SLF = niiSlForm();
+  const SLC = {
+    VERSION: 'mw59ef195',
+    // ---- one-line settings (Stephen's open questions; these are the defaults)
+    INIT_STYLE: 'NII',          // INIT column for our own cars: 'NII' (as the callsheet prints it) or 'NI&I'
+    DATE_STYLE: 'short',        // 'short' = Mon 29 Sep 75 (as drawn on the form); 'long' = Monday, 29 Sep 1975 (callsheet dateLabel)
+    POS_ORIGIN: 'head',         // 'head' = POS 1 is the car next to the engine (head end); 'rear' counts from the far end
+    WT_UNIT: 'tons',            // 'tons' (gross, as the car cards show) or 'lb'
+    POP_LIVE_POS: true,         // Stephen has NOT confirmed live POS in the pop-out. true = the pop-out's POS follows the train live; false = it shows POS as first written
+    // ---- other knobs
+    JOB_LABEL: '{town} Local',  // the player's own train has no callsheet job; same style as callsheet jobName(): 'Mattoon Local'
+    MIN_ROWS: 8,                // blank ruled lines so the form always looks like a form
+    SCAN_MS: 1000,              // how often the pencil book looks at the yard (all towns, phone too; reads only)
+    BOOK_KEY: 'nii-sl-195-',    // + slot + '-' + town. A per-day pencil book (NOT a game-save key; the loader clears it with ?fresh=1)
+    PHONE_MIN_SCALE: 0.62       // under 700 px wide the 1060 px form scrolls sideways at this scale instead of shrinking further
+  };
+  // Hazmat flag and UN/NA number by commodity. A commodity not listed here is NOT hazmat (N). `un` prints under UN NO. only when hazmat is Y.
+  // Sources: the standard UN / NA identification numbers as listed in the 49 CFR 172.101 Hazardous Materials Table (Federal Register 45 FR 34560, 22 May 1980, HM-126A) and the UN Recommendations.
+  // `sure:false` rows are judgement calls Danny / Stephen should confirm (flagged in PUBLISH.md): the number is real but whether the game's commodity is that product is a guess.
+  const SL_HAZ = [
+    { re: /anhydrous ammonia|^ammonia/i, un: 'UN1005', name: 'Ammonia, anhydrous', sure: true },
+    { re: /^lpg$|liquefied petroleum|^lp[- ]?gas/i, un: 'UN1075', name: 'Petroleum gases, liquefied (LPG)', sure: true, note: 'plain propane is UN1978; the game only ships "LPG" (Danny asked for 1075)' },
+    { re: /^propane/i, un: 'UN1978', name: 'Propane', sure: true },
+    { re: /heating oil|fuel oil/i, un: 'NA1993', name: 'Fuel oil, No. 2 (combustible liquid)', sure: false, note: 'NA1993 is the combustible-liquid / fuel-oil ID; whether a 1975 fuel-oil tank car was placarded is unconfirmed' },
+    { re: /^paint\b/i, un: 'UN1263', name: 'Paint (flammable)', sure: false, note: 'paint in a house-freight boxcar: flammable-paint number; latex would not be hazmat' },
+    { re: /farm chemical|pesticide|herbicide/i, un: 'UN2588', name: 'Pesticide, solid, toxic, n.o.s.', sure: false, note: '"Farm chemicals" is generic; no single number covers it' }
+  ];
+  // not hazmat on purpose (listed so the report can say so): UAN solution (nitrogen fertilizer solution), Bagged fertilizer, Soda Ash, Ground Limestone, Glass Sand, Coal (stoker), grain, scrap, merchandise.
+  function slHazOf(c) { if (!c) return null; for (let i = 0; i < SL_HAZ.length; i++) if (SL_HAZ[i].re.test(String(c))) return SL_HAZ[i]; return null; }
+  function slIsTank(v) { return /tank/i.test(String(v && v.type || '') + ' ' + String(v && v.art || '')); }
+  const SL_ST = { slot: null, town: null, day: null, first: true, rows: [], lastC: {}, t: 0, pos: {}, posOf: {}, scanAt: 0, sig: '', train: [], ctx: null };
+  function slDate(day) {
+    const d = new Date(Date.UTC(1975, 8, 29) + ((day || 1) - 1) * 86400000); // Day 1 = Mon 29 Sep 1975 (game.js START_DATE)
+    const WD = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'], MO = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+    if (SLC.DATE_STYLE === 'long') return WD[d.getUTCDay()] + ', ' + d.getUTCDate() + ' ' + MO[d.getUTCMonth()] + ' ' + d.getUTCFullYear();
+    return WD[d.getUTCDay()].slice(0, 3) + ' ' + d.getUTCDate() + ' ' + MO[d.getUTCMonth()] + ' ' + String(d.getUTCFullYear()).slice(-2);
+  }
+  function slTxt(id) { const el = document.getElementById(id); return el ? String(el.innerText || el.textContent || '').trim() : ''; }
+  function slEnvTime() { try { const e = NII.env(); if (e && e.time != null) return e.time; } catch (e) { } return null; }
+  // everything the form needs from the running town, read only. Mattoon: __game.state; Neoga / Effingham: __neoga.S / __effingham.S (cuts of vehicles).
+  function slCtx() {
+    const a = popApi(); if (!a) return null; const g = a.g, kind = a.kind, town = kind;
+    let cars = [], train = [], time = null, day = null, locos = [], jobsAt = null, cutOf = null;
+    const isLoco = v => !!(isLocoUnit(v)), isCab = v => !!(isCaboose(v));
+    if (kind === 'mattoon') {
+      const S = g.state; if (!S || !S.veh) return null;
+      time = S.time; day = g.dayNo ? g.dayNo() : null;
+      for (const v of Object.values(S.veh)) { if (isLoco(v)) locos.push(v); else if (!isCab(v)) cars.push(v); }
+      try { const lc = g.locoCons && g.locoCons(); const ids = lc && lc.veh; if (ids) train = ids.map(id => S.veh[id]).filter(Boolean); } catch (e) { }
+    } else {
+      const S = g.S; if (!S || !S.cuts) return null; time = slEnvTime(); day = g.dayNo ? g.dayNo() : null;
+      cutOf = new Map();
+      for (const c of S.cuts) for (const v of (c.veh || [])) { cutOf.set(v, c); if (isLoco(v)) locos.push(v); else if (!isCab(v)) cars.push(v); }
+      try { const lc = g.liveCut && g.liveCut(); if (lc) train = (lc.veh || []).slice(); } catch (e) { }
+      try { const L = g.jobs ? g.jobs() : []; jobsAt = new Set(); L.forEach(j => (j.at || []).forEach(v => jobsAt.add(v))); } catch (e) { }
+    }
+    if (day == null) { const m = /Day\s+(\d+)/i.exec(slTxt('day')); day = m ? +m[1] : (time != null ? Math.floor(time / 86400) + 1 : 1); }
+    return { a, g, kind, town, cars, train, time, day, locos, jobsAt, cutOf, isLoco, isCab };
+  }
+  // POS: cars in the engine's train, counted from the engine outward (head end = 1). Blank for a car that is not in the train. Locos and cabooses are not counted.
+  function slPositions(cx) {
+    const out = {}, t = cx.train; if (!t.length) return out;
+    const li = t.findIndex(v => cx.isLoco(v)); let seq;
+    if (li < 0) seq = t.slice(); else if (li === 0) seq = t.slice(1); else if (li === t.length - 1) seq = t.slice(0, -1).reverse(); else seq = t.slice(li + 1).concat(t.slice(0, li).reverse());
+    seq = seq.filter(v => !cx.isLoco(v) && !cx.isCab(v));
+    seq.forEach((v, i) => { out[v.id] = SLC.POS_ORIGIN === 'rear' ? seq.length - i : i + 1; });
+    return out;
+  }
+  // is this car part of today's work, and is its move still open? true = open, false = finished / being worked, null = not on the list
+  function slOpenState(cx, v) {
+    if (isIdleNiiEmpty(v)) return null;
+    const d = String(v.dest || ''); if (!d || d === 'HOLD') return null;
+    if (cx.kind === 'mattoon') {
+      try { if (cx.g.carDest && cx.g.carDest(v) === 'CIC HOLD') return null; } catch (e) { }
+      if (v.work) return false;
+      let n = null; try { n = cx.g.needOf ? cx.g.needOf(v) : null; } catch (e) { }
+      if (n) return true;
+      if (/^(EF|NG) /.test(d) || (/-INT$/.test(d) && d !== 'IC-INT')) return true; // goes south: open until the train takes it out of the yard
+      return false;
+    }
+    if (v.work) return false;
+    try { if (cx.g.ngHeld && cx.g.ngHeld(v, cx.g.standingCars ? cx.g.standingCars() : undefined)) return null; } catch (e) { }
+    const own = cx.kind === 'neoga' ? /^NG / : /^EF /;
+    if (own.test(d)) return !(cx.jobsAt && cx.jobsAt.has(v));
+    if (/-INT$/.test(d)) { // the town's own interchange track counts as delivered; every other interchange means the train takes it out of town
+      const here = (cx.kind === 'neoga' && d === 'NW-INT') || (cx.kind === 'effingham' && d === 'PC-INT');
+      if (here) { const c = cx.cutOf && cx.cutOf.get(v); const IX = cx.kind === 'neoga' ? ['NWI'] : ['IX1', 'IX2', 'PCX', 'IX1W', 'IX1E', 'IX2W', 'IX2E', 'IXC']; if (c && !(c.veh || []).some(cx.isLoco) && (c.path || []).length && c.path.every(s => IX.indexOf(s.t) >= 0)) return false; }
+      return true;
+    }
+    if (/^(EF|NG) /.test(d)) return true; // another town's customer: take it there
+    return false;
+  }
+  function slRoad(cx, v) {
+    let r = null; try { r = cx.g.roadOf ? cx.g.roadOf(v) : null; } catch (e) { }
+    r = String(r || v.road || 'NII'); if (/^NI&?I$/i.test(r)) r = SLC.INIT_STYLE === 'NI&I' ? 'NI&I' : 'NII';
+    return r;
+  }
+  function slFields(cx, v) {
+    let l = null; try { l = liveLoad(v, cx.time); } catch (e) { } if (!l && v.load && !v.work) l = v.load;
+    const com = l && (l.c || 'Freight') ? (l.c || 'Freight') : null;
+    if (com) { SL_ST.lastC[v.id] = com; }
+    let hz = null;
+    if (com) hz = slHazOf(com);
+    else if (slIsTank(v)) { // a residue empty keeps its hazmat flag and UN number: the last thing the car carried, else what the car is for
+      let c = SL_ST.lastC[v.id] || null;
+      if (!c) { try { if (isLpgTank(v)) c = 'LPG'; } catch (e) { } }
+      if (!c) { const d = String(v.dest || ''); c = d === 'IFS NH3' ? 'Anhydrous ammonia' : d === 'NG OIL' ? 'Fuel oil' : d === 'EF PROPANE' ? 'LPG' : null; }
+      hz = slHazOf(c);
+    }
+    let ln = 50; try { ln = Math.round(carLen(v)); } catch (e) { }
+    // WT = gross tons on the rails: tare + the load shown right now (so it counts up/down while a car loads/unloads); v.wt is used when the tare is unknown
+    let tare = v.tare != null ? +v.tare : null;
+    if (!(tare > 0)) { try { tare = stencilTareT(v); } catch (e) { tare = null; } }
+    if (!(tare > 0)) { try { tare = +cx.g.TYPES[v.type].tare || null; } catch (e) { tare = null; } }
+    const wt = tare > 0 ? Math.round(tare + (l ? Math.max(0, +l.t || 0) : 0)) : Math.round(+v.wt || 0), d = String(v.dest || '');
+    return { init: slRoad(cx, v), num: String(v.num || ''), com: com || 'EMPTY', dst: d === 'IC-INT' ? 'ICG-INT' : d, wt: SLC.WT_UNIT === 'lb' ? String(wt * 2000) : String(wt), ln: String(ln), le: com ? 'L' : 'E', hz: !!hz, un: hz ? (hz.un.indexOf('UN') === 0 ? hz.un.slice(2) : hz.un) : '' };
+  }
+  function slBookKey(slot, town) { return SLC.BOOK_KEY + slot + '-' + town; }
+  function slLoadBook(slot, town) { try { const b = JSON.parse(localStorage.getItem(slBookKey(slot, town)) || 'null'); if (b && Array.isArray(b.rows)) return b; } catch (e) { } return null; }
+  function slSaveBook() { try { const s = JSON.stringify({ day: SL_ST.day, t: SL_ST.t, rows: SL_ST.rows, lastC: SL_ST.lastC }); if (s !== SL_ST.sig) { SL_ST.sig = s; localStorage.setItem(slBookKey(SL_ST.slot, SL_ST.town), s); } } catch (e) { } }
+  // one pass over the yard: opens a pencil row for every car with a move to make, scratches out rows whose move is finished (or whose car has left)
+  function slScan(force) {
+    const now = Date.now(); if (!force && SL_ST.ctx && now - SL_ST.scanAt < 250) return SL_ST.ctx;
+    const cx = slCtx(); if (!cx) return null; SL_ST.scanAt = now;
+    const slot = popSlot();
+    if (SL_ST.slot !== slot || SL_ST.town !== cx.town || SL_ST.day !== cx.day) {
+      const b = SL_ST.slot === slot && SL_ST.town === cx.town ? null : slLoadBook(slot, cx.town);
+      SL_ST.slot = slot; SL_ST.town = cx.town;
+      if (b && b.day === cx.day && !(cx.time != null && b.t != null && cx.time < b.t)) { SL_ST.day = b.day; SL_ST.rows = b.rows; SL_ST.lastC = b.lastC || {}; SL_ST.first = false; SL_ST.sig = JSON.stringify({ day: b.day, t: b.t, rows: b.rows, lastC: b.lastC || {} }); }
+      else { SL_ST.day = cx.day; SL_ST.rows = []; SL_ST.first = true; SL_ST.sig = ''; if (!(b && b.day === cx.day)) SL_ST.lastC = b && b.lastC ? b.lastC : SL_ST.lastC; }
+    } else if (cx.time != null && SL_ST.t && cx.time < SL_ST.t - 60) { SL_ST.rows = []; SL_ST.first = true; SL_ST.lastC = {}; SL_ST.sig = ''; } // clock went backwards: a restart
+    SL_ST.t = cx.time != null ? cx.time : SL_ST.t;
+    const posOf = slPositions(cx), open = [], seen = new Set();
+    for (const v of cx.cars) {
+      const f = slFields(cx, v); // (also remembers what each car last carried)
+      const st = slOpenState(cx, v); if (st !== true) continue;
+      open.push({ v, f, k: v.id + '|' + String(v.dest || '') });
+    }
+    const fresh = [];
+    for (const o of open) {
+      seen.add(o.k);
+      let r = SL_ST.rows.find(x => x.k === o.k);
+      if (!r) { r = { k: o.k, id: o.v.id, done: false, add: !SL_ST.first, pos0: posOf[o.v.id] == null ? null : posOf[o.v.id], f: o.f }; fresh.push(r); }
+      else if (!r.done) r.f = o.f;
+      else if (r.done) { r.done = false; r.f = o.f; } // a move that opened again (the car was pulled back out)
+    }
+    if (SL_ST.first) fresh.sort((x, y) => (x.pos0 == null ? 1e9 : x.pos0) - (y.pos0 == null ? 1e9 : y.pos0)); // the printed list reads in train order
+    fresh.forEach(r => SL_ST.rows.push(r));
+    for (const r of SL_ST.rows) if (!r.done && !seen.has(r.k)) r.done = true; // finished, or left the yard with the train
+    SL_ST.first = false; SL_ST.posOf = posOf; SL_ST.train = cx.train; SL_ST.ctx = cx;
+    slSaveBook();
+    return cx;
+  }
+  function slEngineLabel(cx) {
+    let v = null; try { const id = cx.g.myEngineId ? cx.g.myEngineId() : null; if (id) v = cx.locos.find(x => x.id === id) || null; } catch (e) { }
+    if (!v) v = cx.train.find(x => cx.isLoco(x)) || cx.locos[0] || null;
+    try { return v ? locoLabel(v, cx.g.TYPES) : ''; } catch (e) { return v ? String(v.num || '') : ''; }
+  }
+  function slConductor(cx) {
+    let P = null;
+    try { if (cx.kind === 'mattoon') P = cx.g.state.people; else { const e = NII.env(); P = e && e.towns && e.towns.mattoon && e.towns.mattoon.people; } } catch (e) { }
+    if (!Array.isArray(P)) return '';
+    const cs = P.filter(p => p && p.craft === 'conductor'); if (!cs.length) return '';
+    const here = cs.filter(p => p.reportTown === cx.town || p.location === cx.town), pool = here.length ? here : cs;
+    pool.sort((a, b) => String(a.seniority || '').localeCompare(String(b.seniority || ''))); // the senior conductor reporting at this yard (no live crew is assigned to the player's own train)
+    return pool[0].name || '';
+  }
+  // the sheet the form draws. o.pop = for the pop-out (POP_LIVE_POS decides whether POS follows the train)
+  function slSheet(o) {
+    o = o || {}; const cx = slScan(false); if (!cx) return null;
+    const rows = SL_ST.rows.map(r => {
+      const live = SL_ST.posOf[r.id]; let pos = live == null ? null : live;
+      if (o.pop && !SLC.POP_LIVE_POS) pos = r.pos0;
+      if (r.done && !(o.pop && !SLC.POP_LIVE_POS)) pos = live == null ? null : live;
+      return Object.assign({ k: r.k, pos, done: !!r.done, add: !!r.add }, r.f);
+    });
+    const yard = popTownName(cx.town), clock = slTxt('clock') || '';
+    return { yard, job: SLC.JOB_LABEL.replace('{town}', yard), date: slDate(cx.day), time: clock, engine: slEngineLabel(cx), conductor: slConductor(cx), rows, wtUnit: SLC.WT_UNIT, day: cx.day, town: cx.town, posLive: !o.pop || SLC.POP_LIVE_POS };
+  }
+  // ---- the in-game view: tap the job bar (where the list used to open) to take the switch list out of your pocket
+  let slEl = null, slTimer = 0, slLastHtml = '';
+  function slClose() { if (!slEl) return; try { clearInterval(slTimer); } catch (e) { } slTimer = 0; slEl.remove(); slEl = null; slLastHtml = ''; document.removeEventListener('keydown', slKey, true); }
+  function slKey(ev) { if (ev.key === 'Escape') { ev.preventDefault(); ev.stopPropagation(); slClose(); } }
+  function slRender() {
+    if (!slEl) return; const sh = slSheet({}); if (!sh) return;
+    const h = SLF.html(sh, { minRows: SLC.MIN_ROWS }); const sc = slEl.querySelector('#nslScroll'), fit = slEl.querySelector('.nsl-fit');
+    if (h !== slLastHtml) { slLastHtml = h; fit.innerHTML = h; }
+    const narrow = (window.innerWidth || 1000) < 700;
+    SLF.fit(sc, { min: narrow ? SLC.PHONE_MIN_SCALE : 0.3, max: 1.15, pad: 16 });
+  }
+  function slOpenView() {
+    SLF.ensureCss(); if (!slScan(true)) return false;
+    if (slEl) { slRender(); return true; }
+    const bg = document.createElement('div'); bg.id = 'nslBg';
+    bg.style.cssText = 'position:fixed;left:0;top:0;right:0;bottom:0;z-index:70;background:rgba(10,16,30,.62);display:flex;flex-direction:column;overscroll-behavior:contain';
+    const bs = 'min-height:44px;padding:0 16px;border-radius:10px;border:0;font:700 15px/1 -apple-system,Segoe UI,Roboto,Arial,sans-serif;cursor:pointer';
+    bg.innerHTML = '<div id="nslBar" style="flex:0 0 auto;display:flex;gap:8px;justify-content:flex-end;padding:8px 10px;padding-top:calc(8px + env(safe-area-inset-top,0px))"><button type="button" id="nslJobs" style="' + bs + ';background:#e9e4d8;color:#1c2b50">Jobs and reputation</button><button type="button" id="nslClose" style="' + bs + ';background:#1c2b50;color:#fff">Close</button></div><div id="nslScroll" style="flex:1 1 auto;min-height:0;overflow:auto;-webkit-overflow-scrolling:touch;padding:0 8px 22px"><div class="nsl-fit" style="margin:0 auto;position:relative"></div></div>';
+    document.body.appendChild(bg); slEl = bg;
+    bg.querySelector('#nslClose').addEventListener('click', slClose);
+    bg.querySelector('#nslJobs').addEventListener('click', () => { slClose(); const jb = document.getElementById('jobbar'); if (jb) { window.__slPass = true; try { jb.click(); } finally { window.__slPass = false; } } });
+    bg.addEventListener('click', ev => { if (ev.target === bg || ev.target.id === 'nslScroll' || ev.target.classList.contains('nsl-fit')) slClose(); });
+    document.addEventListener('keydown', slKey, true);
+    slRender(); slTimer = setInterval(slRender, 1000);
+    window.addEventListener('resize', slRender);
+    return true;
+  }
+  let slInstalled = false;
+  function slInstallUi() {
+    if (slInstalled || typeof document === 'undefined' || !document.body) return; slInstalled = true;
+    // capture phase: the job bar used to open the old jobs list; it now opens the switch list (the old list stays one tap away: "Jobs and reputation", and the menu)
+    document.addEventListener('click', ev => {
+      if (window.__slPass) return; const t = ev.target; const jb = t && t.closest ? t.closest('#jobbar') : null; if (!jb) return;
+      if (!popApi()) return;
+      ev.preventDefault(); ev.stopPropagation(); ev.stopImmediatePropagation(); slOpenView();
+    }, true);
+    setInterval(() => { try { slScan(false); } catch (e) { } }, SLC.SCAN_MS);
+  }
+  const SL_API = {
+    version: SLC.VERSION, CONFIG: SLC, HAZ: SL_HAZ, hazOf: slHazOf, scan: slScan, sheet: slSheet, open: slOpenView, close: slClose, form: SLF,
+    state: () => SL_ST, isOpen: () => !!slEl, date: slDate
+  };
   // ---- mw59ef184 OBLIQUE / UPRIGHT BUILDING LAYERS (Danny Midstate, reusable)
   const OBLIQUE_ART_IM = {};
   function obliqueImg(src) { if (!src) return null; let i = OBLIQUE_ART_IM[src]; if (!i) { i = new Image(); i.src = src; OBLIQUE_ART_IM[src] = i; } return i; }
@@ -4463,7 +6288,79 @@ window.NII_SHARED = (() => {
     list.sort((a, b) => a.cost - b.cost);
     return { kind: 'block', block: list[0] || null };
   }
-  return { kick: KICK_API, shop: SHOP_API, maint: MAINT_API, occlude: OCC_API, artPicSrc: artPicSrc, routeNormEnd: routeNormEnd, routeSameEnd: routeSameEnd, routeIsTarget: routeIsTarget, routeCoupleHit: routeCoupleHit, routeWrongEnd: routeWrongEnd, routePickEnd: routePickEnd, routeEndMsg: routeEndMsg, routePastStop: routePastStop, routeBlame: routeBlame, f7: F7_API, mu: MU_API, seeThrough: SEE_THROUGH_API, oblique: OBLIQUE_API, locoLabel, locoTypeName, ART_L, carLen, syncCarLen, tagShow, tagColors, CUST, repairRoute, ROUTE_DIRECT, ROAD_ROUTE, normRoad, TOWN_IX, setPlacePicker, ownerRoad, farRoadOf, routeMain, routeAlt, pickRoute, routeRelease, nwPickup, nwMsg, NW_REP_CUT, NW_WRONG_FEE, numSeries, seriesOf, seriesKind, inSeries, seriesBlocks, healNumSeries, firstFreeNum, collectVehs, carRoad, usedNums, freeNum, PS1, NG, ngRng, ngRelease, ngRoll, ngAway, CABOOSE_RULE, cabOK, CABOOSE_TOAST, hopperArt, BLUE_FLAG, SPOT_REP, HOUSE_DOOR_FLAGS, blueFlags, wbCard, wbStamp, STOP_DEC, AP_MOVES, AP, PLAN, apVdes, apAccel, PICK, standHitR, audioOn, sfx, SUBDIVS, drawTags, tagLoad, liveLoad, liveLoadLine, workFrac, workKind, ECON, STORAGE_DAY, PHY, FUEL_CAP, TRUCK_GAL, TRUCK_COST, isLease, switchFee, hireRate, hireSpecOf, hireLine, demurrage, crewFuel, driveStep, consume, fuelGph, RESTART_HTML, VIEW_CARS, LPG_ART, GON_ART, PS2_ART, CF_ART, CF_GRAIN_ART, PS2K_GRAIN_ART, PS2K_GRAIN_SHARE, beamFree, LIME_ART, CF_GRAIN_SHARE, OWNER_VIA, ownerVia, biasVia, isNii, isCaboose, isLocoUnit, isRevenueFreight, cabooseMarks, cabooseTag, CABOOSE_TAG, markCaboose, healNonRevenue, openVias, openTowns, viaToDest, destToVia, townOfCustomer, townOfIx, haulMiles, HAUL_MILES, freightPay, roadToVia, pickNiiOutbound, flipVia, emptyNiiDest, parkNiiEmpty, migrateNiiEmpties, stampRelease, niiGoAway, niiKind, niiKindFits, NII_REQ_CUST, niiEligibleCustomers, niiPickOutLoad, isIdleNiiEmpty, niiOnEngine, collectIdleNii, assignNiiRequest, runNiiRequests, isPropaneDest, isIfsDest, isLpgTank, isOtherTank, carDestOk, pickViewCar, isScrapDest, isGon, isGlassDest, isGrainDest, jobHours, elevDelayNote, ELEV_DELAY, isPs2, isCf, isCf2, cfGrainOk, GLASS_MOVES, pickGlassMove, pickGrainCar, SAND_ART, ACF_2BAY_ART, SODA_OUTSTANDING_CAP, isSodaAshCar, sodaOutstandingCount, LIME_OUTSTANDING_CAP, isLimeCar, limeOutstandingCount, BURGESS_LUMBER, BURGESS_MATERIALS, BURGESS_SHIPPER_GAP, pickBurgessMove, stencilOf, stencilTareT, stencilCapT, applyStencil, clampLoadToStencil, GLASS_SHIPPERS, SODA_GREEN_RIVER, SODA_SP, SODA_OTHER, BOTTLE_CONSIGNEES, pickGlassShipper, pickBottleConsignee, EF_WEEK, efWeekPlan, efSeason, BEAM, beamFleet, blockTogether, isBeamArt, isBeamMeta, scrapKindOf, scrapLoadOf, scrapOverlayKey, withScrapLoad, prefetchScrapLoads, armScrapGon, prepareScrapGons, setIgcxPlaces, igcxPlaces, igcxForceArt, isIgcx, isIgcxArt, igcxFleet, igcxReady, igcxRtDays, igcxMonthQuota, igcxWeekCuts, igcxFree, igcxIdleHome, igcxAtHome, igcxGoAway, igcxTick, igcxRouteRelease, igcxSimulateYear, igcxRoster, igcxArtKey, igcxPaintOf, igcxVariantOf, IGCX_FLEET_SIZE, IGCX_AWAY_MAX, IGCX_NW_CUT, efRoll, EF };
+
+  // mw59ef190: scenery pictures can go missing mid-game (memory pressure, a cache clearing image.src, a lost canvas).
+  // Keep each picture's source, reload it, and let the next frame draw the real art again — no refresh, no permanent fallback to boxes.
+  const SCENERY_SRC = {}, SCENERY_IM = {}, SCENERY_TRY = {};
+  const SCENERY_RETRY_MS = 1500, SCENERY_RETRY_MAX = 8;
+  function sceneryAlive(im) { return !!(im && (im.complete !== false) && (im.naturalWidth || im.width)); }
+  function sceneryLost(im) {
+    if (!im) return true;
+    if (!im.complete && im.src) return false;
+    return !sceneryAlive(im) || !im.src;
+  }
+  function scenerySrcOf(key, hint) {
+    if (hint) return hint;
+    if (SCENERY_SRC[key]) return SCENERY_SRC[key];
+    try {
+      const k = (key && String(key).indexOf('B:') === 0) ? String(key).slice(2) : key;
+      const TA = (typeof window !== 'undefined' && window.NII_TOWN_ART) || {};
+      const B = (typeof window !== 'undefined' && window.NII_CORE && window.NII_CORE.BART) || {};
+      return TA[k] || B[k] || TA[key] || B[key] || null;
+    } catch (e) { return null; }
+  }
+  function sceneryRegister(key, src, im) {
+    if (key == null) return im || null;
+    if (src) SCENERY_SRC[key] = src;
+    if (im) SCENERY_IM[key] = im;
+    return im || SCENERY_IM[key] || null;
+  }
+  function sceneryBind(map, prefix) {
+    if (!map) return;
+    const p = prefix || '';
+    for (const k of Object.keys(map)) { const src = map[k]; if (typeof src === 'string') sceneryRegister(p + k, src); }
+  }
+  function sceneryGet(key, src) {
+    src = src || scenerySrcOf(key);
+    if (src && !SCENERY_SRC[key]) SCENERY_SRC[key] = src;
+    let im = SCENERY_IM[key];
+    if (!sceneryLost(im)) return im;
+    if (im && !im.complete && im.src) return im;
+    const now = Date.now(), tries = SCENERY_TRY[key] || { n: 0, t: 0 };
+    if (tries.n >= SCENERY_RETRY_MAX && now - tries.t < 30000) return im || null;
+    if (tries.t && now - tries.t < SCENERY_RETRY_MS && tries.n) return im || null;
+    const url = SCENERY_SRC[key] || src;
+    if (!url) return im || null;
+    try {
+      if (im) { try { im.onload = im.onerror = null; } catch (e) {} }
+      im = new Image();
+      im.decoding = 'async';
+      im.onload = () => { SCENERY_TRY[key] = { n: 0, t: 0 }; };
+      im.onerror = () => { SCENERY_TRY[key] = { n: (tries.n || 0) + 1, t: Date.now() }; };
+      im.src = url;
+      SCENERY_IM[key] = im;
+      SCENERY_TRY[key] = { n: tries.n, t: now };
+      return im;
+    } catch (e) { return im || null; }
+  }
+  function sceneryRecover(key, im, src) {
+    if (src && key) SCENERY_SRC[key] = SCENERY_SRC[key] || src;
+    if (!sceneryLost(im)) { if (key) SCENERY_IM[key] = im; return im; }
+    const url = src || scenerySrcOf(key) || (im && im.src) || null;
+    return sceneryGet(key, url);
+  }
+  function sceneryWatchCanvas(c, onRestore) {
+    if (!c || c._niiSceneryWatch) return c;
+    c._niiSceneryWatch = true;
+    try {
+      c.addEventListener('contextlost', ev => { try { ev.preventDefault(); } catch (e) {} });
+      c.addEventListener('contextrestored', () => { try { if (onRestore) onRestore(); } catch (e) {} });
+    } catch (e) {}
+    return c;
+  }
+  const SCENERY_ART_API = { register: sceneryRegister, get: sceneryGet, alive: sceneryAlive, lost: sceneryLost, recover: sceneryRecover, bind: sceneryBind, srcOf: scenerySrcOf, watchCanvas: sceneryWatchCanvas };
+
+  return { kick: KICK_API, shop: SHOP_API, maint: MAINT_API, lease: LEASE_API, pop: POP_API, sl: SL_API, trainCapMph: mtCapMph, occlude: OCC_API, artPicSrc: artPicSrc, sceneryArt: SCENERY_ART_API, spotEarn: SPOT_EARN_API, routeNormEnd: routeNormEnd, routeSameEnd: routeSameEnd, routeIsTarget: routeIsTarget, routeCoupleHit: routeCoupleHit, routeWrongEnd: routeWrongEnd, routePickEnd: routePickEnd, routeEndMsg: routeEndMsg, routePastStop: routePastStop, routeBlame: routeBlame, f7: F7_API, mu: MU_API, seeThrough: SEE_THROUGH_API, oblique: OBLIQUE_API, locoLabel, locoTypeName, ART_L, carLen, syncCarLen, tagShow, tagColors, CUST, repairRoute, ROUTE_DIRECT, ROAD_ROUTE, normRoad, TOWN_IX, setPlacePicker, ownerRoad, farRoadOf, routeMain, routeAlt, pickRoute, routeRelease, nwPickup, nwMsg, NW_REP_CUT, NW_WRONG_FEE, numSeries, seriesOf, seriesKind, inSeries, seriesBlocks, healNumSeries, firstFreeNum, collectVehs, carRoad, usedNums, freeNum, PS1, NG, ngRng, ngRelease, ngRoll, ngAway, CABOOSE_RULE, cabOK, CABOOSE_TOAST, hopperArt, BLUE_FLAG, SPOT_REP, HOUSE_DOOR_FLAGS, blueFlags, wbCard, wbStamp, STOP_DEC, AP_MOVES, AP, PLAN, apVdes, apAccel, PICK, standHitR, audioOn, sfx, SUBDIVS, drawTags, tagLoad, liveLoad, liveLoadLine, workFrac, workKind, ECON, STORAGE_DAY, PHY, FUEL_CAP, TRUCK_GAL, TRUCK_COST, isLease, switchFee, hireRate, hireSpecOf, hireLine, demurrage, crewFuel, driveStep, consume, fuelGph, RESTART_HTML, VIEW_CARS, LPG_ART, GON_ART, PS2_ART, CF_ART, CF_GRAIN_ART, PS2K_GRAIN_ART, PS2K_GRAIN_SHARE, beamFree, LIME_ART, CF_GRAIN_SHARE, OWNER_VIA, ownerVia, biasVia, isNii, isCaboose, isLocoUnit, isRevenueFreight, cabooseMarks, cabooseTag, CABOOSE_TAG, markCaboose, healNonRevenue, openVias, openTowns, viaToDest, destToVia, townOfCustomer, townOfIx, haulMiles, HAUL_MILES, freightPay, roadToVia, pickNiiOutbound, flipVia, emptyNiiDest, parkNiiEmpty, migrateNiiEmpties, stampRelease, niiGoAway, niiKind, niiKindFits, NII_REQ_CUST, niiEligibleCustomers, niiPickOutLoad, isIdleNiiEmpty, niiOnEngine, collectIdleNii, assignNiiRequest, runNiiRequests, isPropaneDest, isIfsDest, isLpgTank, isOtherTank, carDestOk, pickViewCar, isScrapDest, isGon, isGlassDest, isGrainDest, jobHours, elevDelayNote, ELEV_DELAY, isPs2, isCf, isCf2, cfGrainOk, GLASS_MOVES, pickGlassMove, pickGrainCar, SAND_ART, ACF_2BAY_ART, SODA_OUTSTANDING_CAP, isSodaAshCar, sodaOutstandingCount, LIME_OUTSTANDING_CAP, isLimeCar, limeOutstandingCount, BURGESS_LUMBER, BURGESS_MATERIALS, BURGESS_SHIPPER_GAP, pickBurgessMove, stencilOf, stencilTareT, stencilCapT, applyStencil, clampLoadToStencil, GLASS_SHIPPERS, SODA_GREEN_RIVER, SODA_SP, SODA_OTHER, BOTTLE_CONSIGNEES, pickGlassShipper, pickBottleConsignee, EF_WEEK, efWeekPlan, efSeason, BEAM, beamFleet, blockTogether, isBeamArt, isBeamMeta, scrapKindOf, scrapLoadOf, scrapOverlayKey, withScrapLoad, prefetchScrapLoads, armScrapGon, prepareScrapGons, setIgcxPlaces, igcxPlaces, igcxForceArt, isIgcx, isIgcxArt, igcxFleet, igcxReady, igcxRtDays, igcxMonthQuota, igcxWeekCuts, igcxFree, igcxIdleHome, igcxAtHome, igcxGoAway, igcxTick, igcxRouteRelease, igcxSimulateYear, igcxRoster, igcxArtKey, igcxPaintOf, igcxVariantOf, IGCX_FLEET_SIZE, IGCX_AWAY_MAX, IGCX_NW_CUT, efRoll, EF };
 })();
 
 // Nov 25: finance ledger lives in src/ledger.js (NII_LEDGER). Hang it on NII_SHARED when the file has already loaded.
@@ -4529,9 +6426,12 @@ if (typeof window !== 'undefined' && window.NII_SHARED && window.NII_LEDGER && !
   const MAX_LOG = 2000;
   // Existing daily keys (earn, hire, dem, crew, fuel, sand) plus Finance-tab categories.
   // switching/haul/hotcar also roll into earn; demurrage <-> dem; wages/claim/van also roll into crew.
-  const LED_KEYS = ['earn', 'hire', 'dem', 'crew', 'fuel', 'sand', 'switching', 'haul', 'hotcar', 'demurrage', 'wages', 'claim', 'van', 'fines', 'damage', 'service'];
-  const IN_CATS = { earn: 1, switching: 1, haul: 1, hotcar: 1, dem: 1, demurrage: 1 };
-  const ROLLUP = { switching: 'earn', haul: 'earn', hotcar: 'earn', demurrage: 'dem', wages: 'crew', claim: 'crew', van: 'crew' };
+  // Dec 5 (mw173 maint): repair_income (in: repair billing on foreign cars) rolls into earn; repair_cost (out: parts/labour on NI&I cars,
+  // engine inspections/breakdowns) and knocker_fee (out: Car Knockers call-out) roll into service, the bucket maint used until these keys
+  // existed, so totals and old rows stay the same. Repaints stay 'service'.
+  const LED_KEYS = ['earn', 'hire', 'dem', 'crew', 'fuel', 'sand', 'switching', 'haul', 'hotcar', 'demurrage', 'wages', 'claim', 'van', 'fines', 'damage', 'service', 'repair_income', 'repair_cost', 'knocker_fee'];
+  const IN_CATS = { earn: 1, switching: 1, haul: 1, hotcar: 1, dem: 1, demurrage: 1, repair_income: 1 };
+  const ROLLUP = { switching: 'earn', haul: 'earn', hotcar: 'earn', demurrage: 'dem', wages: 'crew', claim: 'crew', van: 'crew', repair_income: 'earn', repair_cost: 'service', knocker_fee: 'service' };
   const ALIAS = { demurrage: 'dem', wages: 'crew' };
   // Same schedule as shared.js ECON (no separate interchange rate exists).
   const ECON_DEM = { DEM_FREE_H: 48, DEM: [[4, 0.67], [6, 0.85], [Infinity, 1.25]] };
@@ -4976,7 +6876,10 @@ if (typeof window !== 'undefined' && window.NII_SHARED && window.NII_LEDGER && !
     // Dec 3 (kicking): a kicked cut costs kickPerCut minutes (pull the pin, watch it roll, set the brake) plus kickPerCar
     // for each car in it. A shoved car keeps its old per-car time above. Stalls/re-shoves are paid at run time, not here.
     kickPerCut: 2,
-    kickPerCar: 1
+    kickPerCar: 1,
+    // Dec 5 (Plan Moves): couple and spot are shoves and reuse the shove per-car time of the work kind. A spot to a set place
+    // (spotAt / a position the player picked) adds spotPerCut for stopping the cut on the mark. NEW ALLOWANCE (1 min): Stephen to confirm.
+    spotPerCut: 1
   };
 
   const CRAFTS = ['engineer', 'fireman', 'headBrakeman', 'conductor', 'rearBrakeman'];
@@ -5024,13 +6927,27 @@ if (typeof window !== 'undefined' && window.NII_SHARED && window.NII_LEDGER && !
     // Primary id YLF12; YLW / YLTAIL are the west and east approaches, same label. Not an industry (no CUSTOMERS row).
     YLF12: { kind: 'yard', town: 'effingham', label: 'Runner' },
     YLW: { kind: 'yard', town: 'effingham', label: 'Runner' },
-    YLTAIL: { kind: 'yard', town: 'effingham', label: 'Runner' }
+    YLTAIL: { kind: 'yard', town: 'effingham', label: 'Runner' },
+    // Dec 5 (mw172-174 notes): Y6E is part of Yard 6 (the 84.4 ft stub east of switch RS; switch RS: trunk Y6, Normal Y6E, Reverse RIP; ET's trunk is Y6E).
+    Y6E: { kind: 'yard', town: 'mattoon', label: 'Yard 6', partOf: 'YARD 6' },
+    // Shop tracks: shove only, never sort / classify / storage / overflow. Cars held there (shopHold) are skipped.
+    RIP: { kind: 'shop', town: 'mattoon', label: 'RIP track', shoveOnly: true },
+    CS: { kind: 'shop', town: 'effingham', label: 'Car Shop', shoveOnly: true },
+    // Engine tracks where engines are held for inspection / repair (crews never take or couple to a held engine there).
+    ENG: { kind: 'engine', town: 'mattoon', label: 'Engine track' },
+    FESTALL1: { kind: 'engine', town: 'effingham', label: 'Engine facility stall 1' },
+    FESTALL2: { kind: 'engine', town: 'effingham', label: 'Engine facility stall 2' },
+    FELEAD: { kind: 'engine', town: 'effingham', label: 'Engine facility lead' }
   };
+  const HELD_ENGINE_TRACKS = { mattoon: ['ENG', 'ENGINE'], effingham: ['FESTALL1', 'FESTALL2', 'FELEAD'], neoga: [] };
+  function isShoveOnly(trackId) { const t = TRACKS[trackId]; return !!(t && t.shoveOnly); }
+  // a track id as the call sheet / yard lists name it (Y6E -> YARD 6; any Runner segment -> YLF12)
+  function canonTrack(trackId) { const t = TRACKS[trackId]; if (t && t.partOf) return t.partOf; return runnerTrack(trackId); }
 
-  // The Runner is 13 joined segments of one physical lead. Cars on any of these are on the Runner.
-  // Canonical id for jobs, labels, kick targets and overflow is YLF12.
+  // The Runner is 14 joined segments of one physical lead (mw172: YLCS, the piece the Car Shop switch sits on, between YLMIDE and YL21).
+  // Cars on any of these are on the Runner. Canonical id for jobs, labels, kick targets and overflow is YLF12.
   const RUNNER_ID = 'YLF12';
-  const RUNNER_SEGS = ['YLW', 'YL34', 'YL23', 'YL12', 'YLMIDW', 'YLF12', 'YLF23', 'YLMIDE', 'YL21', 'YL32', 'YL43', 'YLTAIL', 'YLE'];
+  const RUNNER_SEGS = ['YLW', 'YL34', 'YL23', 'YL12', 'YLMIDW', 'YLF12', 'YLF23', 'YLMIDE', 'YLCS', 'YL21', 'YL32', 'YL43', 'YLTAIL', 'YLE'];
   const RUNNER_SET = {};
   RUNNER_SEGS.forEach(function (id) { RUNNER_SET[id] = true; });
   function onRunner(trackId) { return !!(trackId && RUNNER_SET[trackId]); }
@@ -5051,6 +6968,48 @@ if (typeof window !== 'undefined' && window.NII_SHARED && window.NII_LEDGER && !
 
   function clamp(n, a, b) { return Math.max(a, Math.min(b, n)); }
   function round2(n) { return Math.round(n * 100) / 100; }
+
+  // Dec 5 (mw173): bad-ordered or shop-held cars and engines are never picked up, moved, put in a train or assigned.
+  // NII_SHARED.maint.isBad(v) || NII_SHARED.shop.isHeld(v) in the browser; in node (no NII_SHARED) the same flags they read.
+  function sharedApi() { try { return typeof NII_SHARED !== 'undefined' ? NII_SHARED : (typeof globalThis !== 'undefined' ? globalThis.NII_SHARED : null); } catch (e) { return null; } }
+  function vehOf(c) { return c && c.v && typeof c.v === 'object' ? c.v : c; }
+  function isBadOrder(c) {
+    const v = vehOf(c); if (!v) return false;
+    const S = sharedApi();
+    try { if (S && S.maint && typeof S.maint.isBad === 'function') return !!S.maint.isBad(v); } catch (e) { }
+    return !!v.badOrder;
+  }
+  function isShopHeld(c) {
+    const v = vehOf(c); if (!v) return false;
+    const S = sharedApi();
+    try { if (S && S.shop && typeof S.shop.isHeld === 'function') return !!S.shop.isHeld(v); } catch (e) { }
+    return !!v.shopHold;
+  }
+  function isUnavailable(c) { return isBadOrder(c) || isShopHeld(c); }
+  function unavailableReason(c) { return isBadOrder(c) ? 'bad-order' : isShopHeld(c) ? 'shop-held' : null; }
+  // engines: never a bad-ordered or held engine. opts.track / opts.town: where it stands (held engine tracks are never taken from).
+  function engineAssignable(v, opts) {
+    opts = opts || {};
+    if (!v) return { ok: false, reason: 'no engine' };
+    if (isBadOrder(v)) return { ok: false, code: 'bad-order', reason: 'bad-ordered (inspection due or broken down): not until it is fixed' };
+    if (isShopHeld(v)) return { ok: false, code: 'shop-held', reason: 'held in the shop' + (opts.track ? ' on ' + opts.track : '') };
+    return { ok: true, code: 'ok', reason: '' };
+  }
+  function isHeldEngineTrack(trackId, town) {
+    const towns = town ? [town] : Object.keys(HELD_ENGINE_TRACKS);
+    return towns.some(function (t) { return (HELD_ENGINE_TRACKS[t] || []).indexOf(trackId) >= 0; });
+  }
+  // a crew may not couple onto a track where a held / bad-ordered engine stands. standing: vehicles on that track.
+  function heldEngineOn(trackId, standing, town) {
+    if (!isHeldEngineTrack(trackId, town)) return null;
+    const e = (standing || []).map(vehOf).filter(function (v) { return v && carIsLoco(v) && isUnavailable(v); })[0];
+    return e ? (e.id || true) : null;
+  }
+  function filterAvailable(cars) {
+    const ok = [], skipped = [];
+    (cars || []).forEach(function (c) { const why = unavailableReason(c); if (why) skipped.push({ car: c, id: c && c.id, reason: why }); else ok.push(c); });
+    return { cars: ok, skipped: skipped };
+  }
 
   function person(art, name) { return { name: name, art: art }; }
 
@@ -5090,23 +7049,44 @@ if (typeof window !== 'undefined' && window.NII_SHARED && window.NII_LEDGER && !
     return [];
   }
   function storageTracksFor(town) {
-    return sortTracksFor(town).concat(overflowTracksFor(town));
+    return sortTracksFor(town).concat(overflowTracksFor(town)).filter(function (t) { return !isShoveOnly(t); }); // CS / RIP never storage
   }
   // Classify / sort assignment: fill the sort tracks first; only choose the Runner (or other overflow) when they are full.
-  // opts.capacity[track] = remaining car slots (defaultCap if omitted). Returns {assignments, overflow, sortTracks, overflowTracks}.
+  // opts.capacity[track] = remaining car slots (defaultCap if omitted). Returns {assignments, overflow, sortTracks, overflowTracks, skipped}.
+  // Dec 5 (Stephen): a track the player picked always wins. car.pickTrack (or opts.pick[carId], or opts.pickTrack for the whole cut) is that pick:
+  //   a track id -> that track only (no room -> reason 'picked track full', never re-sorted onto another track);
+  //   'sort' or nothing -> the railroad / destination sort below (the only case that sorts).
+  // Shove-only shop tracks (CS, RIP) are never sort / overflow / storage, and bad-ordered or shop-held cars are skipped.
+  function pickOf(car, opts) {
+    const per = (opts.pick || {})[car.id];
+    const p = car.pickTrack != null && car.pickTrack !== '' ? car.pickTrack : (per != null && per !== '' ? per : (opts.pickTrack || null));
+    return p || null;
+  }
   function planClassify(cars, opts) {
     opts = opts || {};
     const town = opts.town || 'effingham';
-    const sort = (opts.sortTracks || sortTracksFor(town)).slice();
-    const overflow = (opts.overflowTracks || overflowTracksFor(town)).slice();
+    const notShop = function (t) { return !isShoveOnly(t); };
+    const sort = (opts.sortTracks || sortTracksFor(town)).filter(notShop);
+    const overflow = (opts.overflowTracks || overflowTracksFor(town)).filter(notShop);
     const cap = opts.capacity || {};
     const defaultCap = opts.defaultCap != null ? opts.defaultCap : Infinity;
     const used = {};
     function room(t) { return (cap[t] != null ? cap[t] : defaultCap) - (used[t] || 0); }
     function take(t) { used[t] = (used[t] || 0) + 1; return t; }
-    const assignments = [], overflowed = [];
+    const assignments = [], overflowed = [], skipped = [];
     (cars || []).forEach(function (car) {
-      const dest = runnerTrack(car.destTrack || car.dest || car.track) || (car.destTrack || car.dest || car.track);
+      const held = unavailableReason(car);
+      if (held) { const rec = { carId: car.id, track: null, reason: held, mode: 'skipped' }; assignments.push(rec); skipped.push(rec); return; }
+      const pick = pickOf(car, opts);
+      if (pick && pick !== 'sort') {
+        const t = canonTrack(pick) || pick;
+        if (isShoveOnly(t)) { assignments.push({ carId: car.id, track: null, reason: 'shove-only shop track (not sort or storage)', mode: 'picked', picked: t }); return; }
+        if (room(t) > 0) assignments.push({ carId: car.id, track: take(t), reason: 'picked', mode: 'picked', picked: t });
+        else assignments.push({ carId: car.id, track: null, reason: 'picked track full', mode: 'picked', picked: t });
+        return;
+      }
+      const raw = car.destTrack || car.dest || car.track;
+      const dest = canonTrack(raw) || raw;
       let track = null, why = 'sort';
       const prefer = sort.indexOf(dest) >= 0 ? dest : null;
       const order = prefer ? [prefer].concat(sort.filter(function (t) { return t !== prefer; })) : sort;
@@ -5114,11 +7094,32 @@ if (typeof window !== 'undefined' && window.NII_SHARED && window.NII_LEDGER && !
       if (!track) {
         for (let i = 0; i < overflow.length; i++) { if (room(overflow[i]) > 0) { track = take(overflow[i]); why = 'overflow'; break; } }
       }
-      const rec = { carId: car.id, track: track, reason: track ? why : 'no room' };
+      const rec = { carId: car.id, track: track, reason: track ? why : 'no room', mode: 'sort' };
       assignments.push(rec);
       if (why === 'overflow') overflowed.push(rec);
     });
-    return { assignments: assignments, overflow: overflowed, sortTracks: sort, overflowTracks: overflow };
+    return { assignments: assignments, overflow: overflowed, sortTracks: sort, overflowTracks: overflow, skipped: skipped };
+  }
+
+  // Dec 5 (Stephen: interchange picks don't stick): where a road-train / set-out car goes, in one place.
+  // pick: what the player chose for this car ({town, track} or 'town|track' or 'sort'), cutPick: what they chose for the whole cut it came off,
+  // home: where the car belongs. Returns { town, track, mode } with mode 'picked' (a chosen track: always wins, never railroad-sorted),
+  // 'town' (a chosen town, roomiest track), 'sort' (the player chose sort: the crew sorts by railroad / home) or 'home' (no choice made).
+  // sortByRailroad is true only for 'sort' and 'home'.
+  function parsePick(p) {
+    if (!p) return null;
+    if (p === 'sort') return 'sort';
+    if (typeof p === 'string') { const i = p.indexOf('|'); if (i < 0) return null; return { town: p.slice(0, i), track: p.slice(i + 1) || null }; }
+    if (typeof p === 'object' && p.town) return { town: p.town, track: p.track || null };
+    return null;
+  }
+  function placementFor(pick, cutPick, home) {
+    const a = parsePick(pick), b = parsePick(cutPick), h = home && home.town ? home : null;
+    const chosen = a && a !== 'sort' ? a : (b && b !== 'sort' ? b : null);
+    if (chosen) return { town: chosen.town, track: chosen.track, mode: chosen.track ? 'picked' : 'town', sortByRailroad: false };
+    const sortAsked = a === 'sort' || b === 'sort';
+    if (h) return { town: h.town, track: h.track || null, mode: sortAsked ? 'sort' : 'home', sortByRailroad: true };
+    return null;
   }
 
   function workTown(work) {
@@ -5247,8 +7248,10 @@ if (typeof window !== 'undefined' && window.NII_SHARED && window.NII_LEDGER && !
   const SHOVE_PER_CAR = { classify: 'classifyPerCar', sortCut: 'classifyPerCar', buildLocal: 'buildPerCar', pickup: 'pickupPerCar', setout: 'pickupPerCar' };
   function kickMinutesSaved(work) {
     const k = work && work.kicks, key = work && SHOVE_PER_CAR[work.kind];
-    if (!k || !key || !(k.cars > 0)) return 0;
-    return k.cars * (SWITCH[key] - SWITCH.kickPerCar) - (k.cuts || 0) * SWITCH.kickPerCut;
+    if (!k || !key) return 0;
+    const spot = (k.spotCuts || 0) * SWITCH.spotPerCut; // Dec 5: spots to a set place cost time (negative saving)
+    if (!(k.cars > 0)) return spot ? -spot : 0;
+    return k.cars * (SWITCH[key] - SWITCH.kickPerCar) - (k.cuts || 0) * SWITCH.kickPerCut - spot;
   }
   function workSwitchHours(work) {
     const h = workSwitchHoursShoved(work);
@@ -5264,7 +7267,8 @@ if (typeof window !== 'undefined' && window.NII_SHARED && window.NII_LEDGER && !
     }
     if (work.kind === 'industry') return (SWITCH.industryBase + SWITCH.industryPerCar * n) / 60;
     if (work.kind === 'localInterchange') {
-      return (SWITCH.interchangeBase + SWITCH.interchangePerCar * (work.outCars != null ? work.outCars : n) + SWITCH.interchangePerCar * (work.inCars || 0)) / 60;
+      return (SWITCH.interchangeBase + SWITCH.interchangePerCar * (work.outCars != null ? work.outCars : n) + SWITCH.interchangePerCar * (work.inCars || 0)
+        + (work.repairOutCars > 0 ? SWITCH.pickupBase + SWITCH.pickupPerCar * work.repairOutCars : 0)) / 60; // Dec 5: cars the knockers condemn are set out at the RIP / shop / siding
     }
     if (work.kind === 'pickup' || work.kind === 'setout') return (SWITCH.pickupBase + SWITCH.pickupPerCar * n) / 60;
     if (work.kind === 'swap') return (SWITCH.swapBase + SWITCH.interchangePerCar * n) / 60; // Nov 24: our cars on the interchange swapped out
@@ -5283,11 +7287,17 @@ if (typeof window !== 'undefined' && window.NII_SHARED && window.NII_LEDGER && !
     return 'About ' + whole + '½ hours';
   }
 
+  // Dec 5 (mw192 car knockers): 'inspect' and 'repairWait' work are wall-clock waits, not switching. The crew's experience does not
+  // speed up or slow down the knockers, so they are added after the experience factor. minutes = what the crew waits on duty.
+  function isFixedWork(w) { return !!w && (w.kind === 'inspect' || w.kind === 'repairWait'); }
+  function fixedWorkHours(w) { return !w ? 0 : isFixedWork(w) ? Math.max(0, +w.minutes || 0) / 60 : Math.max(0, +w.knockMin || 0) / 60; } // a local-interchange item may carry knockMin (walk lateness + repair waits)
   function estimateJob(job, crew, ctx) {
     ctx = ctx || {};
-    let switchH = 0;
+    let switchH = 0, waitH = 0;
     const parts = [];
     (job.work || []).forEach(function (w) {
+      if (isFixedWork(w)) { const fh = fixedWorkHours(w); waitH += fh; parts.push({ kind: w.kind, hours: round2(fh), fixed: true }); return; }
+      waitH += fixedWorkHours(w); // knockMin riding on a local-interchange item
       const raw = workSwitchHours(w) * famForWork(crew, w);
       switchH += raw;
       parts.push({ kind: w.kind, hours: round2(raw) });
@@ -5298,7 +7308,7 @@ if (typeof window !== 'undefined' && window.NII_SHARED && window.NII_LEDGER && !
     const rk = roadKey(job.start, job.tieUp);
     const roadAdj = roadH * famFactor(((crew && crew.familiarity && crew.familiarity.road) || {})[rk] || 0);
     const exp = expTimeFactor(crew && crew.hoursWorked);
-    const totalH = (switchH + roadAdj) * exp;
+    const totalH = (switchH + roadAdj) * exp + waitH;
     const dest = job.start || job.town;
     const dh = deadheadHours(crew && crew.location, dest, ctx.miles, ctx.taxiMph);
     const onDutyH = onDutyHours(totalH, dh);
@@ -5306,6 +7316,7 @@ if (typeof window !== 'undefined' && window.NII_SHARED && window.NII_LEDGER && !
     return {
       switchHours: round2(switchH * exp),
       roadHours: round2(roadAdj * exp),
+      waitHours: round2(waitH),
       hours: round2(totalH),
       seconds: Math.round(totalH * 3600),
       hogLawHours: HOS.ON_DUTY_H,
@@ -5403,12 +7414,14 @@ if (typeof window !== 'undefined' && window.NII_SHARED && window.NII_LEDGER && !
       if (!car) return;
       if (mine(car)) { if (car.dest === customer || at(car)) wait.push({ car: car, reason: 'on-player-train' }); return; }
       if (at(car)) {
+        if (car.relK === customer && !car.work && isUnavailable(car)) { wait.push({ car: car, reason: unavailableReason(car) }); stayOnSpot++; return; }
         if (car.relK === customer && !car.work) pull.push(car);
         else stayOnSpot++; // still loading or unloading, or not released yet
         return;
       }
       if (car.dest !== customer) return;
       if (car.work) { wait.push({ car: car, reason: 'working' }); return; }
+      if (isUnavailable(car)) { wait.push({ car: car, reason: unavailableReason(car) }); return; }
       if (!allow(car)) { wait.push({ car: car, reason: 'not-today' }); return; }
       inbound.push(car);
     });
@@ -5440,24 +7453,45 @@ if (typeof window !== 'undefined' && window.NII_SHARED && window.NII_LEDGER && !
     const override = opts.override || {};
     const ixDest = opts.interchangeDest || {};
     const ourAt = opts.ourCarsAt || function () { return 0; };
-    const missing = [], refused = [];
+    const missing = [], refused = [], skipped = [];
+    const insp = opts.inspect === false ? null : (opts.inspect || {}); // Dec 5 (mw192): car knockers walk outbound interchange cars before they are lifted
+    const inspOn = !!(insp && insp.enabled !== false && maintApi());
     const lifts = []; // { town, track, ids, ix, dest }
     (opts.lift || []).forEach(function (L) {
       const town = L.town || (TRACKS[L.track] && TRACKS[L.track].town);
       if (!roadTrainMayUse(L.track, L.kind)) { refused.push(L.track); return; }
       const ix = trackKind(L.track, L.kind) === 'interchange';
       const ids = (L.carIds && L.carIds.length ? L.carIds : (cars || []).filter(function (c) { return c.track === L.track && (!c.town || c.town === town); }).map(function (c) { return c.id; }))
-        .filter(function (id) { return byId[id] && !byId[id].work; });
+        .filter(function (id) { if (!byId[id] || byId[id].work) return false; if (isUnavailable(byId[id]) && !(inspOn && isShopHeld(byId[id]) === false && isOutboundInterchangeCar(byId[id], insp) && (repairClass(vehOf(byId[id])) === 'small' || canSetOutBadOrder(byId[id], insp)))) { skipped.push({ id: id, track: L.track, reason: isImmobile(byId[id]) ? 'immobile: stays and blocks the spot until the wheel truck finishes' : unavailableReason(byId[id]) }); return false; } return true; }); // small bad orders, and (provisionally) movable large ones, go to the knockers; an immobile car stays put
       const dest = ix ? ixDest[L.track] : null;
       if (ix && ids.length && !dest) missing.push(L.track);
       lifts.push({ town: town, track: L.track, ids: pickOldestFirst(ids.map(function (id) { return byId[id]; })).map(function (c) { return c.id; }), ix: ix, dest: dest });
+    });
+    // Dec 5 (mw192): the knockers walk each lift's outbound interchange cars (3 min a car from MAINT, never at a customer). Small repairs: the crew
+    // waits (counts as on-duty time). Large repairs: that car is set out in the same town at the nearest RIP / shop, else a siding clear of the main;
+    // with nowhere free it stays put. Everything here comes from NII_SHARED.maint at run time (sizes, repairers, minutes, prices).
+    const inspections = [];
+    if (inspOn) lifts.forEach(function (L) {
+      const outIds = L.ids.filter(function (id) { return isOutboundInterchangeCar(byId[id], insp); });
+      if (!outIds.length) return;
+      const r = outboundInspection(outIds.map(function (id) { return byId[id]; }), { town: L.town, defaultTrack: L.track, onDutyTime: insp.onDutyTime != null ? insp.onDutyTime : (opts.startAt != null ? opts.startAt : null),
+        yardInAt: insp.yardInAt, walkAtDuty: insp.walkAtDuty, find: !!insp.find, rnd: insp.rnd, unavailable: insp.unavailable, dist: insp.dist,
+        jobId: insp.jobId, personId: insp.personId, t: insp.t, year: insp.year, month: insp.month, isOutbound: insp.isOutbound });
+      L.insp = r; L.repairOut = {};
+      inspections.push(Object.assign({ track: L.track }, r));
+      r.setOuts.forEach(function (x) { if (x.to) L.repairOut[x.id] = x; });
+      (r.blocked || []).forEach(function (x) { skipped.push({ id: x.id, track: L.track, reason: x.why || 'immobile: stays and blocks the spot until the wheel truck finishes' }); });
+      (r.heldBack || []).forEach(function (id) { skipped.push({ id: id, track: L.track, reason: 'bad-order: no RIP, shop, siding or run-around free to set it out' }); });
+      L.ids = L.ids.filter(function (id) { return (r.heldBack || []).indexOf(id) < 0 && !(r.blocked || []).some(function (x) { return x.id === id; }); });
     });
     // where each car goes
     const goes = {};
     lifts.forEach(function (L) {
       L.ids.forEach(function (id) {
-        let d = override[id] || (L.ix && L.dest && L.dest !== 'sort' ? L.dest : null) || home(byId[id]) || null;
-        goes[id] = d && d.town ? d : { town: tieUp, track: null, leftover: true };
+        if (L.repairOut && L.repairOut[id]) { const x = L.repairOut[id]; goes[id] = { town: L.town, track: x.to, mode: 'repairSetOut', picked: false, repairSetOut: true, repairKind: x.kind, sortByRailroad: false }; return; }
+        // Dec 5: the player's per-car pick, then the pick for the interchange cut, then home. A picked track is kept as picked (never re-sorted).
+        const pl = placementFor(override[id], L.ix ? L.dest : null, home(byId[id]) || null);
+        goes[id] = pl && pl.town ? { town: pl.town, track: pl.track || null, mode: pl.mode, picked: pl.mode === 'picked', sortByRailroad: pl.sortByRailroad } : { town: tieUp, track: null, leftover: true, mode: 'leftover', sortByRailroad: true };
       });
     });
     // route: sweep low end, then high end of the line, then tie-up
@@ -5488,6 +7522,10 @@ if (typeof window !== 'undefined' && window.NII_SHARED && window.NII_LEDGER && !
         if (done[li] || L.town !== town || !L.ids.length) return;
         done[li] = true;
         stop.lifts.push({ track: L.track, carIds: L.ids.slice() });
+        if (L.insp) { // knockers first, before the crew takes the cars
+          inspectionWork(L.insp, { includeSetOut: false }).forEach(function (w) { work.push(w); });
+          stop.extra.push({ kind: 'inspect', track: L.track, cars: L.insp.inspected.length, inspectMin: L.insp.inspectMin, walkLateMin: L.insp.walkLateMin, waitMin: L.insp.waitMin, crewDelayMin: L.insp.crewDelayMin, label: inspectWaitLabel(L.insp), repairs: L.insp.repairs.length, setOuts: L.insp.setOuts.length, blocked: (L.insp.blocked || []).length, cost: L.insp.cost });
+        }
         work.push({ kind: 'pickup', town: town, track: L.track, cars: L.ids.length });
         const ours = L.ix ? (ourAt(L.track) || 0) : 0;
         if (ours > 0) { stop.extra.push({ kind: 'swap', track: L.track, cars: ours }); work.push({ kind: 'swap', town: town, track: L.track, cars: ours }); }
@@ -5501,13 +7539,18 @@ if (typeof window !== 'undefined' && window.NII_SHARED && window.NII_LEDGER && !
         L.ids.forEach(function (id) { if (goes[id].town === town && !goes[id].leftover) return; train.push(id); });
         // cars whose destination is this same town: set out right here
         const here = L.ids.filter(function (id) { return goes[id].town === town && !goes[id].leftover; });
-        if (here.length) { stop.setouts.push({ track: null, carIds: here, sameTown: true }); work.push({ kind: 'setout', town: town, cars: here.length }); }
+        if (here.length) { // Dec 5: grouped by the picked track (was one group with track null, so the preview lost the pick)
+          const byT = {};
+          here.forEach(function (id) { const t = (goes[id].track || 'yard') + (goes[id].repairSetOut ? '!repair' : ''); (byT[t] = byT[t] || []).push(id); });
+          Object.keys(byT).forEach(function (k) { const rep = /!repair$/.test(k), t = k.replace(/!repair$/, ''); const o = { track: t === 'yard' ? null : t, carIds: byT[k], sameTown: true }; if (rep) o.repair = true; stop.setouts.push(o); });
+          work.push({ kind: 'setout', town: town, cars: here.length });
+        }
       });
       stop.trainAfter = train.slice();
       if (stop.setouts.length || stop.lifts.length || stop.extra.length || pi === 0 || isLast) stops.push(stop);
     });
     if (!engineTieUp.track) missing.push('engine tie-up');
-    return { ok: !missing.length && !refused.length, missing: missing, refused: refused, engineTieUp: engineTieUp, tieUp: tieUp, path: path, stops: stops, goes: goes, work: work, leftover: train.slice() };
+    return { ok: !missing.length && !refused.length, missing: missing, refused: refused, skipped: skipped, inspections: inspections, engineTieUp: engineTieUp, tieUp: tieUp, path: path, stops: stops, goes: goes, work: work, leftover: train.slice() };
   }
 
   // Nov 24: hired-crew fuel and sand, and servicing. Rates match shared.js fuelGph (GP9: 5 gal/h idle, up to ~95 in notch 8),
@@ -5566,6 +7609,7 @@ if (typeof window !== 'undefined' && window.NII_SHARED && window.NII_LEDGER && !
     const staged = [], stay = [];
     (cars || []).forEach(function (car) {
       if (pulled[car.id]) { stay.push(Object.assign({}, car, { reason: 'player-pulled' })); return; }
+      if (isUnavailable(car)) { stay.push(Object.assign({}, car, { reason: unavailableReason(car), stayAt: 'industry' })); return; }
       const k = car.relK || car.industry;
       if (!k || !assigned[k]) { stay.push(Object.assign({}, car, { reason: 'unassigned', stayAt: 'industry' })); return; }
       staged.push(Object.assign({}, car, { stagedTo: 'yard', readyForInterchange: hiredMayTakeToInterchange(car, opts.today) }));
@@ -6330,6 +8374,7 @@ if (typeof window !== 'undefined' && window.NII_SHARED && window.NII_LEDGER && !
     REF_TONS: 80,
     TON_SCALE_MIN: 0.75, TON_SCALE_MAX: 1.25,
     MPH_MIN: 2, MPH_MAX: 8,
+    COUPLE_AIM_MPH: 3, COUPLE_MIN_MPH: 2, SHOVE_MPH: 4, // mw165 values (the real KICK wins when present)
     HAZMAT_LOADED_MAX: 0,
     STEEP_GRADE_PCT: 1.0,
     STOP_MPH: 0.05,
@@ -6376,7 +8421,7 @@ if (typeof window !== 'undefined' && window.NII_SHARED && window.NII_LEDGER && !
   function carIsLoco(car) {
     if (!car) return false;
     const t = car.type || '';
-    return car.kind === 'loco' || t === 'gp9' || /^(gp|sw|rs|loco)/i.test(t);
+    return car.kind === 'loco' || t === 'gp9' || /^(gp|sw|rs|loco|f7)/i.test(t); // mw177: F7A units are engines
   }
   function fallbackCanKick(cut) {
     const cars = cut || [], mx = kickConst('HAZMAT_LOADED_MAX');
@@ -6394,6 +8439,7 @@ if (typeof window !== 'undefined' && window.NII_SHARED && window.NII_LEDGER && !
     info = info || {};
     const kind = trackKind(trackId, info.kind);
     if (kind === 'industry') return { ok: false, code: 'customer', reason: 'customer spur, no kicking' };
+    if (kind === 'shop' || isShoveOnly(trackId)) return { ok: false, code: 'customer', reason: (trackId === 'RIP' ? 'the RIP track' : 'the car shop') + ' is shove only' };
     const steep = kickConst('STEEP_GRADE_PCT');
     if (info.grade != null && Math.abs(info.grade) >= steep) return { ok: false, code: 'grade', reason: 'steep grade, no kicking', grade: info.grade };
     if (info.noKick) return { ok: false, reason: 'marked no-kick' };
@@ -6581,14 +8627,39 @@ if (typeof window !== 'undefined' && window.NII_SHARED && window.NII_LEDGER && !
     const byId = {};
     (Array.isArray(opts.cars) ? opts.cars : []).forEach(function (c) { byId[c.id] = c; });
     Object.keys(opts.carsById || {}).forEach(function (k) { byId[k] = opts.carsById[k]; });
-    const cars = (work.cars && work.cars.length && typeof work.cars[0] === 'object' ? work.cars : (work.carIds || []).map(function (id) { return byId[id] || { id: id }; }));
-    const destOf = function (c) { const d = opts.destOf ? opts.destOf(c) : (c.destTrack || c.dest || work.track || null); return runnerTrack(d) || d; };
+    const cars0 = (work.cars && work.cars.length && typeof work.cars[0] === 'object' ? work.cars : (work.carIds || []).map(function (id) { return byId[id] || { id: id }; }));
+    const avail = filterAvailable(cars0), cars = avail.cars; // mw173: bad-ordered / shop-held cars are never moved
+    out.skipped = avail.skipped; out.refused = [];
+    avail.skipped.forEach(function (x) { out.reasons.push((x.id || 'car') + ': skipped (' + x.reason + ')'); });
+    // Dec 5 (Stephen: picked tracks don't stick): the player's pick wins. Order: c.pickTrack (per car), c.destTrack (the per-car track
+    // planClassify gave it, which itself honours picks), work.track (the track the job was given). A waybill code in c.dest (IC-INT,
+    // PC-INT, a customer) is used as a track only when it is a known track id (it used to win over work.track).
+    const knownTrack = function (t) { return !!(t && (TRACKS[t] || onRunner(t) || /^YARD \d/.test(t) || (opts.tracks && opts.tracks[t]))); };
+    const destOf = function (c) {
+      let d = opts.destOf ? opts.destOf(c) : null;
+      if (d == null) d = (c.pickTrack && c.pickTrack !== 'sort' ? c.pickTrack : null) || c.destTrack || work.track || (knownTrack(c.dest) ? c.dest : null) || null;
+      return canonTrack(d) || d;
+    };
     const perCar = SWITCH[key], target = opts.targetImpact != null ? opts.targetImpact : kickConst('GOOD_MPH'), sigma = kickSpread(opts.crew, { town: work.town || workTown(work) });
     // consecutive cuts by destination
     const cuts = [];
     cars.forEach(function (c) { const d = destOf(c), L = cuts[cuts.length - 1]; if (L && L.track === d) L.cars.push(c); else cuts.push({ track: d, cars: [c] }); });
-    function shove(cs, track, why) { out.shoves.push({ carIds: cs.map(function (c) { return c.id; }), track: track, reason: why }); out.reasons.push(track + ': shove ' + cs.length + ' car(s): ' + why); out.minutes.shove += perCar * cs.length; }
+    // Dec 5 (Plan Moves): a shove is a couple (cars stand on the track: info.standingFt) or a spot (empty track, or work/car spotAt).
+    function shove(cs, track, why) {
+      const info = (opts.tracks || {})[track] || {}, spotAt = cs[0] && cs[0].spotAt != null ? cs[0].spotAt : (work.spotAt != null ? work.spotAt : null);
+      const move = spotAt != null ? 'spot' : (info.standingFt != null ? 'couple' : 'spot');
+      const e = { carIds: cs.map(function (c) { return c.id; }), track: track, reason: why, move: move };
+      if (spotAt != null) e.spotAt = spotAt;
+      out.shoves.push(e);
+      const m = moveMinutes(e, { perCar: perCar });
+      out.reasons.push(track + ': ' + (move === 'couple' ? 'shove & couple ' : 'shove & spot ') + cs.length + ' car(s): ' + why);
+      out.minutes.shove += perCar * cs.length;
+      if (m > perCar * cs.length) { out.minutes.spot = (out.minutes.spot || 0) + (m - perCar * cs.length); out.kicks.spotCuts = (out.kicks.spotCuts || 0) + 1; }
+    }
     cuts.forEach(function (cut) {
+      const info0 = (opts.tracks || {})[cut.track] || {};
+      const held = heldEngineOn(cut.track, info0.standing || [], opts.town || work.town || workTown(work)) || (info0.heldEngine && isHeldEngineTrack(cut.track) ? info0.heldEngine : null);
+      if (held) { const ids = cut.cars.map(function (c) { return c.id; }); out.refused.push({ carIds: ids, track: cut.track, reason: 'a held engine stands on ' + cut.track + ': crews don\'t couple to it' }); out.reasons.push(cut.track + ': refused, held engine on the track'); return; }
       const tk = api.trackKickable(cut.track, (opts.tracks || {})[cut.track], opts.town || work.town || workTown(work));
       if (!tk.ok) { shove(cut.cars, cut.track, tk.reason); return; }
       // split into runs of legal / illegal cars (order preserved)
@@ -6621,8 +8692,50 @@ if (typeof window !== 'undefined' && window.NII_SHARED && window.NII_LEDGER && !
         out.reasons.push(cut.track + ': kick ' + run.cars.length + ' car(s) at ' + best.mph + ' mph (impact ~' + best.r.impactMph + ')' + (split ? ' after splitting out cars that must be shoved' : ''));
       });
     });
-    out.work = Object.assign({}, work, { kicks: { cars: out.kicks.cars, cuts: out.kicks.cuts } });
+    const kk = { cars: out.kicks.cars, cuts: out.kicks.cuts }; if (out.kicks.spotCuts) kk.spotCuts = out.kicks.spotCuts;
+    out.work = Object.assign({}, work, { kicks: kk });
     return out;
+  }
+
+  // Dec 5 (Plan Moves): minutes for one planned move. item = {cut|carIds, move: 'kick'|'couple'|'spot', spotAt?, shove?}.
+  // kick: kickPerCut + kickPerCar per car. couple: the shove per-car time. spot: the shove per-car time, plus spotPerCut when it
+  // stops on a set place (spotAt, or a player plan's spot position). opts.perCar: shove minutes per car (default classifyPerCar).
+  function moveKind(item) { if (!item) return 'kick'; if (item.move) return item.move; return item.shove ? 'couple' : 'kick'; }
+  function moveMinutes(item, opts) {
+    opts = opts || {};
+    const n = ((item && (item.cut || item.carIds)) || []).length || 1, perCar = opts.perCar != null ? opts.perCar : SWITCH.classifyPerCar, mv = moveKind(item);
+    if (mv === 'kick') return SWITCH.kickPerCut + SWITCH.kickPerCar * n;
+    if (mv === 'spot') return perCar * n + ((item.spotAt != null || item.spot != null) ? SWITCH.spotPerCut : 0);
+    return perCar * n;
+  }
+  function planMovesMinutes(plan, opts) {
+    const by = { kick: 0, couple: 0, spot: 0 };
+    (plan || []).forEach(function (k) { by[moveKind(k)] = (by[moveKind(k)] || 0) + moveMinutes(k, opts); });
+    return { kick: round2(by.kick), couple: round2(by.couple), spot: round2(by.spot), total: round2(by.kick + by.couple + by.spot) };
+  }
+  // couple and spot skill. Couple: the crew aims to couple at COUPLE_MIN_MPH; its spread is half the kick spread (a shove is controlled).
+  // Spot: it aims to stop on the mark; miss distance spread is spotSpreadFt (ft) = 8 ft per unit of kick spread.
+  function spotSpreadFt(sigma) { return round2(8 * sigma); }
+  function runShoveMove(k, cars, sigma, rng, opts) {
+    const api = kickApi(), mv = moveKind(k), tons = cutTons(cars), n = k.cut.length, perCar = opts.perCar != null ? opts.perCar : SWITCH.classifyPerCar;
+    const rec = { cut: k.cut.slice(), track: k.track, move: mv, aimedMph: null, actualMph: null, impactMph: null, cls: null, stalledShort: false, fouled: false, coupled: false,
+      handbrakes: true, handbrakeCars: [k.cut[k.cut.length - 1]], reShove: false, extraMinutes: 0, refused: null };
+    if (mv === 'couple') {
+      const aim = kickConst('COUPLE_MIN_MPH') || 2;
+      const actual = Math.max(0.5, round2(aim + gauss(rng) * sigma * 0.5));
+      rec.aimedMph = aim; rec.actualMph = actual; rec.impactMph = actual; rec.coupled = true; rec.cls = api.impactClass(actual, tons);
+      return rec;
+    }
+    // spot
+    const miss = round2(gauss(rng) * spotSpreadFt(sigma)), room = k.roomFt != null ? +k.roomFt : null, margin = k.clearMarginFt != null ? +k.clearMarginFt : null;
+    rec.missFt = miss;
+    if (room != null && miss > room) { // ran past the mark into standing cars: couples at shove speed scaled by the overrun
+      const mph = Math.min(kickConst('SHOVE_MPH') || 4, round2(0.5 + 0.1 * (miss - room)));
+      rec.overran = true; rec.coupled = true; rec.impactMph = mph; rec.actualMph = mph; rec.cls = api.impactClass(mph, tons);
+    } else if (margin != null && -miss > margin) { // stopped short of the clearance point: foul, re-spot
+      rec.stalledShort = true; rec.fouled = true; rec.reShove = true; rec.extraMinutes = SWITCH.spotPerCut + perCar * 0.5 * n;
+    }
+    return rec;
   }
 
   // 3) Execute in order with the crew's speed error. results[i] = {cut, track, aimedMph, actualMph, cls, stalledShort, fouled, handbrakes, ...}
@@ -6634,10 +8747,11 @@ if (typeof window !== 'undefined' && window.NII_SHARED && window.NII_LEDGER && !
     const results = [];
     (plan || []).forEach(function (k) {
       const cars = k.cut.map(function (id) { return carsById[id] || { id: id }; });
+      if (moveKind(k) !== 'kick') { results.push(runShoveMove(k, cars, sigma, rng, opts)); return; } // Dec 5: couple / spot
       const actual = Math.max(0.3, round2(k.mph + gauss(rng) * sigma));
       const r = kickCheck(cars, k.track, actual, { tracks: opts.tracks });
       const stalled = r.allowed && !r.couples;
-      const rec = { cut: k.cut.slice(), track: k.track, aimedMph: k.mph, actualMph: actual, impactMph: r.impactMph, cls: r.couples ? r.cls : null,
+      const rec = { cut: k.cut.slice(), track: k.track, move: 'kick', aimedMph: k.mph, actualMph: actual, impactMph: r.impactMph, cls: r.couples ? r.cls : null,
         stalledShort: stalled, fouled: stalled && r.fouls, coupled: r.couples, stopsAt: r.stopsAt, handbrakes: false, handbrakeCars: [], reShove: false, extraMinutes: 0, refused: !r.allowed ? r.reason : null };
       if (!r.allowed) { rec.reShove = true; rec.extraMinutes = SWITCH.classifyPerCar * k.cut.length; }
       else {
@@ -6651,6 +8765,269 @@ if (typeof window !== 'undefined' && window.NII_SHARED && window.NII_LEDGER && !
   function kickSummary(results) {
     return { kicks: results.length, reShoves: results.filter(function (r) { return r.reShove; }).length, extraMinutes: results.reduce(function (a, r) { return a + r.extraMinutes; }, 0),
       rough: results.filter(function (r) { return r.cls === 'hard'; }).length, damage: results.filter(function (r) { return r.cls === 'damage'; }).length };
+  }
+
+  // ================================================================ CAR KNOCKER OUTBOUND INSPECTION (Dec 5, 2026; mw59ef192 maint hook)
+  // Stephen: before a scheduled job (hired or computer crew) takes outbound interchange cars (waybill IC-INT / NW-INT / PC-INT), the Car Knockers
+  // walk them at INSPECT_MIN_PER_CAR minutes a car. Small repairs: the crew waits, and the wait counts as on-duty time and hours of service.
+  // Large repairs: that car is set out in the same town at the nearest RIP / shop track, else a siding or run-around clear of the main.
+  // The 'crew' repairer means the road crew fixes it itself (no knockers, no call-out fee). Knockers never inspect at a customer.
+  // EVERYTHING that Stephen may still change comes from NII_SHARED.maint at run time: MAINT.JOBS (size, where, repairers, labor hours, parts),
+  // INSPECT_MIN_PER_CAR, KNOCKER_FEE, CLEAR_TRACKS, the registered RIP / shop sites. Nothing here names a job code, a size or a price.
+  // Without the API (node, or a build without maint) every function is a no-op that lets all cars go and costs nothing.
+  const IX_WAYBILLS = { 'IC-INT': 1, 'NW-INT': 1, 'PC-INT': 1 };
+  const MT_TRACK_OUT = { 'IC Inbound': 'ICI', 'IC Outbound': 'ICO', HOUSE: 'HSE', ENGINE: 'ENG' };
+  function maintApi() { const S = sharedApi(); const M = S && S.maint; return M && typeof M.outboundCheck === 'function' ? M : null; }
+  function isOutboundInterchangeCar(c, opts) {
+    const v = vehOf(c);
+    if (opts && typeof opts.isOutbound === 'function') return !!opts.isOutbound(c);
+    const d = (c && c.dest) || (v && v.dest) || '';
+    return IX_WAYBILLS[d] === 1;
+  }
+  // crews.js track ids <-> the ids the maint hosts use (segment names)
+  function maintTrack(town, t) {
+    if (!t) return t;
+    if (town === 'mattoon') { const m = /^YARD (\d+)$/.exec(t); if (m) return 'Y' + m[1]; if (MT_TRACK_OUT[t]) return MT_TRACK_OUT[t]; }
+    return t;
+  }
+  function crewsTrack(town, id) {
+    if (!id) return id;
+    if (town === 'mattoon') { const m = /^Y(\d+)$/.exec(id); if (m) return 'YARD ' + m[1]; if (id === 'ICI') return 'IC Inbound'; if (id === 'ICO') return 'IC Outbound'; if (id === 'ENG') return 'ENGINE'; }
+    return id;
+  }
+  // Provisional (Cody still confirming with Stephen): a large bad-order car that can still move is picked up and set out at the nearest RIP / shop,
+  // including draft gear after its on-spot temp fix (restrictMph from MAINT, tagged TEMP_MOVE_TAG). An immobile car (JOBS[code].immobile / maint.isImmobile)
+  // stays where it is and blocks the spot. Set CREW_SET_OUT_MOVABLE to false to restore “known large bad orders are skipped by lifts”.
+  // Nothing here names a job code (wheels, draft gear, …): mobility and the temp-fix minutes come from MAINT at run time.
+  const CREW_SET_OUT_MOVABLE = true;
+  const TEMP_MOVE_TAG = 'Spot repaired, move to shop'; // provisional wording for a temp-fixed car on its way to the shop
+  function jobDef(v) {
+    const M = maintApi(), b = v && v.badOrder; if (!M || !b) return null;
+    return ((M.CONFIG || {}).JOBS || {})[b.code] || null;
+  }
+  function isImmobile(c) {
+    const v = vehOf(c); if (!v) return false;
+    const M = maintApi();
+    try { if (M && typeof M.isImmobile === 'function') return !!M.isImmobile(v); } catch (e) { }
+    try { if (M && typeof M.blocksTrack === 'function' && M.blocksTrack(v)) return true; } catch (e) { }
+    const def = jobDef(v); return !!(def && (def.immobile || def.blocksTrack));
+  }
+  function canSetOutBadOrder(c, insp) {
+    if (insp && insp.setOutKnownLarge === false) return false; // explicit off
+    if (insp && insp.setOutKnownLarge) return isBadOrder(c) && !isShopHeld(c);
+    if (!CREW_SET_OUT_MOVABLE) return false;
+    return isBadOrder(c) && !isShopHeld(c) && !isImmobile(c);
+  }
+  function tempMoveTag(v) {
+    const M = maintApi();
+    try { if (M && typeof M.tempFixDoneTag === 'function') { const t = M.tempFixDoneTag(jobDef(v) || v); if (t) return t; } } catch (e) { }
+    try { if (M && M.CONFIG && M.CONFIG.DRAFT && M.CONFIG.DRAFT.DONE_TAG) return M.CONFIG.DRAFT.DONE_TAG; } catch (e) { }
+    return TEMP_MOVE_TAG;
+  }
+  function restrictMphOf(v) {
+    const def = jobDef(v);
+    if (v && v.badOrder && v.badOrder.restrictMph != null) return v.badOrder.restrictMph;
+    if (def && def.restrictMph != null) return def.restrictMph;
+    const M = maintApi();
+    try { if (M && M.CONFIG && M.CONFIG.DRAFT && M.CONFIG.DRAFT.RESTRICT_MPH != null) return M.CONFIG.DRAFT.RESTRICT_MPH; } catch (e) { }
+    return 10;
+  }
+  // Plain-words walk/repair wait, for the preview and time lines (Stephen, Dec 5: wait only for the part of the walk that cannot finish before on duty, plus repair time in full).
+  function inspectWaitLabel(r) {
+    if (!r || !r.inspected || !r.inspected.length) return '';
+    const n = r.inspected.length, per = r.perCarMin, need = r.inspectMin;
+    let s = 'Car Knockers walk ' + n + ' outbound car' + (n === 1 ? '' : 's') + ' at ' + per + ' min each (' + need + ' min)';
+    if (need) s += '. The cars need to be in the yard ' + need + ' min before on duty';
+    if (r.walkLateMin) s += '; the crew waits ' + r.walkLateMin + ' min';
+    else s += '; the crew does not wait for the walk';
+    if (r.waitMin) s += '. Plus ' + r.waitMin + ' min for ' + r.repairs.length + ' small repair' + (r.repairs.length === 1 ? '' : 's') + ', in full';
+    return s;
+  }
+  // small or large, read from the API: the same test maint.outboundCheck makes (who repairs it where it was found, else isLight)
+  function repairClass(v) {
+    const M = maintApi(), b = v && v.badOrder; if (!M || !b || b.engine) return null;
+    const cfg = M.CONFIG || {}, def = (cfg.JOBS || {})[b.code]; if (!def) return 'large';
+    let who = null; try { who = M.whoName ? M.whoName(def, 'outbound', { reason: b.reason }) : null; } catch (e) { }
+    let light = false; try { light = !!(M.isLight && M.isLight(def)); } catch (e) { }
+    return (who === 'crew' || who === 'knockers' || (!who && light)) ? 'small' : 'large';
+  }
+  function vehLabel(v) { return ((v && ((v.road || '') + ' ' + (v.num || v.id || ''))) || 'car').trim(); }
+  function quoteOf(M, v) {
+    const b = v && v.badOrder; if (!b) return null;
+    if (b.quote && b.quote.total != null) return b.quote;
+    const def = ((M.CONFIG || {}).JOBS || {})[b.code];
+    try { return M.quote ? M.quote(v, def, { rnd: function () { return 0.5; } }) : null; } catch (e) { return null; }
+  }
+  function numMin(x) { if (Array.isArray(x)) x = (+x[0] + +x[x.length - 1]) / 2; x = +x; return isFinite(x) ? x : 0; }
+  // Signed ledger rows for the repairs (negative = money out, same shape as crewKickCosts). Prices are the API's: KNOCKER_FEE and the car's own quote.
+  // knocker_fee: one call-out fee for each car the knockers repair (maint.callKnockers charges per car). repair_cost: the parts we buy.
+  // repair_income: the owner's bill when maint.wePay(v) is false (foreign car, owner's responsibility). 'crew' repairs pay no call-out fee.
+  function repairEntries(M, repairs, vehOfId, o) {
+    const cfg = M.CONFIG || {}, LK = cfg.LEDGER || { income: 'repair_income', cost: 'repair_cost', knocker: 'knocker_fee' }, entries = [];
+    const base = function (r, cat, amt, note) { const e = { t: o.t || 0, town: o.town, jobId: o.jobId, personId: o.personId, carId: r.id, cat: cat, amt: Math.round(amt * 100) / 100, note: note }; Object.keys(e).forEach(function (k) { if (e[k] === undefined) delete e[k]; }); return e; };
+    const viaNow = !!(typeof M.repairNow === 'function') && o.bookVia !== 'fallback';
+    repairs.forEach(function (r) {
+      const v = vehOfId[r.id]; if (!v) return;
+      if (r.stage === 'temp') return; // a temp fix (e.g. a rough weld) is not billed
+      const q = quoteOf(M, v), lab = vehLabel(v);
+      if (r.who === 'knockers' && cfg.KNOCKER_FEE) entries.push(base(r, LK.knocker, -cfg.KNOCKER_FEE, 'Car Knockers call-out: ' + lab + ' (our expense, not billed)'));
+      if (viaNow) return; // repairNow books repair_cost and repair_income; do not double-book
+      const parts = q && q.parts || 0;
+      if (parts) entries.push(base(r, LK.cost, -parts, 'Repair parts: ' + lab + (r.name ? ' (' + r.name.toLowerCase() + ')' : '')));
+      let wePay = true; try { wePay = M.wePay ? !!M.wePay(v) : true; } catch (e) { }
+      if (!wePay && q && q.total) { let item = ''; try { item = M.itemize ? M.itemize(q) : ''; } catch (e) { } entries.push(base(r, LK.income, q.total, 'Repair billing: ' + lab + (item ? ': ' + item : ''))); }
+    });
+    return entries;
+  }
+  // Fallback when repairNow is absent (node, or an older build): stamp a new hose, add its condition, clear the bad order. Does not book money.
+  function completeRepair(M, v, town) {
+    const b = v && v.badOrder; if (!b) return false;
+    const cfg = M.CONFIG || {}, def = (cfg.JOBS || {})[b.code];
+    try { if (b.hose && M.stampNewHose) M.stampNewHose(v, b.end || (b.hose && b.hose.end), { year: M.gameYear && M.host ? M.gameYear(M.host(town)) : undefined }); } catch (e) { } // a hose defect carries .hose: the new hose is dated
+    try { if (def && def.cond && cfg.COND_MAX != null) v.cond = Math.min(cfg.COND_MAX, (M.cond ? M.cond(v) : (cfg.COND_DEFAULT || 75)) + def.cond); } catch (e) { }
+    delete v.badOrder;
+    return true;
+  }
+  // Apply a temp fix (rough weld, etc.) after the crew has waited def.tempFixH. Does not clear the bad order; the car may move at restrictMph to the shop.
+  function applyTempFix(M, v, town) {
+    const b = v && v.badOrder; if (!b) return false;
+    if (b.tempFixed) return true;
+    const cap = restrictMphOf(v);
+    try {
+      if (M.tempFix) {
+        const r = M.tempFix(v, town);
+        if (r && r.ok && v.shopJob && M.finish) {
+          try { v.shopJob.readyAt = 0; M.finish(v, town); } catch (e) { }
+        }
+      }
+    } catch (e) { }
+    if (!v.badOrder) return false;
+    v.badOrder.tempFixed = true;
+    v.badOrder.restrictMph = cap;
+    v.badOrder.tag = tempMoveTag(v);
+    v.restrictMph = cap;
+    if (v.shopHold && v.shopJob && v.shopJob.type === 'temp') { v.shopHold = false; v.shopJob = null; }
+    return true;
+  }
+  // On the run: temp fixes stay bad-ordered (movable, tagged); real small repairs go through repairNow when present (books parts and income), else completeRepair.
+  function applyRepair(M, r, v, town) {
+    if (!v) return false;
+    if (r && r.stage === 'temp') return applyTempFix(M, v, town);
+    if (typeof M.repairNow === 'function') {
+      try { const res = M.repairNow(v, town); if (res && res.ok) return true; } catch (e) { }
+    }
+    return completeRepair(M, v, town);
+  }
+  // The walk. items: plan cars ({id, v, track, dest}) or vehicles. opts: town, onDutyTime (game s), defaultTrack, track {id: crews track}, yardInAt {id: t} or fn(item),
+  // walkAtDuty (the walk starts at on-duty, so all of it is waited), find (roll NEW defects: run only; off in previews), rnd, unavailable [tracks],
+  // dist, isOutbound(c), t / jobId / personId (for ledger rows), apply (complete the small repairs on the cars: run only).
+  // Walk wait (Stephen, Dec 5): the knockers walk before on-duty at INSPECT_MIN_PER_CAR min a car. The crew waits only for the part of that
+  // walk that cannot finish before on-duty. Arrival times: opts.yardInAt, then v.yardInAt / v.mtYardIn; an unknown time counts as already in the
+  // yard (MAINT-HOOK / mtYardInAt), so it adds no walk wait. The clock is last-known arrival + n × per-car (all cars must be in). This is computed
+  // here: outboundCheck's delayMin / inspectEndAt walk in arrival order (early cars can be walked before the last arrives) and also fold light
+  // repairs into slack before on-duty, which would drop a repair wait Stephen said always adds in full.
+  // Returns { available, inspected [ids], skipped [{id, why}], repairs [{id, minutes, who, code, name, stage}], setOuts […], blocked [immobile],
+  //   heldBack [ids with no track free], found [ids], goIds, perCarMin, inspectMin, walkLateMin, waitMin, crewDelayMin, apiDelayMin, entries, cost }.
+  function outboundInspection(items, opts) {
+    opts = opts || {};
+    const M = maintApi(), cfg = (M && M.CONFIG) || null, town = opts.town || null, onDuty = opts.onDutyTime != null ? +opts.onDutyTime : 1e12; // no on-duty time given: the walk is taken as done before duty (no lateness; repair waits still count)
+    const out = { available: !!M, town: town, onDutyTime: opts.onDutyTime != null ? onDuty : null, inspected: [], skipped: [], repairs: [], setOuts: [], heldBack: [], found: [], goIds: [], perCarMin: cfg ? cfg.INSPECT_MIN_PER_CAR : null,
+      inspectMin: 0, walkLateMin: 0, waitMin: 0, crewDelayMin: 0, apiDelayMin: 0, entries: [], cost: { fee: 0, parts: 0, bill: 0, net: 0 }, find: !!opts.find, error: null, blocked: [] };
+    const list = (items || []).filter(Boolean).map(function (it) { return { it: it, v: vehOf(it), id: it.id != null ? it.id : (vehOf(it) || {}).id }; });
+    const cand = [], vehOfId = {};
+    list.forEach(function (e) {
+      const v = e.v;
+      if (!v) { out.skipped.push({ id: e.id, why: 'no car' }); return; }
+      const track = e.it.track || (opts.track || {})[e.id] || opts.defaultTrack || null;
+      if (carIsLoco(v)) { out.skipped.push({ id: e.id, why: 'engine' }); return; }
+      if (isShopHeld(e.it)) { out.skipped.push({ id: e.id, why: 'shop-held' }); return; }
+      if ((TRACKS[track] && TRACKS[track].kind === 'industry') || (opts.atCustomer && opts.atCustomer(v))) { out.skipped.push({ id: e.id, why: 'at customer' }); return; }
+      if (opts.onlyOutbound !== false && !isOutboundInterchangeCar(e.it, opts)) { out.skipped.push({ id: e.id, why: 'not an outbound interchange car' }); return; }
+      cand.push({ it: e.it, v: v, id: e.id, track: track }); vehOfId[e.id] = v;
+    });
+    const stuck = {};
+    if (M && cand.length) {
+      const idOf = {}, trackMap = {}, yin = {};
+      function yardInOf(c) {
+        if (opts.walkAtDuty) return onDuty;
+        if (typeof opts.yardInAt === 'function') { const t = opts.yardInAt(c.it); if (t != null) return t; }
+        else if (opts.yardInAt) { const t = opts.yardInAt[c.id] != null ? opts.yardInAt[c.id] : opts.yardInAt[c.v && c.v.id]; if (t != null) return t; }
+        const v = c.v;
+        if (v && v.yardInAt != null) return v.yardInAt;
+        if (v && v.mtYardIn != null) return v.mtYardIn;
+        return null; // unknown: already in the yard, per MAINT-HOOK (no walk wait from this car)
+      }
+      cand.forEach(function (c) {
+        idOf[c.v.id] = c.id; trackMap[c.v.id] = maintTrack(town, c.track);
+        const t = yardInOf(c); if (t != null) yin[c.v.id] = t;
+        c.yardIn = t;
+      });
+      let raw = null;
+      try { raw = M.outboundCheck(town, cand.map(function (c) { return c.v; }), onDuty, { yardInAt: yin, track: trackMap, unavailable: (opts.unavailable || []).map(function (t) { return maintTrack(town, t); }), dist: opts.dist, noFind: !opts.find, rnd: opts.rnd, year: opts.year, month: opts.month, atCustomer: opts.atCustomer }); }
+      catch (e) { out.error = String(e && e.message || e); out.available = false; }
+      if (raw) {
+        const idv = function (v) { return idOf[v.id] != null ? idOf[v.id] : v.id; };
+        raw.skipped.forEach(function (x) { out.skipped.push({ id: idv(x.car), why: x.why }); });
+        out.inspected = raw.inspected.map(idv);
+        out.found = (raw.found || []).map(idv);
+        out.apiDelayMin = raw.delayMin || 0;
+        out.inspectMin = out.inspected.length * (cfg && cfg.INSPECT_MIN_PER_CAR || 0);
+        // Stephen: last arrival + n × per-car. Unknown arrivals do not raise the last-arrival time (already in).
+        if (opts.onDutyTime != null && out.inspected.length) {
+          let latest = null;
+          cand.forEach(function (c) {
+            if (out.inspected.indexOf(c.id) < 0 && out.inspected.indexOf(c.v.id) < 0) return;
+            if (c.yardIn != null) latest = latest == null ? c.yardIn : Math.max(latest, c.yardIn);
+          });
+          out.walkLateMin = latest == null ? 0 : Math.max(0, Math.ceil((latest + out.inspectMin * 60 - onDuty) / 60 - 1e-9));
+        } else out.walkLateMin = 0;
+        raw.smallRepairs.forEach(function (r) { out.repairs.push({ id: idv(r.car), minutes: Math.round(numMin(r.minutes)), who: r.who || 'knockers', code: r.code, name: r.name, stage: r.stage || null }); });
+        raw.setOuts.forEach(function (x) {
+          let xt = x;
+          const own = trackMap[x.car.id]; // the API does not see the track we were given: never 'set out' a car on the very track it is standing on
+          if (x.to && own && x.kind === 'clear' && x.to === own && M.nearestRepairTrack) {
+            const def = (cfg.JOBS || {})[x.code]; let where = []; try { where = def && M.where ? M.where(def).filter(function (w) { return w !== 'spot'; }) : []; } catch (e) { }
+            let n2 = null; try { n2 = M.nearestRepairTrack(town, own, { where: where, unavailable: (opts.unavailable || []).map(function (t) { return maintTrack(town, t); }).concat([own]), dist: opts.dist }); } catch (e) { }
+            if (n2) xt = Object.assign({}, x, { to: n2.track, kind: n2.kind, why: n2.why });
+          }
+          const to = xt.to ? crewsTrack(town, xt.to) : null, rec = { id: idv(x.car), to: to, toMaint: xt.to, kind: xt.kind, why: xt.why, code: x.code, name: x.name, after: x.after || null };
+          out.setOuts.push(rec); if (!to) { out.heldBack.push(rec.id); stuck[rec.id] = 1; }
+        });
+        out.waitMin = out.repairs.reduce(function (a, r) { return a + r.minutes; }, 0);
+        out.crewDelayMin = out.walkLateMin + out.waitMin;
+        const bookOpts = { t: opts.t, town: town, jobId: opts.jobId, personId: opts.personId, bookVia: opts.bookVia };
+        out.itemized = repairEntries(M, out.repairs, vehOfId, Object.assign({}, bookOpts, { bookVia: 'fallback' })); // full fee/parts/bill for the preview
+        out.entries = repairEntries(M, out.repairs, vehOfId, bookOpts); // what crews.js books: knocker_fee only, when repairNow will book the rest
+        (raw.immobile || []).forEach(function (x) {
+          const rec = { id: idv(x.car), track: x.track ? crewsTrack(town, x.track) : null, why: x.why || 'immobile: stays and blocks the spot until the wheel truck finishes', code: x.code, name: x.name };
+          out.blocked.push(rec); // stays on its track; not heldBack (heldBack = no RIP/shop/siding free)
+        });
+        out.setOuts.forEach(function (x) {
+          const v = vehOfId[x.id];
+          if (x.after === 'temp' || (v && v.badOrder && v.badOrder.tempFixed)) { x.tag = tempMoveTag(v); x.restrictMph = restrictMphOf(v); }
+        });
+        if (opts.apply) out.repairs.forEach(function (r) { r.fixed = applyRepair(M, r, vehOfId[r.id], town); });
+      }
+    }
+    const moneyRows = out.itemized && out.itemized.length ? out.itemized : out.entries;
+    moneyRows.forEach(function (e) { if (e.cat === ((cfg && cfg.LEDGER && cfg.LEDGER.knocker) || 'knocker_fee')) out.cost.fee += -e.amt; else if (e.amt < 0) out.cost.parts += -e.amt; else out.cost.bill += e.amt; });
+    out.cost.fee = Math.round(out.cost.fee * 100) / 100; out.cost.parts = Math.round(out.cost.parts * 100) / 100; out.cost.bill = Math.round(out.cost.bill * 100) / 100; out.cost.net = Math.round((out.cost.bill - out.cost.fee - out.cost.parts) * 100) / 100;
+    const outIds = {}; out.setOuts.forEach(function (x) { outIds[x.id] = 1; }); (out.blocked || []).forEach(function (x) { outIds[x.id] = 1; }); (out.heldBack || []).forEach(function (id) { outIds[id] = 1; });
+    out.goIds = list.map(function (e) { return e.id; }).filter(function (id) { return !outIds[id]; });
+    return out;
+  }
+  // The run: the walk with new defects rolled, then the small repairs are done on the cars (the crew waited) and the ledger rows are returned for the caller to book.
+  // Large repairs are NOT done here: those cars come back in setOuts (set them out at .to; they stay bad-ordered, so maint.isBad / shop.isHeld keep every later lift off them).
+  function runOutbound(items, opts) { return outboundInspection(items, Object.assign({}, opts, { find: opts && opts.find === false ? false : true, apply: true })); }
+  // job.work items for a walk: inspect (knockers' walk; the crew waits only the part past on-duty), repairWait (the small repairs), and optionally the set-out moves.
+  function inspectionWork(r, o) {
+    o = o || {}; const w = [];
+    if (!r || !r.available) return w;
+    if (r.inspected.length) w.push({ kind: 'inspect', town: r.town, cars: r.inspected.length, inspectMin: r.inspectMin, minutes: r.walkLateMin, perCarMin: r.perCarMin, walkLateMin: r.walkLateMin, label: inspectWaitLabel(r) });
+    if (r.repairs.length) w.push({ kind: 'repairWait', town: r.town, cars: r.repairs.length, minutes: r.waitMin, waitMin: r.waitMin, label: r.waitMin + ' min for ' + r.repairs.length + ' small repair' + (r.repairs.length === 1 ? '' : 's') + ', in full', repairs: r.repairs.map(function (x) { return { id: x.id, who: x.who, minutes: x.minutes, code: x.code }; }) });
+    const n = r.setOuts.filter(function (x) { return x.to; }).length;
+    if (o.includeSetOut && n) w.push({ kind: 'setout', town: r.town, cars: n, repair: true });
+    return w;
   }
 
   // 5) Signed ledger entries (negative = money out), same shape as ledger.makeEntry.
@@ -6673,11 +9050,12 @@ if (typeof window !== 'undefined' && window.NII_SHARED && window.NII_LEDGER && !
     (results || []).forEach(function (r) {
       const mph = (r.impactMph != null ? r.impactMph : r.actualMph) || 0;
       const kind = r.hit && r.hit.kind;
-      if (kind === 'runthrough' && r.hit.derail) add('derail', 'damage', r, 'Derailed running through a switch at ' + mph.toFixed(1) + ' mph (kicked)');
-      else if (kind === 'runthrough') add('runthrough', 'damage', r, 'Ran through a switch at ' + mph.toFixed(1) + ' mph (kicked)');
-      else if (kind === 'foul' || r.cls === 'foul') add('foul', 'damage', r, 'Fouled a switch at ' + mph.toFixed(1) + ' mph (kicked)');
-      else if (r.cls === 'hard') add('hard', 'fines', r, 'Rough coupling at ' + mph.toFixed(1) + ' mph (kicked)');
-      else if (r.cls === 'damage') add('damage', 'damage', r, 'Hard hit at ' + mph.toFixed(1) + ' mph (kicked)');
+      const how = r.move === 'couple' ? ' (shoved to couple)' : r.move === 'spot' ? ' (spotting ran long)' : ' (kicked)'; // Dec 5: same fees, per move type
+      if (kind === 'runthrough' && r.hit.derail) add('derail', 'damage', r, 'Derailed running through a switch at ' + mph.toFixed(1) + ' mph' + how);
+      else if (kind === 'runthrough') add('runthrough', 'damage', r, 'Ran through a switch at ' + mph.toFixed(1) + ' mph' + how);
+      else if (kind === 'foul' || r.cls === 'foul') add('foul', 'damage', r, 'Fouled a switch at ' + mph.toFixed(1) + ' mph' + how);
+      else if (r.cls === 'hard') add('hard', 'fines', r, 'Rough coupling at ' + mph.toFixed(1) + ' mph' + how);
+      else if (r.cls === 'damage') add('damage', 'damage', r, 'Hard hit at ' + mph.toFixed(1) + ' mph' + how);
     });
     entries.forEach(function (e) { Object.keys(e).forEach(function (k) { if (e[k] === undefined) delete e[k]; }); });
     entries.rep = rep;
@@ -6692,6 +9070,12 @@ if (typeof window !== 'undefined' && window.NII_SHARED && window.NII_LEDGER && !
     SWITCH: SWITCH,
     kickApi: kickApi, kickCheck: kickCheck, planKicks: planKicks, runKickPlan: runKickPlan, kickSummary: kickSummary, crewKickCosts: crewKickCosts,
     kickSkill: kickSkill, kickSpread: kickSpread, kickMinutesSaved: kickMinutesSaved, carIsHazmatLoaded: carIsHazmatLoaded, carIsLoaded: carIsLoaded, isFlatCar: isFlatCar, mulberry: mulberry, KICK_COST: KICK_COST, kickConst: kickConst, kickFees: kickFees,
+    outboundInspection: outboundInspection, runOutbound: runOutbound, inspectionWork: inspectionWork, isOutboundInterchangeCar: isOutboundInterchangeCar, repairClass: repairClass,
+    isImmobile: isImmobile, canSetOutBadOrder: canSetOutBadOrder, inspectWaitLabel: inspectWaitLabel, CREW_SET_OUT_MOVABLE: CREW_SET_OUT_MOVABLE, TEMP_MOVE_TAG: TEMP_MOVE_TAG,
+    maintTrack: maintTrack, crewsTrack: crewsTrack, fixedWorkHours: fixedWorkHours, isFixedWork: isFixedWork, maintApi: maintApi,
+    moveKind: moveKind, moveMinutes: moveMinutes, planMovesMinutes: planMovesMinutes, spotSpreadFt: spotSpreadFt, placementFor: placementFor, parsePick: parsePick,
+    isBadOrder: isBadOrder, isShopHeld: isShopHeld, isUnavailable: isUnavailable, unavailableReason: unavailableReason, filterAvailable: filterAvailable, engineAssignable: engineAssignable,
+    isHeldEngineTrack: isHeldEngineTrack, heldEngineOn: heldEngineOn, HELD_ENGINE_TRACKS: HELD_ENGINE_TRACKS, isShoveOnly: isShoveOnly, canonTrack: canonTrack, carIsLoco: carIsLoco,
     onRunner: onRunner, runnerTrack: runnerTrack, RUNNER_ID: RUNNER_ID, RUNNER_SEGS: RUNNER_SEGS, sortTracksFor: sortTracksFor, overflowTracksFor: overflowTracksFor, storageTracksFor: storageTracksFor, planClassify: planClassify,
     CRAFTS: CRAFTS,
     CRAFT_LABEL: CRAFT_LABEL,
@@ -7048,7 +9432,8 @@ window.NII_CREW_ART = {"bill-kessler":{"portrait":"data:image/png;base64,iVBORw0
         });
       });
     } catch (e) { }
-    return list.filter(function (v) { return !mine || v.id !== mine; }); // hired jobs cannot take the player's engine
+    const C = R(); // Cassie 190 (mw173): never a bad-ordered or shop-held engine
+    return list.filter(function (v) { return (!mine || v.id !== mine) && !(C && C.engineAssignable && !C.engineAssignable(v).ok); }); // hired jobs cannot take the player's engine
   }
   function locoName(v) {
     const road = (v.road || 'NII') === 'NII' ? 'NI&I' : v.road;
@@ -7410,6 +9795,7 @@ window.NII_CREW_ART = {"bill-kessler":{"portrait":"data:image/png;base64,iVBORw0
       const outCars = countIxOut(ix), inCars = countIxIn(ix);
       const ixWork = { kind: 'localInterchange', town: ix.town, interchange: ix.id, dest: ix.dest || undefined, tracks: (ix.tracks || []).slice(), outCars: outCars, inCars: inCars, cars: outCars + inCars };
       if (ix.id === 'neoga-nw') ixWork.home = (d.tieUp && d.tieUp !== 'neoga') ? d.tieUp : ((d.start && d.start !== 'neoga') ? d.start : d.start);
+      attachKnockPreview(ixWork, d); // Dec 5 (mw192): Car Knockers walk outbound interchange cars on every local-interchange job (Mattoon IC, Effingham PC, Neoga N&W)
       const sort = draftSort(d); if (sort) { ixWork.sort = sort; ixWork.sortHome = sortHomeOf(d); } // Nov 20 (mw59ef133)
       work.push(ixWork);
     });
@@ -9358,15 +11744,15 @@ window.NII_CREW_ART = {"bill-kessler":{"portrait":"data:image/png;base64,iVBORw0
   function rtCutsOf(town) { const p = rtLivePack(town), S = (p && p.S) || envTown(town); return (S && S.cuts) || []; }
   function rtOnTrack(g, track) { return !!g && (g.t === track || (/^IX[12]$/.test(track) && String(g.t || '').indexOf(track) === 0)); }
   function rtCarsOn(town, track) { // freight standing on a track in any town (not the player's train, not cars a crew is working)
-    const out = [];
+    const out = [], C0 = R(), held = function (v) { return !!(C0 && C0.isUnavailable && C0.isUnavailable(v)); }; // Cassie 190 (mw173): bad-order / shop-held cars stay
     if (town === 'mattoon') {
-      try { Object.values(st().veh || {}).forEach(function (v) { if (isFreight(v) && !onPlayer(v) && !v.work && !v.rent && atTrack(v, track)) out.push(v); }); } catch (e) { }
+      try { Object.values(st().veh || {}).forEach(function (v) { if (isFreight(v) && !onPlayer(v) && !v.work && !v.rent && !held(v) && atTrack(v, track)) out.push(v); }); } catch (e) { }
       return out;
     }
     rtCutsOf(town).forEach(function (c) {
       if (!(c.path || []).length || !c.path.every(function (g) { return rtOnTrack(g, track); })) return;
       if ((c.veh || []).some(function (v) { return v.type === 'gp9'; })) return;
-      (c.veh || []).forEach(function (v) { if (isFreight(v) && !v.work && !v.rent) out.push(v); });
+      (c.veh || []).forEach(function (v) { if (isFreight(v) && !v.work && !v.rent && !held(v)) out.push(v); });
     });
     return out;
   }
@@ -9401,7 +11787,7 @@ window.NII_CREW_ART = {"bill-kessler":{"portrait":"data:image/png;base64,iVBORw0
     rtTowns().forEach(function (town) {
       if (town === 'mattoon') { o.push(['mattoon|', 'Mattoon yard (roomiest track)']); rtTrackList('mattoon').forEach(function (t) { o.push(['mattoon|' + t.track, 'Mattoon ' + rtTrackName('mattoon', t.track)]); }); }
       if (town === 'neoga') { o.push(['neoga|RA', 'Neoga Runaround']); if (neogaNwOpen()) o.push(['neoga|NWI', 'Neoga N&W Interchange']); }
-      if (town === 'effingham') { o.push(['effingham|', 'Effingham yard (roomiest track)']); ['Y1', 'Y2', 'Y3', 'Y4', 'YLF12'].forEach(function (t) { o.push(['effingham|' + t, 'Effingham ' + trackLabel(t)]); }); }
+      if (town === 'effingham') { o.push(['effingham|', 'Effingham yard (roomiest track)']); ['Y1', 'Y2', 'Y3', 'Y4', 'YLF12'].forEach(function (t) { o.push(['effingham|' + t, 'Effingham ' + trackLabel(t)]); }); ['IX1', 'IX2'].forEach(function (t) { o.push(['effingham|' + t, 'Effingham ' + rtTrackName('effingham', t)]); }); } // Cassie 190: PC Interchange 1 / 2 can be picked
     });
     return o;
   }
@@ -9436,7 +11822,8 @@ window.NII_CREW_ART = {"bill-kessler":{"portrait":"data:image/png;base64,iVBORw0
     if (C && C.roadTrainPlan) plan = C.roadTrainPlan(cars, {
       start: d.start, tieUp: (eng && eng.town) || d.tieUp, lift: lift, engineTieUp: eng ? { town: eng.town, track: eng.track } : null,
       engineTrackFor: function (town) { return rtEngDefault(town); },
-      home: function (c) { return c.home; }, override: over, interchangeDest: ixDest, ourCarsAt: function (t) { return ourAt[t] || 0; }
+      home: function (c) { return c.home; }, override: over, interchangeDest: ixDest, ourCarsAt: function (t) { return ourAt[t] || 0; },
+      inspect: { onDutyTime: d.startAt != null ? +d.startAt : nowT() } // Dec 5 (mw192): Car Knockers walk outbound interchange cars before the lift (crews.js reads the sizes and times from NII_SHARED.maint)
     });
     return { plan: plan, cars: byId, info: info, eng: eng };
   }
@@ -9499,7 +11886,8 @@ window.NII_CREW_ART = {"bill-kessler":{"portrait":"data:image/png;base64,iVBORw0
       const r = placeOnEfYard(vehs, false, live && track ? [track] : undefined);
       if (r.queued) { res.n = vehs.length; res.queued = true; return res; }
       let left = r.left.slice(); res.n = r.placed.length;
-      if (left.length && track) { const q = placeOnEfYard(left, false); res.n += q.placed.length; left = q.left.slice(); }
+      // Cassie 190: the picked track wins. Only cars it has no room for go to the yard (one block on the roomiest track, not sorted by railroad), and the crew says so.
+      if (left.length && track) { const q = placeOnEfYard(left, false); res.n += q.placed.length; if (q.placed.length) res.notes.push('no room on the ' + rtPlaceName('effingham', track) + ' for ' + rtPl(q.placed.length, 'car') + ': set on the Effingham yard instead'); left = q.left.slice(); }
       if (left.length) { res.notes = efOverflow(left); res.n += left.length; } // Effingham yard full: runaround, Mattoon yard, N&W (never dropped)
       return res;
     }
@@ -9522,6 +11910,33 @@ window.NII_CREW_ART = {"bill-kessler":{"portrait":"data:image/png;base64,iVBORw0
         notes.push.apply(notes, r.notes || []);
       });
     }
+    // Dec 5 (mw193): after a lift the Car Knockers walk the outbound interchange cars (never at a customer). Walk wait is only the part of the
+    // walk that cannot finish before on-duty (last arrival + n × 3 min); repair time always adds in full. Small repairs go through maint.repairNow
+    // (parts and income); crews.js books only knocker_fee so we do not double-book. A movable large repair is picked up and set out at the nearest
+    // RIP / shop (draft gear: after its 15-min rough weld, tagged and 10 mph). An immobile car stays and blocks the spot. A car with nowhere to go is set back on the lift track.
+    function knock(stop, L) {
+      const C = R(); if (!C || !C.runOutbound || !C.maintApi || !C.maintApi()) return;
+      const es = (L.carIds || []).map(function (id) { return train.filter(function (x) { return x.id === id && !x.over; })[0]; }).filter(Boolean);
+      const outs = es.filter(function (e) { return C.isOutboundInterchangeCar({ id: e.id, v: e.v, dest: e.v.dest }); });
+      if (!outs.length) return;
+      const r = C.runOutbound(outs.map(function (e) { return { id: e.id, v: e.v, dest: e.v.dest }; }), { town: stop.town, defaultTrack: L.track, onDutyTime: job.startAt != null ? +job.startAt : nowT(), t: nowT(), jobId: job.regularJobId || job.id });
+      if (!r.available) return;
+      if (r.entries.length) bookEntries(r.entries); // knocker_fee only when repairNow booked the parts and income
+      notes.push((C.inspectWaitLabel ? C.inspectWaitLabel(r) : ('Car Knockers walked ' + rtPl(r.inspected.length, 'outbound car') + ' (' + r.inspectMin + ' min)' + (r.walkLateMin ? '; the crew waits ' + r.walkLateMin + ' min' : '; the crew does not wait for the walk') + (r.waitMin ? '. Plus ' + r.waitMin + ' min for ' + rtPl(r.repairs.length, 'small repair') + ', in full' : ''))) + ' on the ' + rtPlaceName(stop.town, L.track));
+      r.repairs.forEach(function (x) { notes.push((x.stage === 'temp' ? 'spot repaired, move to shop: ' : (x.who === 'crew' ? 'the crew fixed ' : 'the knockers fixed ')) + rtCarName((outs.filter(function (e) { return e.id === x.id; })[0] || {}).v) + ': ' + String(x.name || x.code || 'repair').toLowerCase() + ' (' + x.minutes + ' min)'); });
+      r.setOuts.forEach(function (x) {
+        const e = outs.filter(function (o) { return o.id === x.id; })[0]; if (!e) return;
+        const to = x.to || L.track, sr = rtSetOut(stop.town, to, [e.v]);
+        const cap = x.restrictMph != null ? ' (' + x.restrictMph + ' mph' + (x.tag ? ', ' + x.tag : '') + ')' : '';
+        if (sr.n && !sr.left.length) { train = train.filter(function (t) { return t !== e; }); notes.push('large repair: set out ' + rtCarName(e.v) + ' on the ' + rtPlaceName(stop.town, to) + (x.to ? ' (' + String(x.why || 'repair track').toLowerCase() + '): ' + String(x.name || x.code || 'bad order').toLowerCase() + cap : ' (nowhere to repair it; set back on the lift track)')); }
+        else notes.push('large repair: ' + rtCarName(e.v) + ' could not be set out on the ' + rtPlaceName(stop.town, to) + '; it rides on, bad-ordered');
+        notes.push.apply(notes, sr.notes || []);
+      });
+      (r.blocked || []).forEach(function (x) {
+        const e = outs.filter(function (o) { return o.id === x.id; })[0];
+        notes.push('immobile: ' + rtCarName((e || {}).v) + ' stays and blocks the spot until the wheel truck finishes' + (x.why ? ' (' + String(x.why).toLowerCase() + ')' : ''));
+      });
+    }
     stops.forEach(function (stop) {
       drop(stop, [].concat.apply([], (stop.setouts || []).filter(function (s) { return !s.sameTown; }).map(function (s) { return s.carIds || []; })));
       (stop.lifts || []).forEach(function (L) {
@@ -9529,6 +11944,7 @@ window.NII_CREW_ART = {"bill-kessler":{"portrait":"data:image/png;base64,iVBORw0
         const got = rtTake(stop.town, L.track, vids); let n = 0;
         (L.carIds || []).forEach(function (id) { const c = cars[id], v = c && got[c.vid]; if (v) { train.push({ id: id, v: v }); n++; } });
         notes.push('picked up ' + rtPl(n, 'car') + ' from the ' + rtPlaceName(stop.town, L.track) + (n < (L.carIds || []).length ? ' (' + ((L.carIds || []).length - n) + ' had already gone)' : ''));
+        knock(stop, L);
       });
       (stop.extra || []).forEach(function (x) {
         if (x.kind === 'swap') notes.push('swapped cuts on the ' + rtPlaceName(stop.town, x.track) + ': your ' + rtPl(x.cars, 'outbound car') + ' stay' + (x.cars === 1 ? 's' : '') + ' for the other railroad');
@@ -9641,7 +12057,9 @@ window.NII_CREW_ART = {"bill-kessler":{"portrait":"data:image/png;base64,iVBORw0
     const C = R(), est = C.estimateJob(job, crew || null, { yardJobRan: true }), exp = C.expTimeFactor(crew && crew.hoursWorked), S = C.SWITCH || {};
     let mv = 0, nMv = 0; const lines = [];
     (job.work || []).forEach(function (w, i) { const h = (((est.parts || [])[i] || {}).hours || 0) * exp;
-      if (w.kind === 'swap') lines.push(['Swap cuts on the ' + rtPlaceName(w.town, w.track) + ' (your ' + rtPl(w.cars, 'outbound car') + ' stay' + (w.cars === 1 ? 's' : '') + ' put)', h]);
+      if (w.kind === 'inspect' || w.kind === 'repairWait') { const fh = ((est.parts || [])[i] || {}).hours || 0; // Dec 5 (mw192): Car Knockers; a wait, not switching, so no experience factor
+        lines.push([w.label || (w.kind === 'inspect' ? 'Car Knockers walk ' + rtPl(w.cars, 'outbound car') + ' at ' + (w.cars ? Math.round(w.inspectMin / w.cars * 10) / 10 : 0) + ' min each (' + Math.round(w.inspectMin) + ' min)' + (w.minutes ? '; the crew waits ' + Math.round(w.minutes) + ' min' : '; the crew does not wait for the walk') : 'Wait for ' + rtPl(w.cars, 'small repair') + ' on outbound cars, in full'), fh]); }
+      else if (w.kind === 'swap') lines.push(['Swap cuts on the ' + rtPlaceName(w.town, w.track) + ' (your ' + rtPl(w.cars, 'outbound car') + ' stay' + (w.cars === 1 ? 's' : '') + ' put)', h]);
       else if (w.kind === 'sortCut') lines.push(['Sort to proper yards at the ' + rtPlaceName(w.town, w.track) + ': ' + w.cars + ' cars × ' + S.classifyPerCar + ' min + ' + w.groups + ' block' + (w.groups === 1 ? '' : 's') + ' × ' + S.sortPerGroup + ' min + ' + S.classifyBase + ' min', h]);
       else { mv += h; nMv++; } });
     lines.unshift(['Pick-ups and set-outs (' + rtPl(nMv, 'move') + ')', mv]);
@@ -9680,7 +12098,7 @@ window.NII_CREW_ART = {"bill-kessler":{"portrait":"data:image/png;base64,iVBORw0
       const bits = [];
       (s.setouts || []).forEach(function (o) { const by = {}; (o.carIds || []).forEach(function (id) { const g = goes[id] || {}; const k = g.leftover ? rtPlaceName(p.tieUp, null) : rtPlaceName(g.town || s.town, g.track || o.track); by[k] = (by[k] || 0) + 1; }); Object.keys(by).forEach(function (k) { bits.push('Set out ' + rtPl(by[k], 'car') + ' on the ' + k); }); });
       (s.lifts || []).forEach(function (L) { bits.push('Pick up ' + rtPl((L.carIds || []).length, 'car') + ' from the ' + rtPlaceName(s.town, L.track)); });
-      (s.extra || []).forEach(function (x) { if (x.kind === 'swap') bits.push('Swap cuts: your ' + rtPl(x.cars, 'outbound car') + ' stay' + (x.cars === 1 ? 's' : '') + ' on the ' + rtPlaceName(s.town, x.track)); if (x.kind === 'sortCut') bits.push('Sort the ' + x.cars + '-car cut on the spot into ' + rtPl(x.groups, 'block')); });
+      (s.extra || []).forEach(function (x) { if (x.kind === 'swap') bits.push('Swap cuts: your ' + rtPl(x.cars, 'outbound car') + ' stay' + (x.cars === 1 ? 's' : '') + ' on the ' + rtPlaceName(s.town, x.track)); if (x.kind === 'sortCut') bits.push('Sort the ' + x.cars + '-car cut on the spot into ' + rtPl(x.groups, 'block')); if (x.kind === 'inspect') bits.push(x.label || ('Car Knockers walk ' + rtPl(x.cars, 'outbound car') + ' (' + x.inspectMin + ' min)' + (x.walkLateMin ? '; the crew waits ' + x.walkLateMin + ' min' : '; the crew does not wait for the walk') + (x.waitMin ? '. Plus ' + x.waitMin + ' min for ' + rtPl(x.repairs, 'small repair') + ', in full' : '') + (x.setOuts ? ', ' + rtPl(x.setOuts, 'car') + ' set out for a large repair' : '') + (x.blocked ? ', ' + rtPl(x.blocked, 'car') + ' stay and block the spot' : ''))); });
       if (!bits.length) bits.push(i === 0 ? 'On duty' : 'Runs through');
       const tr = s.trainAfter || [], len = tr.reduce(function (a, id) { const c = b.cars[id]; return a + (c ? carLenOf(c.v) : 0); }, 0);
       maxCars = Math.max(maxCars, tr.length); maxLen = Math.max(maxLen, len);
@@ -9697,9 +12115,14 @@ window.NII_CREW_ART = {"bill-kessler":{"portrait":"data:image/png;base64,iVBORw0
     else order.forEach(function (id) {
       const c = b.cars[id], g = goes[id] || {}; if (!c) return;
       const to = g.leftover ? rtPlaceName(p.tieUp, null) + ' (no home)' : rtPlaceName(g.town, g.track);
-      h += '<div class="rt-li"><b>' + esc(rtCarName(c.v)) + '</b><small>' + esc(rtTypeName(c.v)) + '</small><span>Pick up ' + esc(rtPlaceName(c.town, c.track)) + '</span><span>Set out ' + esc(to) + '</span></div>';
+      h += '<div class="rt-li"><b>' + esc(rtCarName(c.v)) + '</b><small>' + esc(rtTypeName(c.v)) + '</small><span>Pick up ' + esc(rtPlaceName(c.town, c.track)) + '</span><span>Set out ' + esc(to) + (g.repairSetOut ? ' (large repair)' : '') + '</span></div>';
     });
     h += '</div>';
+    (p.inspections || []).forEach(function (x) { // Dec 5 (mw192): what the Car Knockers will cost, from the maint prices; new defects are only found on the run
+      const bad = (x.setOuts || []).filter(function (o) { return !o.to; }).length;
+      if (x.cost && (x.cost.fee || x.cost.parts || x.cost.bill)) h += '<div class="cs-box"><b>Known repairs on the ' + esc(rtPlaceName(x.town, x.track)) + '</b>Knocker call-outs $' + x.cost.fee.toFixed(2) + ' · parts $' + x.cost.parts.toFixed(2) + ' · billed to owners $' + x.cost.bill.toFixed(2) + '. New defects are only found on the run.</div>';
+      if (bad) h += '<div class="cs-box o"><b>No place to set out ' + rtPl(bad, 'bad-ordered car') + '</b>No RIP, shop, siding or run-around is free; ' + (bad === 1 ? 'it stays' : 'they stay') + ' on the ' + esc(rtPlaceName(x.town, x.track)) + '.</div>';
+    });
     // room warnings
     const need = {};
     ids.forEach(function (id) { const g = goes[id], c = b.cars[id]; if (!c) return; const town = g.leftover ? p.tieUp : g.town, t = g.leftover ? null : g.track, k = town + '|' + (t || ''); need[k] = (need[k] || 0) + carLenOf(c.v) + 1; });
@@ -9940,6 +12363,7 @@ window.NII_CREW_ART = {"bill-kessler":{"portrait":"data:image/png;base64,iVBORw0
       return { s: s, d0: low, d1: high };
     }
     if (trackId === 'IC Outbound') { const s = G.SI.ICO, c = clrOf(s); return { s: s, d0: Math.max(20, c ? c[0] + 2 : 20), d1: Math.min(G.SEG[s].len - 20, c ? c[1] - 2 : G.SEG[s].len - 20) }; }
+    if (trackId === 'RIP' && G.SI && G.SI.RIP != null) { const s = G.SI.RIP, c = clrOf(s); return { s: s, d0: Math.max(20, c ? c[0] + 2 : 20), d1: Math.min(G.SEG[s].len - 20, c ? c[1] - 2 : G.SEG[s].len - 20) }; } // Dec 5 (mw192): large-repair set-outs land on the Mattoon RIP track
     if (trackId === 'HOUSE' && G.FH) return { s: G.FH.s, d0: G.FH.d0, d1: G.FH.d1 };
     if (G.SPOTS && G.SPOTS[trackId]) { const S = G.SPOTS[trackId]; return { s: S.s, d0: S.d0, d1: S.d1 }; }
     if (trackId === 'ENGINE') { const s = G.SI.ENG; return { s: s, d0: 20, d1: G.SEG[s].len - 20 }; }
@@ -10254,7 +12678,19 @@ window.NII_CREW_ART = {"bill-kessler":{"portrait":"data:image/png;base64,iVBORw0
     if (!neogaNwOpen()) return [];
     return takeFromNWI('mattoon').map(function (v) { return importCar(v); }).filter(Boolean);
   }
-  function takeEfNwOut() {
+  function listEfNwOut() {
+    const out = [];
+    const EF = typeof window !== 'undefined' ? window.__effingham : null;
+    const S = (EF && EF.S) || envTown('effingham');
+    if (!S || !S.cuts) return out;
+    S.cuts.forEach(function (c) {
+      if ((c.veh || []).some(function (v) { return v.type === 'gp9'; })) return;
+      const track = (c.path && c.path[0] && c.path[0].t) || null;
+      (c.veh || []).forEach(function (v) { if (v && v.dest === 'NW-INT' && !v.work) out.push({ v: v, track: v.track || track }); });
+    });
+    return out;
+  }
+  function takeEfNwOut(allow) {
     const EF = typeof window !== 'undefined' ? window.__effingham : null;
     const ef = envTown('effingham');
     const S = (EF && EF.S) || ef;
@@ -10266,7 +12702,7 @@ window.NII_CREW_ART = {"bill-kessler":{"portrait":"data:image/png;base64,iVBORw0
       if (live) { rest.push(c); return; }
       const keepV = [], keepA = [];
       (c.veh || []).forEach(function (v, i) {
-        if (v.dest === 'NW-INT' && !v.work) out.push(cloneVeh(v));
+        if (v.dest === 'NW-INT' && !v.work && !(allow && !allow[v.id])) out.push(cloneVeh(v));
         else { keepV.push(v); keepA.push(c.aT ? c.aT[i] : true); }
       });
       if (keepV.length === (c.veh || []).length) rest.push(c);
@@ -10502,15 +12938,18 @@ window.NII_CREW_ART = {"bill-kessler":{"portrait":"data:image/png;base64,iVBORw0
     if (notes.length) { try { if (G.reindex) G.reindex(); if (G.save) G.save(); } catch (e) { } }
     return notes;
   }
-  function takeMtNwOut(day) {
+  function listMtNwOut(day) {
     const C = R();
-    const cars = Object.values(st().veh || {}).filter(function (v) {
+    return Object.values(st().veh || {}).filter(function (v) {
       if (!isFreight(v) || onPlayer(v) || v.dest !== 'NW-INT' || v.work) return false;
       if (C && C.hiredMayTakeToInterchange && day != null && (v.relDay != null || v.relT != null) && !C.hiredMayTakeToInterchange(v, day)) return false;
       return true;
     });
+  }
+  function takeMtNwOut(day, allow) {
     const vehs = [];
-    cars.forEach(function (v) {
+    listMtNwOut(day).forEach(function (v) {
+      if (allow && !allow[v.id]) return;
       const o = cloneVeh(v);
       takeIds([v.id]);
       delete st().veh[v.id];
@@ -10521,7 +12960,17 @@ window.NII_CREW_ART = {"bill-kessler":{"portrait":"data:image/png;base64,iVBORw0
   function runNeogaNw(day, work, job) {
     if (!neogaNwOpen()) return ['N&W Interchange at Neoga stays closed until 100 reputation'];
     const notes = [], home = ixHomeOf(work, job);
-    const outVehs = home === 'effingham' ? takeEfNwOut() : takeMtNwOut(day);
+    // Dec 5 (mw192): Car Knockers walk the outbound N&W cars in the home yard (Mattoon or Effingham) before the crew takes them to Neoga.
+    // Small repairs are done there (the wait is in the job's knockMin). A large repair is set out on the home RIP / shop (or a siding clear of the main) and stays.
+    const listed = home === 'effingham' ? listEfNwOut() : listMtNwOut(day).map(function (v) { return { v: v, track: null }; });
+    const go = knockOutbound(home === 'effingham' ? 'effingham' : 'mattoon', listed.map(function (x) { return x.v; }), notes, {
+      track: (function () { const m = {}; listed.forEach(function (x) { if (x.v && x.v.id && x.track) m[x.v.id] = x.track; }); return m; })(),
+      defaultTrack: home === 'effingham' ? 'Y1' : 'YARD 1',
+      jobId: job && (job.regularJobId || job.id),
+      setOut: function (x, v, n) { return setOutNwRepair(home, x, v, n); }
+    });
+    const allow = {}; go.forEach(function (v) { if (v && v.id) allow[v.id] = 1; });
+    const outVehs = home === 'effingham' ? takeEfNwOut(allow) : takeMtNwOut(day, allow);
     if (outVehs.length) {
       const r = placeOnNwi(outVehs);
       if (r.placed.length) notes.push('set ' + r.placed.length + ' car' + (r.placed.length > 1 ? 's' : '') + ' out on the N&W Interchange at Neoga');
@@ -10609,9 +13058,103 @@ window.NII_CREW_ART = {"bill-kessler":{"portrait":"data:image/png;base64,iVBORw0
         out.notes.push(g.vs.length + ' ' + nm + ' car' + (g.vs.length > 1 ? 's go' : ' goes') + ' on ' + trackLabel(t) + ' when you are next in Effingham'); } });
     if (live) { try { if (EF.save) EF.save(); } catch (e) { } }
     return out; }
+  // Dec 5 (mw192): the Car Knockers walk what a Mattoon IC job takes to the ICG interchange. Small repairs are done (the wait is in the job's knockMin); a large repair
+  // goes to the Mattoon RIP / shop track (else it stays on its yard track, clear of the main) and is not taken to the interchange. Nothing moves without the maint API.
+  function repairTrackLabel(town, t) {
+    if (t === 'RIP') return 'Mattoon RIP track';
+    if (t === 'CS') return 'Effingham car shop';
+    if (t === 'CB') return 'caboose track';
+    if (town === 'mattoon') { try { return trackLabel(t); } catch (e) { } }
+    try { if (G && G.trackName) return G.trackName(t); } catch (e) { }
+    return t || 'a siding';
+  }
+  // Dec 5 (mw193): one hook for every scheduled job that takes outbound interchange cars. Walk wait is only the late part of the walk; repair time
+  // adds in full (knockMin). Movable large repairs are set out at the RIP / shop (draft gear after its temp fix, 10 mph). Immobile cars stay and block the spot. Nothing moves without the maint API.
+  function knockOutbound(town, vs, notes, opts) {
+    opts = opts || {};
+    const C = R(); if (!vs.length || !C || !C.runOutbound || !C.maintApi || !C.maintApi()) return vs;
+    const r = C.runOutbound(vs.map(function (v) { return { id: v.id, v: v, dest: v.dest, track: (opts.track && opts.track[v.id]) || v.track || opts.defaultTrack }; }), {
+      town: town, defaultTrack: opts.defaultTrack, onDutyTime: opts.onDutyTime != null ? opts.onDutyTime : nowT(), t: opts.t != null ? opts.t : nowT(),
+      jobId: opts.jobId, personId: opts.personId, yardInAt: opts.yardInAt, unavailable: opts.unavailable, dist: opts.dist
+    });
+    if (!r.available) return vs;
+    if (r.entries.length) { if (opts.bookEntries) opts.bookEntries(r.entries); else bookEntries(r.entries); }
+    notes.push(C.inspectWaitLabel ? C.inspectWaitLabel(r) : ('Car Knockers walked ' + rtPl(r.inspected.length, 'outbound car') + ' (' + r.inspectMin + ' min)' + (r.walkLateMin ? '; the crew waits ' + r.walkLateMin + ' min' : '; the crew does not wait for the walk') + (r.waitMin ? '. Plus ' + r.waitMin + ' min for ' + rtPl(r.repairs.length, 'small repair') + ', in full' : '')));
+    r.repairs.forEach(function (x) { const v = vs.filter(function (o) { return o.id === x.id; })[0]; notes.push((x.stage === 'temp' ? 'spot repaired, move to shop: ' : (x.who === 'crew' ? 'the crew fixed ' : 'the knockers fixed ')) + rtCarName(v) + ': ' + String(x.name || x.code || 'repair').toLowerCase() + ' (' + x.minutes + ' min)'); });
+    const held = {};
+    function capNote(x) { return x.restrictMph != null ? ' (' + x.restrictMph + ' mph' + (x.tag ? ', ' + x.tag : '') + ')' : ''; }
+    r.setOuts.forEach(function (x) {
+      held[x.id] = 1;
+      const v = vs.filter(function (o) { return o.id === x.id; })[0] || (st().veh && st().veh[x.id]);
+      if (!v) return;
+      let placed = false;
+      if (typeof opts.setOut === 'function') placed = !!opts.setOut(x, v, notes);
+      else if (x.to && st().veh && st().veh[x.id] && !atTrack(v, x.to)) {
+        const o = placeOnTrack([x.id], x.to);
+        notes.push(o.placed.length ? 'large repair: set out ' + rtCarName(v) + ' on the ' + repairTrackLabel(town, x.to) + ' (' + String(x.why || 'repair track').toLowerCase() + ')' + capNote(x) : 'large repair: no room on the ' + repairTrackLabel(town, x.to) + ' for ' + rtCarName(v) + '; it stays bad-ordered where it is');
+        placed = !!o.placed.length;
+      } else {
+        notes.push('large repair: ' + rtCarName(v) + (x.to ? ' stays bad-ordered on its yard track, clear of the main' : ' stays bad-ordered: no RIP, shop, siding or run-around is free') + capNote(x));
+        placed = true;
+      }
+      if (!placed && x.to) notes.push('large repair: ' + rtCarName(v) + ' could not be set out on the ' + repairTrackLabel(town, x.to) + '; it stays bad-ordered where it is');
+    });
+    (r.blocked || []).forEach(function (x) {
+      held[x.id] = 1;
+      const v = vs.filter(function (o) { return o.id === x.id; })[0] || (st().veh && st().veh[x.id]);
+      notes.push('immobile: ' + rtCarName(v) + ' stays and blocks the spot until the wheel truck finishes' + (x.why ? ' (' + String(x.why).toLowerCase() + ')' : ''));
+    });
+    return vs.filter(function (v) { return !held[v.id]; });
+  }
+  function setOutMtRepair(x, v, notes) {
+    if (x.to && st().veh[x.id] && !atTrack(v, x.to)) {
+      const o = placeOnTrack([x.id], x.to);
+      notes.push(o.placed.length ? 'large repair: set out ' + rtCarName(v) + ' on the ' + repairTrackLabel('mattoon', x.to) + ' (' + String(x.why || 'repair track').toLowerCase() + ')' : 'large repair: no room on the ' + repairTrackLabel('mattoon', x.to) + ' for ' + rtCarName(v) + '; it stays bad-ordered where it is');
+      return !!o.placed.length;
+    }
+    notes.push('large repair: ' + rtCarName(v) + (x.to ? ' stays bad-ordered on its yard track, clear of the main' : ' stays bad-ordered: no RIP, shop, siding or run-around is free'));
+    return true;
+  }
+  function setOutEfRepair(x, v, notes) {
+    const EF = typeof window !== 'undefined' ? window.__effingham : null, to = x.to;
+    if (to && EF && typeof EF.efMoveToTrack === 'function') {
+      const r = EF.efMoveToTrack(v, to);
+      notes.push(r && r.ok ? 'large repair: set out ' + rtCarName(v) + ' on the ' + repairTrackLabel('effingham', to) + ' (' + String(x.why || 'repair track').toLowerCase() + ')' : 'large repair: no room on the ' + repairTrackLabel('effingham', to) + ' for ' + rtCarName(v) + '; it stays bad-ordered where it is');
+      return !!(r && r.ok);
+    }
+    if (to) {
+      v.repairTo = to;
+      notes.push('large repair: ' + rtCarName(v) + ' stays in the Effingham yard, bad-ordered; set out on the ' + repairTrackLabel('effingham', to) + ' when you are next there');
+      return true;
+    }
+    notes.push('large repair: ' + rtCarName(v) + ' stays bad-ordered in the Effingham yard: no RIP, shop, siding or run-around is free');
+    return true;
+  }
+  function setOutNwRepair(home, x, v, notes) { return home === 'effingham' ? setOutEfRepair(x, v, notes) : setOutMtRepair(x, v, notes); }
+  function knockMattoonIc(vs, notes) { return knockOutbound('mattoon', vs, notes, { defaultTrack: 'YARD 1', setOut: setOutMtRepair }); }
+  function mattoonIcOutVehs() { return Object.values(st().veh).filter(function (v) { return isFreight(v) && v.dest === 'IC-INT' && onAnyYard(v) && !onPlayer(v); }); }
+  function listEfPcOut() {
+    const ix = interchangeById('effingham-pc'), out = [];
+    eachFreight(function (v, extra) {
+      if (extra.town !== 'effingham' || !isFreight(v) || onPlayer(v) || v.dest !== 'PC-INT' || v.work) return;
+      if (extra.cut && cutOnIx(extra.cut, ix)) return;
+      out.push(v);
+    });
+    return out;
+  }
+  function attachKnockPreview(ixWork, d) {
+    const C = R(); if (!C || !C.outboundInspection || !C.maintApi || !C.maintApi() || !ixWork) return;
+    let vs = [], town = ixWork.town;
+    if (ixWork.interchange === 'mattoon-ic') { vs = mattoonIcOutVehs(); town = 'mattoon'; }
+    else if (ixWork.interchange === 'neoga-nw') { town = ixWork.home && ixWork.home !== 'neoga' ? ixWork.home : 'mattoon'; vs = town === 'effingham' ? listEfNwOut().map(function (x) { return x.v; }) : listMtNwOut(d && d.day); }
+    else if (ixWork.interchange === 'effingham-pc') { vs = listEfPcOut(); town = 'effingham'; }
+    if (!vs.length) return;
+    const r = C.outboundInspection(vs.map(function (v) { return { id: v.id, v: v, dest: v.dest, track: v.track }; }), { town: town, onDutyTime: d && d.startAt != null ? +d.startAt : nowT() });
+    if (r.available && r.inspected.length) { ixWork.knockMin = r.crewDelayMin; ixWork.inspectMin = r.inspectMin; ixWork.repairOutCars = r.setOuts.filter(function (x) { return x.to; }).length; ixWork.knockRepairs = r.repairs.length; }
+  }
   function runMattoonIc(day, sort) {
     const notes = [], C = R();
-    const out = Object.values(st().veh).filter(function (v) {
+    let out = Object.values(st().veh).filter(function (v) {
       if (!isFreight(v) || v.dest !== 'IC-INT' || !onAnyYard(v) || onPlayer(v)) return false;
       if (C && C.hiredMayTakeToInterchange && day != null && (v.relDay != null || v.relT != null) && !C.hiredMayTakeToInterchange(v, day)) return false;
       return true;
@@ -10626,6 +13169,7 @@ window.NII_CREW_ART = {"bill-kessler":{"portrait":"data:image/png;base64,iVBORw0
       if (i.placed.length) notes.push('pulled ' + i.placed.length + ' inbound car' + (i.placed.length > 1 ? 's' : '') + ' off the ICG interchange onto ' + yard);
       if (i.left.length) notes.push('no room in the yard for ' + i.left.length + ' inbound car' + (i.left.length > 1 ? 's' : ''));
     }
+    out = knockMattoonIc(out, notes);
     let ids = out.map(function (v) { return v.id; });
     if (ids.length) {
       const need = out.reduce(function (a, v) { return a + (v.L || 50) + 0.5; }, 0), T = ['IC Inbound', 'IC Outbound'];
@@ -10741,7 +13285,7 @@ window.NII_CREW_ART = {"bill-kessler":{"portrait":"data:image/png;base64,iVBORw0
         if (w.kind === 'localInterchange') return (C.SWITCH.interchangeBase + C.SWITCH.interchangePerCar * ((w.outCars || n) + (w.inCars || 0))) / 60;
         if (w.kind === 'pickup' || w.kind === 'setout') return (C.SWITCH.pickupBase + C.SWITCH.pickupPerCar * n) / 60;
         return 0;
-      })() * exp;
+      })() * exp + (C.fixedWorkHours ? C.fixedWorkHours(w) : 0); // Dec 5 (mw192): knocker walk / repair waits are wall-clock minutes, not scaled by experience
       const cap = (est && est.hoursAvailable != null) ? est.hoursAvailable : C.HOS.ON_DUTY_H;
       if (used + road + sw > cap) remaining.push(w);
       else { used += road + sw; done.push(w); loc = dest; }
@@ -11713,7 +14257,9 @@ window.NII_CREW_ART = {"bill-kessler":{"portrait":"data:image/png;base64,iVBORw0
     CSS_TEXT: CSS_TEXT, show: show,
     engineBusy: function (id, at) { return engineBusy(id, at); }, // Nov 24 (mw59ef134): the towns' Make this my engine asks first
     _rt: { build: function () { return draft ? rtBuild(draft) : null; }, useOpts: function (job) { return rtUseOpts(job, rtLocoUnits(job.engines), 0); }, execute: function (j, d) { return rtExecute(j, d); }, home: rtHome }, // Nov 24 (mw59ef134): test hooks
-    _test: { placeOnNwi: function (v) { return placeOnNwi(v); }, runIndustry: function (k, d) { return runIndustry(k, d); }, runMattoonIc: function (d, s) { return runMattoonIc(d, s); }, sortIntoM: function (i, s, r) { return sortIntoM(i, s, r); }, placeOnTrack: function (i, t) { return placeOnTrack(i, t); }, pickYard: function () { return pickYard(); }, roomOf: function (id) { return roomTop(trackSeg(id), []).room; }, placeInYards: function (i) { return placeInYards(i); }, heldMattoonToRA: function () { return heldMattoonToRA(); }, takeFromRA: function (h) { return takeFromRA(h); }, fetchHeldToEf: function () { return fetchHeldToEf(); }, runNeogaNw: function (d, w, j) { return runNeogaNw(d, w, j); }, spotNgAfterRun: function (v) { return spotNgAfterRun(v); }, G: function () { return G; } } // Nov 17 / Dec 2: test hooks (puppeteer)
+    _test: { placeOnNwi: function (v) { return placeOnNwi(v); }, runIndustry: function (k, d) { return runIndustry(k, d); }, runMattoonIc: function (d, s) { return runMattoonIc(d, s); }, sortIntoM: function (i, s, r) { return sortIntoM(i, s, r); }, placeOnTrack: function (i, t) { return placeOnTrack(i, t); }, pickYard: function () { return pickYard(); }, roomOf: function (id) { return roomTop(trackSeg(id), []).room; }, placeInYards: function (i) { return placeInYards(i); }, heldMattoonToRA: function () { return heldMattoonToRA(); }, takeFromRA: function (h) { return takeFromRA(h); }, fetchHeldToEf: function () { return fetchHeldToEf(); }, runNeogaNw: function (d, w, j) { return runNeogaNw(d, w, j); }, spotNgAfterRun: function (v) { return spotNgAfterRun(v); }, G: function () { return G; },
+      knockOutbound: function (town, vs, notes, opts) { return knockOutbound(town, vs, notes, opts || {}); }, attachKnockPreview: function (w, d) { return attachKnockPreview(w, d); },
+      listMtNwOut: function (d) { return listMtNwOut(d); }, listEfNwOut: function () { return listEfNwOut(); }, listEfPcOut: function () { return listEfPcOut(); } } // Nov 17 / Dec 2 / Dec 5: test hooks (node + puppeteer)
   };
   return api;
 });
@@ -12600,7 +15146,7 @@ const KU = KK.ui({
   pin: (c, ids, sign, opt) => kickPin(c, sign > 0 ? ids.length - 1 : c.veh.length - ids.length - 1, opt),
   rolling: id => { const v = V(id), k = v && C(v.cid); return !!(k && k.kick); },
   cutClear: (id, tid) => { const v = V(id), k = v && C(v.cid); if (!k) return true; const a = front(k), b = rear(k), s = SI[tid], clr = segClear(s); return a.s === s && b.s === s && !!clr && Math.min(a.d, b.d) >= clr[0] - 0.5 && Math.max(a.d, b.d) <= clr[1] + 0.5; }, // mw186
-  clearAuto: () => { state.ap = null; state.stopping = false; }, clearAutoOnly: () => { state.ap = null; }, stopping: () => state.stopping
+  clearAuto: () => { state.ap = null; state.stopping = false; }, clearAutoOnly: () => { state.ap = null; }, hasAuto: () => !!state.ap, stopping: () => state.stopping
 });
 function kickEvent(...a) { return KU.event(...a); } function kickFee(k, n) { return KU.fee(k, n); } function kickCheck(k, c, o) { return KU.check(k, c, o); } function kickPreviewAll() { return KU.previewAll(); }
 function kickCutOptions(c) { return KU.cutOptions(c); } function kickPlanOpen(m) { return KU.planOpen(m); } function kickAdd(a, b, c) { return KU.add(a, b, c); }
@@ -12916,7 +15462,7 @@ function buildCustJobs() { const today = dayNo(), cars = Object.values(state.veh
     const done = !toSet.length && !toPull.length, setN = toSet.length || atCust.length, pullN = toPull.length;
     const text = done ? (switched || atCust.length ? `<b>${g.name}</b>: switched` : `<b>${g.name}</b>: done`) : `<b>${g.name}</b>: ${custParts(toSet.length, toPull.length) || 'needs a switch'}`;
     const repEst = toSet.concat(atCust).reduce((a, v) => a + (v.spotRepDay === today ? 0 : REP.SPOT + (v.hot && v.loaded ? REP.HOT : 0)), 0);
-    out.push({ id: 'cust|' + K, type: 'cust', key: K, day: today, done, text, repEst, set: toSet.length, pull: pullN, car: (toSet[0] || toPull[0] || atCust[0] || {}).id }); }
+    out.push({ id: 'cust|' + K, type: 'cust', key: K, day: today, done, text, repEst, set: toSet.length, pull: pullN, car: (toSet[0] || toPull[0] || atCust[0] || {}).id, spotted: atCust.concat(toPull).map(v => v.id) }); }
   { const want = cars.filter(v => { const n = needOf(v); return n && n.type === 'icout'; }), ready = cars.filter(v => v.dest === 'IC-INT' && !v.rent && carWhere(v).icx);
     if (want.length || ready.length) { const done = !want.length; out.push({ id: 'ix|IC-INT', type: 'icout', day: today, done, text: done ? `<b>ICG Interchange</b>: ${ready.length} car${ready.length === 1 ? '' : 's'} ready for pickup` : `<b>ICG Interchange</b>: leave ${want.length} car${want.length > 1 ? 's' : ''} on ICG Interchange 1 or 2`, car: (want[0] || ready[0] || {}).id, rep: 0 }); } }
   { const want = cars.filter(v => { const n = needOf(v); return n && n.type === 'yard'; });
@@ -13016,9 +15562,22 @@ function askEndDay() {
   const wk = Object.values(state.veh).filter(v => v.work).length;
   showModal(`<h2>End ${weekday(dayNo())} · Day ${dayNo()}?</h2><p>${wk ? `Customers finish the ${wk} car${wk === 1 ? '' : 's'} they're working. ` : ''}ICG picks up the ${out} ICG-INT car${out === 1 ? '' : 's'} on its interchange tracks and pays per car ($${ECON.CAR} a car + $${ECON.PER_TON.toFixed(2)} a ton; hot +$${ECON.HOT}, NH3 +$${ECON.NH3}), sets out new cars on ICG Interchange 1 or 2, and the clock goes to ${weekday(dayNo() + 1)} · Day ${dayNo() + 1}, 7:00 AM. Every other car stays where it is.</p><div class="btns"><button data-act="close" class="alt">Cancel</button><button data-act="endDay">End the day</button></div>`);
 }
+function taskEarnCars(t) {
+  if (!t || t.type !== 'cust') return [];
+  const ids = t.spotted || [];
+  return ids.map(id => state.veh[id]).filter(Boolean);
+}
+function taskEarnGroup(t) {
+  if (!NII_SHARED.spotEarn) return null;
+  const vs = taskEarnCars(t);
+  if (!vs.length) return null;
+  return NII_SHARED.spotEarn.group(vs, { now: state.time, weekdaysOnly: v => v.dest === 'CIC' || v.relK === 'CIC' });
+}
+function taskEarnHtml(t) { const g = taskEarnGroup(t); return (g && NII_SHARED.spotEarn.lineHtml(g)) || ''; }
+function jobEarnBar(j) { const g = taskEarnGroup(j); const s = g && NII_SHARED.spotEarn.bar(g); return s ? ' · ' + s : ''; }
 function showTasks() {
   syncTasks(); const u = nextUnlock(), T = state.tasks || [];
-  const row = t => `<li class="task${t.done ? ' done' : ''}${t.id === state.sel ? ' sel' : ''}"${t.done ? '' : ` data-act="selTask" data-id="${t.id}"`}><span class="ck">${t.done ? '✅' : '⬜'}</span><span class="tt">${t.text}</span><span class="tr">${t.done ? (t.rep ? `+${t.rep}` : '') : taskRepLabel(t)}</span></li>`;
+  const row = t => `<li class="task${t.done ? ' done' : ''}${t.id === state.sel ? ' sel' : ''}"${t.done ? '' : ` data-act="selTask" data-id="${t.id}"`}><span class="ck">${t.done ? '✅' : '⬜'}</span><span class="tt">${t.text}${taskEarnHtml(t)}</span><span class="tr">${t.done ? (t.rep ? `+${t.rep}` : '') : taskRepLabel(t)}</span></li>`;
   showModal(`<h2>Today's jobs · ${weekday(dayNo())} · Day ${dayNo()}</h2>
     <p class="repline"><b>Reputation ${state.rep}</b> · ${u.done ? 'All areas open' : `${u.name} unlock at ${u.rep}`}</p><div class="repbar"><div style="width:${Math.round(u.pct * 100)}%"></div></div>
     ${(() => { const n = state.unlocks && state.unlocks.neoga && neogaStatus(); return n && (n.ready || n.work || n.waiting) ? `<p style="font-size:13px"><b>Neoga:</b> ${[n.ready && `${n.ready} car${n.ready > 1 ? 's' : ''} ready to pull`, n.work && `${n.work} being worked`, n.waiting && `${n.waiting} new at the interchanges`].filter(Boolean).join(' · ')}</p>` : ''; })()}
@@ -13142,9 +15701,8 @@ const DEST = {
 };
 let tagsOn = false; const TAGS_KEY = 'nii-mattoon-tags'; let spotsOn = false; const SPOTS_KEY = 'nii-mattoon-spots'; let namesOn = true; const NAMES_KEY = 'nii-mattoon-tracknames';
 function carDest(v) { // destination code for a car, or null for engines
+  // mw59ef191: tags come from the car's real dest. The old job-car override (left over after the waybill-car arrow was removed) invented a dest such as 'YARD undefined' for grouped customer jobs, and that hid the tag.
   if (TYPES[v.type].kind === 'loco') return null; if (NII_SHARED.isCaboose && NII_SHARED.isCaboose(v)) return null;
-  const j = state.job;
-  if (v.id === j.car && !j.done) return j.type === 'house' ? 'HOUSE' : j.type === 'icout' ? 'IC-INT' : j.type === 'spot' ? j.spot : 'YARD ' + j.yard;
   if (cicHeld(v)) return 'CIC HOLD';
   if (NII_SHARED.isIdleNiiEmpty && NII_SHARED.isIdleNiiEmpty(v)) return null; return v.dest || 'HOLD'; // standing orders (IC cars' destinations, IC-INT for cars going back to IC)
 }
@@ -13836,7 +16394,7 @@ function mapTap(sx, sy) {
 if (ART && NII_SHARED.hopperArt) NII_SHARED.hopperArt(ART, k => (BART && BART[k]) || null, null); // Nov 4: twin hopper in every town
 const IMG = {};
 if (ART) for (const k of Object.keys(ART)) { IMG[k] = new Image(); IMG[k].src = (typeof NII_SHARED !== 'undefined' && NII_SHARED.artPicSrc ? NII_SHARED.artPicSrc(ART[k], false) : ART[k].src); IMG[k + '-far'] = new Image(); IMG[k + '-far'].src = (typeof NII_SHARED !== 'undefined' && NII_SHARED.artPicSrc ? NII_SHARED.artPicSrc(ART[k], true) : (ART[k].far === 'same' ? ART[k].src : ART[k].far)); }
-if (BART) for (const k of Object.keys(BART)) { IMG['B:' + k] = new Image(); IMG['B:' + k].src = BART[k]; }
+if (BART) for (const k of Object.keys(BART)) { IMG['B:' + k] = new Image(); IMG['B:' + k].src = BART[k]; if (NII_SHARED.sceneryArt) NII_SHARED.sceneryArt.register('B:' + k, BART[k], IMG['B:' + k]); }
 if (XART) for (const k of Object.keys(XART)) { IMG[k] = new Image(); IMG[k].src = XART[k].src; }
 if (ART && NII_SHARED.hopperArt) NII_SHARED.hopperArt(ART, k => (BART && BART[k]) || null, IMG);
 for (const [k, sp] of Object.entries(NUMSPEC || {})) { IMG['nonum:' + k] = new Image(); IMG['nonum:' + k].src = sp.src; IMG['nonum:' + k + '-far'] = new Image(); IMG['nonum:' + k + '-far'].src = sp.far || sp.farSrc || sp.src; }
@@ -14150,7 +16708,7 @@ function wbRouteInVia(road, via, town) { const TN = { mattoon: 'Mattoon', neoga:
 // The yard is ONE fixed picture: a true one-point perspective from a viewpoint south of the main
 // (straight lines stay straight, curves stay curves). The camera only slides and zooms that picture,
 // so track and cars never bend or shear while you pan. Only far scenery (y > 600) gets a little parallax.
-const sceneC = $('scene'), gctx = sceneC.getContext('2d');
+const sceneC = $('scene'), gctx = sceneC.getContext('2d'); if (window.NII_SHARED && NII_SHARED.sceneryArt && NII_SHARED.sceneryArt.watchCanvas) NII_SHARED.sceneryArt.watchCanvas(sceneC);
 let VW = 0, VH = 0, ZS = 4, RAIL = 400, BASE = 4;
 const PV = { get XC() { return view.x; }, DC: 400, EH: 300 }; // vanishing x follows the camera (Oct 27: was fixed at x 330, which fanned and warped track far from the yard), viewpoint distance in front of the main, horizon height (image ft)
 const view = { follow: true, x: 0, v: 0, ys: 0, z: 1, lead: 0, lastX: null };
@@ -14342,7 +16900,8 @@ const RDX = P.iM[0] + 230; // the south road crossing (was at x 1030; moved sout
   SCENERY.push({ key: -10, x0: NW_X + 400, x1: NW_X + 410, y: -10, draw: g => sign(g, NW_X + 406, -10, 'END OF TEST TRACK', '#f3d23a', '#111') });
 })();
 // a ground-standing picture at 5.05 px/ft (or 10.1 for @2x art): x0 = world x of the picture's left edge, y = world depth of its bottom row (h 0)
-function artAt(g, key, x0, y, ppf = 5.05, flip = false) { const im = IMG['B:' + key]; if (!im || !im.complete || !im.naturalWidth) return false;
+function sceneryPic(key) { const id = 'B:' + key, src = (typeof BART !== 'undefined' && BART && BART[key]) || (window.NII_TOWN_ART && NII_TOWN_ART[key]) || (window.NII_CORE && NII_CORE.BART && NII_CORE.BART[key]) || null, SA = window.NII_SHARED && NII_SHARED.sceneryArt; let im = IMG[id]; if (SA) { im = SA.recover(id, im, src); if (im) IMG[id] = im; } return im; }
+function artAt(g, key, x0, y, ppf = 5.05, flip = false) { const im = sceneryPic(key); if (!im || !im.complete || !im.naturalWidth) return false;
   const A = pr(x0, y), sc = A[2] / ppf, w = im.naturalWidth * sc, h = im.naturalHeight * sc; if (A[0] > VW + 20 || A[0] + w < -20) return true;
   if (flip) { g.save(); g.translate(A[0] + w, 0); g.scale(-1, 1); g.drawImage(im, 0, A[1] - h, w, h); g.restore(); } else g.drawImage(im, A[0], A[1] - h, w, h); return true; }
 // scenery lettering: font from the perspective scale only, shrunk to fit its plate, skipped below ~3 px
@@ -14352,9 +16911,9 @@ function plateText(g, t, x, y, px, maxW) { if (!(px >= 3)) return; g.font = `700
 const STAND_N = '-normal';
 // high stand on switches whose trunk or normal leg is a main-line segment (N, S, IC, C, F, G); low Bethlehem stand on yard, interchange and run-around switches
 function standHigh(k) { const n = NODES[k]; if (n.high != null) return n.high; return n.high = [n.trunk, n.N].some(l => l && /^M/.test(SEG[l.seg].name)); }
-function artOK(key) { const im = IMG['B:' + key]; return !!(im && im.src); }
+function artOK(key) { const im = sceneryPic(key); return !!(im && (im.src || (window.NII_SHARED && NII_SHARED.sceneryArt && NII_SHARED.sceneryArt.srcOf('B:' + key)))); }
 function bldImg(g, key, seg, d0, ox, railY, cut, back = 0) { // back: ft behind the near rail to stand the picture's ground line // d0: where the picture's x 0 sits along the spur; ox, railY: that point in image pixels
-  const im = IMG['B:' + key]; if (!im || !im.complete || !im.naturalWidth) return;          // cut: keep only the picture above this many px over the rail
+  const im = sceneryPic(key); if (!im || !im.complete || !im.naturalWidth) return;          // cut: keep only the picture above this many px over the rail
   const A = pr(...railPt(seg, d0, -2.35 + back)), sc = A[2] / 5.05, h = cut === undefined ? im.naturalHeight : railY - cut;
   g.drawImage(im, 0, 0, im.naturalWidth, h, A[0] - ox * sc, A[1] - railY * sc, im.naturalWidth * sc, h * sc);
 }
@@ -15534,7 +18093,7 @@ function updateUI0() {
     else if (l.fuel < FUEL_CAP * 0.08) w = 'Fuel is low. Head to the fuel pad.';
   }
   $('warn').textContent = w;
-  const j = state.job; $('jobText').innerHTML = (j.done ? '✅ ' : '📋 ') + j.text;
+  const j = state.job; $('jobText').innerHTML = (j.done ? '✅ ' : '📋 ') + j.text + jobEarnBar(j);
   const js = jobStatus(); const st = $('jobStatus');
   const T = state.tasks || [], nd = T.filter(t => t.done).length, cnt = `${nd} of ${T.length} customers done · tap for the list`;
   const el = locoOf(c); const eng = el ? ' · ' + locoLabel(el) : '';
