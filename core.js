@@ -5864,7 +5864,7 @@ function niiSlForm() {
 }
   const SLF = niiSlForm();
   const SLC = {
-    VERSION: 'mw59ef195',
+    VERSION: 'mw59ef196',
     // ---- one-line settings (Stephen's open questions; these are the defaults)
     INIT_STYLE: 'NII',          // INIT column for our own cars: 'NII' (as the callsheet prints it) or 'NI&I'
     DATE_STYLE: 'short',        // 'short' = Mon 29 Sep 75 (as drawn on the form); 'long' = Monday, 29 Sep 1975 (callsheet dateLabel)
@@ -5876,7 +5876,9 @@ function niiSlForm() {
     MIN_ROWS: 8,                // blank ruled lines so the form always looks like a form
     SCAN_MS: 1000,              // how often the pencil book looks at the yard (all towns, phone too; reads only)
     BOOK_KEY: 'nii-sl-195-',    // + slot + '-' + town. A per-day pencil book (NOT a game-save key; the loader clears it with ?fresh=1)
-    PHONE_MIN_SCALE: 0.62       // under 700 px wide the 1060 px form scrolls sideways at this scale instead of shrinking further
+    PHONE_MIN_SCALE: 0.62,      // under 700 px wide the 1060 px form scrolls sideways at this scale instead of shrinking further
+    CUT_ONLY: true,             // mw59ef196: default list is the cut on the engine plus the current job's remaining pickups and set-outs, not every car in the yard
+    YARD_KEY: 'nii-sl-196-show-yard' // preference only (not a game-save key): '1' shows the whole yard
   };
   // Hazmat flag and UN/NA number by commodity. A commodity not listed here is NOT hazmat (N). `un` prints under UN NO. only when hazmat is Y.
   // Sources: the standard UN / NA identification numbers as listed in the 49 CFR 172.101 Hazardous Materials Table (Federal Register 45 FR 34560, 22 May 1980, HM-126A) and the UN Recommendations.
@@ -5892,7 +5894,7 @@ function niiSlForm() {
   // not hazmat on purpose (listed so the report can say so): UAN solution (nitrogen fertilizer solution), Bagged fertilizer, Soda Ash, Ground Limestone, Glass Sand, Coal (stoker), grain, scrap, merchandise.
   function slHazOf(c) { if (!c) return null; for (let i = 0; i < SL_HAZ.length; i++) if (SL_HAZ[i].re.test(String(c))) return SL_HAZ[i]; return null; }
   function slIsTank(v) { return /tank/i.test(String(v && v.type || '') + ' ' + String(v && v.art || '')); }
-  const SL_ST = { slot: null, town: null, day: null, first: true, rows: [], lastC: {}, t: 0, pos: {}, posOf: {}, scanAt: 0, sig: '', train: [], ctx: null };
+  const SL_ST = { slot: null, town: null, day: null, first: true, rows: [], lastC: {}, t: 0, pos: {}, posOf: {}, scanAt: 0, sig: '', train: [], ctx: null, showYard: false };
   function slDate(day) {
     const d = new Date(Date.UTC(1975, 8, 29) + ((day || 1) - 1) * 86400000); // Day 1 = Mon 29 Sep 1975 (game.js START_DATE)
     const WD = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'], MO = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
@@ -6029,17 +6031,87 @@ function niiSlForm() {
     pool.sort((a, b) => String(a.seniority || '').localeCompare(String(b.seniority || ''))); // the senior conductor reporting at this yard (no live crew is assigned to the player's own train)
     return pool[0].name || '';
   }
-  // the sheet the form draws. o.pop = for the pop-out (POP_LIVE_POS decides whether POS follows the train)
+  // mw59ef196: the printed list is the cut you're working on, not every car in the yard.
+  // The pencil book (slScan) still watches the whole yard so "Whole yard" and scratch-outs stay correct; slSheet filters.
+  // "The cut" = cars coupled to the player's engine right now, plus the current job's remaining pickups and set-outs.
+  // There is no clearer first-class "current cut" in the job system (jobs are per customer / interchange). Plan Moves is not used: a planned kick is not the cut on the hook.
+  const SL_JOB_DEST = {
+    mattoon: { HOUSE: ['HOUSE'], CIC: ['CIC'], IFS: ['IFS NH3', 'IFS UAN', 'IFS DOCK'], GRAIN: ['GRAIN'] },
+    neoga: { HOUSE: ['NG HOUSE'], FUEL: ['NG COAL', 'NG OIL'] },
+    effingham: { HOUSE: ['EF HOUSE'], GRAIN: ['EF GRAIN'], BURGESS: ['EF BURGESS'], SCRAP: ['EF SCRAP'], PROPANE: ['EF PROPANE'], GLASS: ['EF GLASS'] }
+  };
+  const SL_JOB_REL = { HOUSE: k => k === 'HOUSE', CIC: k => k === 'CIC', IFS: k => /^IFS/.test(k), GRAIN: k => k === 'GRAIN' };
+  function slLoadYardPref() { try { const v = localStorage.getItem(SLC.YARD_KEY); if (v === '1') SL_ST.showYard = true; else if (v === '0') SL_ST.showYard = false; } catch (e) { } }
+  function slShowYard() { return SLC.CUT_ONLY === false || !!SL_ST.showYard; }
+  function slSetYard(on) {
+    SL_ST.showYard = !!on;
+    try { localStorage.setItem(SLC.YARD_KEY, SL_ST.showYard ? '1' : '0'); } catch (e) { }
+    try { slRender(); } catch (e) { }
+    try { if (typeof popSendList === 'function') popSendList(true); } catch (e) { }
+    return SL_ST.showYard;
+  }
+  function slTrainIds(cx) {
+    const ids = new Set();
+    (cx.train || []).forEach(v => { if (v && !cx.isLoco(v) && !cx.isCab(v)) ids.add(v.id); });
+    return ids;
+  }
+  // cars the job on the job bar still needs picked up or set out (the selected / first open job)
+  function slJobTargetIds(cx) {
+    const ids = new Set();
+    if (cx.kind === 'mattoon') {
+      let job = null; try { job = cx.g.state && cx.g.state.job; } catch (e) { }
+      if (!job || job.done || job.type === 'none') return ids;
+      for (const v of cx.cars) {
+        if (!v || cx.isLoco(v) || cx.isCab(v)) continue;
+        if (job.type === 'cust' && job.key) {
+          const dests = (SL_JOB_DEST.mattoon[job.key] || []);
+          if (dests.indexOf(String(v.dest || '')) >= 0 && slOpenState(cx, v) === true) ids.add(v.id);
+          const rel = SL_JOB_REL[job.key];
+          if (rel && v.relK && rel(v.relK) && slOpenState(cx, v) === true) ids.add(v.id);
+        } else if (job.type === 'icout' || job.type === 'yard') {
+          let n = null; try { n = cx.g.needOf && cx.g.needOf(v); } catch (e) { }
+          if (n && n.type === job.type) ids.add(v.id);
+        }
+      }
+      return ids;
+    }
+    let L = []; try { L = cx.g.jobs ? cx.g.jobs() : []; } catch (e) { }
+    const j = (L || []).find(x => x && !x.done);
+    if (!j) return ids;
+    const dests = new Set();
+    const group = (SL_JOB_DEST[cx.kind] || {})[j.key];
+    if (group) group.forEach(d => dests.add(d));
+    if (j.car && j.car.dest) dests.add(String(j.car.dest));
+    (j.at || []).forEach(v => { if (v && v.dest) dests.add(String(v.dest)); });
+    for (const v of cx.cars) {
+      if (!v || cx.isLoco(v) || cx.isCab(v)) continue;
+      if (dests.size && dests.has(String(v.dest || '')) && slOpenState(cx, v) === true) ids.add(v.id);
+    }
+    return ids;
+  }
+  function slCutIds(cx) { const ids = slTrainIds(cx); slJobTargetIds(cx).forEach(id => ids.add(id)); return ids; }
+  function slEmptyNote(cx, rows) {
+    if (rows && rows.length) return '';
+    let hasEng = !!(cx.train && cx.train.length);
+    try { if (cx.g.myEngineId && cx.g.myEngineId()) hasEng = true; } catch (e) { }
+    if (!hasEng) return 'No engine selected. Tap an engine to work a cut, or show the whole yard.';
+    return 'No cut on the engine. Couple onto a cut to fill this list, or show the whole yard.';
+  }
+
+  // the sheet the form draws. o.pop = for the pop-out (POP_LIVE_POS decides whether POS follows the train). mw59ef196: filtered to the working cut unless showYard.
   function slSheet(o) {
     o = o || {}; const cx = slScan(false); if (!cx) return null;
-    const rows = SL_ST.rows.map(r => {
+    const showYard = slShowYard(), cutIds = slCutIds(cx), trainIds = slTrainIds(cx);
+    const nYard = SL_ST.rows.length;
+    let rows = SL_ST.rows.map(r => {
       const live = SL_ST.posOf[r.id]; let pos = live == null ? null : live;
       if (o.pop && !SLC.POP_LIVE_POS) pos = r.pos0;
       if (r.done && !(o.pop && !SLC.POP_LIVE_POS)) pos = live == null ? null : live;
-      return Object.assign({ k: r.k, pos, done: !!r.done, add: !!r.add }, r.f);
+      return Object.assign({ k: r.k, pos, done: !!r.done, add: !!r.add, id: r.id }, r.f);
     });
-    const yard = popTownName(cx.town), clock = slTxt('clock') || '';
-    return { yard, job: SLC.JOB_LABEL.replace('{town}', yard), date: slDate(cx.day), time: clock, engine: slEngineLabel(cx), conductor: slConductor(cx), rows, wtUnit: SLC.WT_UNIT, day: cx.day, town: cx.town, posLive: !o.pop || SLC.POP_LIVE_POS };
+    if (!showYard) rows = rows.filter(r => cutIds.has(r.id) && (!r.done || trainIds.has(r.id))); // a finished move stays only if that car is still on the engine
+    const yard = popTownName(cx.town), clock = slTxt('clock') || '', empty = showYard ? '' : slEmptyNote(cx, rows);
+    return { yard, job: SLC.JOB_LABEL.replace('{town}', yard), date: slDate(cx.day), time: clock, engine: slEngineLabel(cx), conductor: slConductor(cx), rows, wtUnit: SLC.WT_UNIT, day: cx.day, town: cx.town, posLive: !o.pop || SLC.POP_LIVE_POS, showYard, scope: showYard ? 'yard' : 'cut', empty, nYard, nCut: rows.length, cutIds: Array.from(cutIds) };
   }
   // ---- the in-game view: tap the job bar (where the list used to open) to take the switch list out of your pocket
   let slEl = null, slTimer = 0, slLastHtml = '';
@@ -6051,6 +6123,8 @@ function niiSlForm() {
     if (h !== slLastHtml) { slLastHtml = h; fit.innerHTML = h; }
     const narrow = (window.innerWidth || 1000) < 700;
     SLF.fit(sc, { min: narrow ? SLC.PHONE_MIN_SCALE : 0.3, max: 1.15, pad: 16 });
+    const yb = slEl.querySelector('#nslYard'); if (yb) yb.textContent = sh.showYard ? 'This cut' : 'Whole yard';
+    const nt = slEl.querySelector('#nslNote'); if (nt) { nt.textContent = sh.empty || ''; nt.style.display = sh.empty ? 'block' : 'none'; }
   }
   function slOpenView() {
     SLF.ensureCss(); if (!slScan(true)) return false;
@@ -6058,9 +6132,10 @@ function niiSlForm() {
     const bg = document.createElement('div'); bg.id = 'nslBg';
     bg.style.cssText = 'position:fixed;left:0;top:0;right:0;bottom:0;z-index:70;background:rgba(10,16,30,.62);display:flex;flex-direction:column;overscroll-behavior:contain';
     const bs = 'min-height:44px;padding:0 16px;border-radius:10px;border:0;font:700 15px/1 -apple-system,Segoe UI,Roboto,Arial,sans-serif;cursor:pointer';
-    bg.innerHTML = '<div id="nslBar" style="flex:0 0 auto;display:flex;gap:8px;justify-content:flex-end;padding:8px 10px;padding-top:calc(8px + env(safe-area-inset-top,0px))"><button type="button" id="nslJobs" style="' + bs + ';background:#e9e4d8;color:#1c2b50">Jobs and reputation</button><button type="button" id="nslClose" style="' + bs + ';background:#1c2b50;color:#fff">Close</button></div><div id="nslScroll" style="flex:1 1 auto;min-height:0;overflow:auto;-webkit-overflow-scrolling:touch;padding:0 8px 22px"><div class="nsl-fit" style="margin:0 auto;position:relative"></div></div>';
+    bg.innerHTML = '<div id="nslBar" style="flex:0 0 auto;display:flex;flex-wrap:wrap;gap:8px;justify-content:flex-end;padding:8px 10px;padding-top:calc(8px + env(safe-area-inset-top,0px))"><button type="button" id="nslYard" style="' + bs + ';margin-right:auto;background:#e9e4d8;color:#1c2b50">Whole yard</button><button type="button" id="nslJobs" style="' + bs + ';background:#e9e4d8;color:#1c2b50">Jobs and reputation</button><button type="button" id="nslClose" style="' + bs + ';background:#1c2b50;color:#fff">Close</button></div><div id="nslNote" style="display:none;flex:0 0 auto;margin:0 12px 8px;padding:8px 12px;border-radius:8px;background:#e9e4d8;color:#1c2b50;font:600 14px/1.35 -apple-system,Segoe UI,Roboto,Arial,sans-serif"></div><div id="nslScroll" style="flex:1 1 auto;min-height:0;overflow:auto;-webkit-overflow-scrolling:touch;padding:0 8px 22px"><div class="nsl-fit" style="margin:0 auto;position:relative"></div></div>';
     document.body.appendChild(bg); slEl = bg;
     bg.querySelector('#nslClose').addEventListener('click', slClose);
+    bg.querySelector('#nslYard').addEventListener('click', () => slSetYard(!slShowYard()));
     bg.querySelector('#nslJobs').addEventListener('click', () => { slClose(); const jb = document.getElementById('jobbar'); if (jb) { window.__slPass = true; try { jb.click(); } finally { window.__slPass = false; } } });
     bg.addEventListener('click', ev => { if (ev.target === bg || ev.target.id === 'nslScroll' || ev.target.classList.contains('nsl-fit')) slClose(); });
     document.addEventListener('keydown', slKey, true);
@@ -6071,6 +6146,7 @@ function niiSlForm() {
   let slInstalled = false;
   function slInstallUi() {
     if (slInstalled || typeof document === 'undefined' || !document.body) return; slInstalled = true;
+    slLoadYardPref();
     // capture phase: the job bar used to open the old jobs list; it now opens the switch list (the old list stays one tap away: "Jobs and reputation", and the menu)
     document.addEventListener('click', ev => {
       if (window.__slPass) return; const t = ev.target; const jb = t && t.closest ? t.closest('#jobbar') : null; if (!jb) return;
@@ -6081,7 +6157,7 @@ function niiSlForm() {
   }
   const SL_API = {
     version: SLC.VERSION, CONFIG: SLC, HAZ: SL_HAZ, hazOf: slHazOf, scan: slScan, sheet: slSheet, open: slOpenView, close: slClose, form: SLF,
-    state: () => SL_ST, isOpen: () => !!slEl, date: slDate
+    state: () => SL_ST, isOpen: () => !!slEl, date: slDate, setYard: slSetYard, showYard: slShowYard, cutIds: (cx) => slCutIds(cx || slCtx())
   };
   // ---- mw59ef184 OBLIQUE / UPRIGHT BUILDING LAYERS (Danny Midstate, reusable)
   const OBLIQUE_ART_IM = {};

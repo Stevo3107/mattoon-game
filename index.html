@@ -353,7 +353,7 @@ body.visit header{visibility:hidden}
   </div>
 </div>
 <div id="modalBg"><div id="modal"></div></div>
-<script>window.NII_BUILD = "mw59ef195";</script>
+<script>window.NII_BUILD = "mw59ef196";</script>
 <script>// ---------------------------------------------------------------- NI&I town loader (Oct 30): shared core + one town at a time.
 // index.html shows the loading screen, loads core.js (engine + shared art), then the current town's pack from towns/.
 // Moving to another town saves, shows the travel screen and reloads the page, so the last town's art is fully released.
@@ -465,7 +465,8 @@ function niiPopView() {
     if (!listEl || !list) return;
     if (list.sheet && slf) { // mw59ef195: the switch list is Danny's v2c clipboard form, drawn from the sheet the game sends
       let fit = listEl.querySelector('.nsl-fit');
-      if (!fit) { listEl.innerHTML = '<div class="nsl-fit" style="margin:0 auto;position:relative"></div>'; fit = listEl.firstChild; slHtml = ''; }
+      if (!fit) { listEl.innerHTML = '<div id="popSlNote" style="display:none;margin:0 8px 12px;padding:8px 12px;border-radius:8px;background:#e9e4d8;color:#1c2b50;font:600 14px/1.35 -apple-system,Segoe UI,Roboto,Arial,sans-serif"></div><div class="nsl-fit" style="margin:0 auto;position:relative"></div>'; fit = listEl.querySelector('.nsl-fit'); slHtml = ''; }
+      const note = listEl.querySelector('#popSlNote'); if (note) { note.textContent = list.sheet.empty || ''; note.style.display = list.sheet.empty ? 'block' : 'none'; }
       const h = slf.html(list.sheet, { minRows: 8 });
       if (h !== slHtml) { slHtml = h; fit.innerHTML = h; }
       slf.fit(listEl, { min: 0.3, max: 2.4, pad: 28 });
