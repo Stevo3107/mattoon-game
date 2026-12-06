@@ -2184,7 +2184,7 @@ function jobs() { // Dec 2 (mw59ef152, Stephen): one line per customer that need
     const done = !toSet.length && !held.length, parts = [];
     if (toSet.length) parts.push(`set out ${toSet.length} car${toSet.length > 1 ? 's' : ''}`);
     if (held.length) parts.push(`${held.length} on HOLD`);
-    L.push({ done, car: (toSet[0] || at[0] || held[0] || {}).v, key: K, text: done ? `${g.name}: switched` : `${g.name}: ${parts.join(', ') || 'needs a switch'}` }); }
+    L.push({ done, car: (toSet[0] || at[0] || held[0] || {}).v, key: K, at: at.map(q => q.v), text: done ? `${g.name}: switched` : `${g.name}: ${parts.join(', ') || 'needs a switch'}` }); }
   const ix = { 'PC-INT': { name: 'PC Interchange', here: q => !q.live && onWyeInterchange(q.c), away: 'leave on the PC Interchange' }, 'NW-INT': { name: 'N&W Interchange (Neoga)', here: () => false, away: 'take to Neoga' }, 'IC-INT': { name: 'ICG Interchange (Mattoon)', here: () => false, away: 'take to Mattoon' } };
   for (const [d, g] of Object.entries(ix)) { const want = cars.filter(q => !isLoco(q.v) && q.v.type !== 'caboose' && q.v.dest === d); if (!want.length) continue;
     const left = want.filter(q => !g.here(q)); L.push({ done: !left.length, car: (left[0] || want[0]).v, text: !left.length ? `${g.name}: ready` : `${g.name}: ${left.length} car${left.length > 1 ? 's' : ''} to ${g.away}` }); }
@@ -2497,7 +2497,7 @@ function goNow(to) { to = to || 'neoga'; { const c0 = liveCut(), why = c0 && SH.
   ctl.dir = 0; ctl.v = 0; { const pc = PEND_CROSS; PEND_CROSS = null; if (pc) { E.cross = pc.cross; if (pc.v > 0) E.crossV = pc.v; else delete E.crossV; } } save(); NII.travel('effingham', to, train); } // Nov 13: north out of Effingham is Neoga (it used to jump straight to Mattoon)
 // ================================================================= DRAW
 const wrap = $('scenewrap'), cv = $('scene'), g = cv.getContext('2d'), IM = {};
-const img = src => { if (!src) return null; if (IM[src]) return IM[src]; const i = new Image(); i.src = src; return (IM[src] = i); };
+const img = src => { if (!src) return null; const SA = SH && SH.sceneryArt; if (SA) { const im = SA.recover(src, IM[src], src); if (im) IM[src] = im; return im; } if (IM[src]) return IM[src]; const i = new Image(); i.src = src; return (IM[src] = i); };
 const ok = i => i && i.complete && i.naturalWidth;
 const cam = { x: 400, y: 30, z: 5, follow: true };
 // Nov 3: Mattoon's camera scale (scene.js sceneLayout/zLim): px per ft at zoom 1, zoom 0.5x..2.6x, never wider than 1,100 ft of track
@@ -4561,7 +4561,8 @@ function crossArrive() { const x = E.cross; if (!x) return; const v0 = +E.crossV
   if ((S.mode || 'drive') !== 'tap') { const mb = document.querySelector('[data-mode="tap"]'); if (mb && mb.onclick) mb.onclick(); else S.mode = 'tap'; } // Nov 16 (Stephen): a run to a spot picked on the town tab arrives in Tap mode like Mattoon (it used to roll in under Drive, so taps and the tower requests didn't work)
   S.crossT = { t: best.t, d: best.d, label: x.label }; if (crossGo()) { carrySpeed(v0); toast(`Continuing to ${x.label}.`); } save(); }
 function save() { if (VISIT) return; try { NII.mapTabs.put('effingham', mapSnap()); } catch (e) { } try { NII.write(); } catch (e) { } }
-function showJobs() { const L = jobs(), held = standingCars().filter(q => ngHeld(q.v)).length; showModal(`<h2>Effingham jobs</h2>${held ? `<p style="font-size:13px">${held} car${held > 1 ? 's' : ''} on HOLD: the customer is full; spot ${held > 1 ? 'them' : 'it'} when a spot opens.</p>` : ''}<ul class="tasks">${L.map(j => `<li class="task${j.done ? ' done' : ''}" data-a="wb" data-id="${j.car ? j.car.id : ''}"><span class="tt">${esc(j.text)}</span></li>`).join('') || '<li class="task">No cars to work. End the day for new cars.</li>'}</ul>${ngOpen() ? '' : '<p style="font-size:13px"><b>Effingham\'s customers open at 200 reputation</b> (you have ' + (M.rep || 0) + '). Until then no cars come for them, but you can still run down and look around.</p>'}
+function jobEarnLine(j) { return (NII_SHARED.spotEarn && NII_SHARED.spotEarn.lineHtml(NII_SHARED.spotEarn.group(j.at || [], { now: (typeof E !== 'undefined' && E.time != null) ? E.time : (M.time || 0) }))) || ''; }
+function showJobs() { const L = jobs(), held = standingCars().filter(q => ngHeld(q.v)).length; showModal(`<h2>Effingham jobs</h2>${held ? `<p style="font-size:13px">${held} car${held > 1 ? 's' : ''} on HOLD: the customer is full; spot ${held > 1 ? 'them' : 'it'} when a spot opens.</p>` : ''}<ul class="tasks">${L.map(j => `<li class="task${j.done ? ' done' : ''}" data-a="wb" data-id="${j.car ? j.car.id : ''}"><span class="tt">${esc(j.text)}${jobEarnLine(j)}</span></li>`).join('') || '<li class="task">No cars to work. End the day for new cars.</li>'}</ul>${ngOpen() ? '' : '<p style="font-size:13px"><b>Effingham\'s customers open at 200 reputation</b> (you have ' + (M.rep || 0) + '). Until then no cars come for them, but you can still run down and look around.</p>'}
   <p style="font-size:13px">Customers: <b>Illini Grain</b>, <b>Burgess Building Supply</b>, <b>Effingham Iron &amp; Metal</b>, <b>Crossroads Propane</b>, <b>Midstate Glass</b>, and the <b>freight house</b> (house track). Cars come by the road with the fewest handoffs from where they were shipped: PC (and most other roads) on the PC Interchange here, ICG cars by the ICG to Mattoon (bring them down), N&amp;W cars by the N&amp;W at Neoga. Leave PC cars on the PC Interchange. Outbound cars go the same way for where they are going; 1 in 5 takes the other route.</p>
   <div class="btns"><button data-a="close">Back</button></div>`); }
 function carModal(q) { const v = q.v, c = q.c, live = c.veh.some(isLoco), i = c.veh.indexOf(v), n = c.veh.length, mine = isLoco(v) && myEngineId() === v.id;
@@ -4673,7 +4674,8 @@ function efPackStandingOn(t) { // all standing cars wholly on t become one coupl
 function efCoupleStanding(t, dHead, L) { efPackStandingOn(t); }
 // Nov 18 (Stephen: cars a computer crew left in the Effingham yard were coupled but drawn apart): the call sheet's crews (an Effingham local at the N&W, held runaround cars)
 // used to set each car 12 ft apart as its own cut. They now use the same packed, coupled placement as the crews here: one block on one track when it fits.
-function efPlaceYardCars(vs, whole, tracks) { vs = (vs || []).filter(Boolean); const placed = [], left = [], snap = S.cuts.slice(), order = efBlockTracks((tracks || YARD_TS).filter(t => T[t] && YARD_TS.includes(t)), vs); // Nov 20: tracks = only these, in this order (sort tracks)
+const EF_PICK_TS = YARD_TS.concat(['IX1', 'IX2', RUNNER_ID, 'CS']); // Cassie 190: tracks a call sheet may pick for a set-out (the yard, PC Interchange 1 / 2, the Runner). Cassie 192: and the car shop (CS), where a large repair on an outbound interchange car is set out
+function efPlaceYardCars(vs, whole, tracks) { vs = (vs || []).filter(Boolean); const placed = [], left = [], snap = S.cuts.slice(), order = efBlockTracks(tracks ? tracks.filter(t => T[t] && EF_PICK_TS.includes(t)) : YARD_TS.filter(t => T[t]), vs); // Nov 20: tracks = only these, in this order (sort tracks)
   for (const v of vs.slice().reverse()) { const L = vL(v), slot = efFreeSlot(order, L); if (!slot) { left.unshift(v); continue; } S.cuts.push(placeCut([v], [true], slot.t, slot.d, 1)); efCoupleStanding(slot.t, slot.d, L); placed.unshift(v); } // last car first, from the high end: the block keeps its order
   if (whole && left.length) { S.cuts.length = 0; S.cuts.push(...snap); return { placed: [], left: vs.slice() }; }
   return { placed, left }; }
@@ -5036,13 +5038,66 @@ function efRrOf(v, src) { const d = (v && v.dest) || ''; return d === 'IC-INT' ?
 function efSortTo(sort, v, src) { const rr = efRrOf(v, src), t = rr && sort && sort[rr]; return t && YARD_TS.includes(t) && T[t] ? t : null; }
 function efPC_sortNotes(sorted, over, notes) { for (const t of Object.keys(sorted)) { const o = sorted[t], n = o.n, nm = [...o.rr].map(r => EF_RR[r] || r).join(' and '); notes.push(`sorted ${n} ${nm} car${n > 1 ? 's' : ''} onto ${efTrackName(t)}`); }
   for (const t of Object.keys(over)) { const o = over[t], n = o.n, nm = [...o.rr].map(r => EF_RR[r] || r).join(' and '); notes.push(`${efTrackName(t)} is full: ${n} ${nm} car${n > 1 ? 's' : ''} went on the normal yard track instead`); } }
+function bookRepairEntries(entries) { // Dec 5 (mw192): signed knocker_fee / repair_cost / repair_income rows from crews.js
+  (entries || []).forEach(e => {
+    if (!e) return;
+    const row = Object.assign({ t: (typeof E !== 'undefined' && E.time != null) ? E.time : (M.time || 0), town: 'effingham' }, e);
+    if (window.NII_LEDGER && NII_LEDGER.bookEntry) NII_LEDGER.bookEntry(M, row);
+    else book(row.cat || 'crew', row.amt < 0 ? -row.amt : row.amt, row);
+  });
+}
+function efCarTrack(v) { const o = standingCars().find(q => q.v === v && !q.live); return (o && o.pm && o.pm.t) || null; }
+function efMoveToTrack(v, t) { // packed set-out of one standing car onto t (CS, a yard siding, CB). Used by the Car Knockers and by the call sheet (Neoga N&W, off a live Effingham).
+  if (!v || !t || !T[t]) return { ok: false };
+  const o = standingCars().find(q => q.v === v && !q.live); if (!o) return { ok: false };
+  if (o.pm && o.pm.t === t) return { ok: true, already: true };
+  const slot = efFreeSlot([t], vL(v)); if (!slot) return { ok: false };
+  return { ok: !!moveStandingCar(o, slot.t, slot.d), track: slot.t };
+}
+function efApplyRepairTags() { // cars a Neoga N&W job tagged (repairTo) while you were away: move them onto the shop / siding now
+  const notes = [];
+  for (const v of standingCars().filter(o => !o.live && o.v && o.v.repairTo).map(o => o.v)) {
+    const to = v.repairTo; delete v.repairTo;
+    const r = efMoveToTrack(v, to);
+    if (r.ok && !r.already) notes.push('set out ' + carName(v) + ' on ' + efTrackName(to) + ' (large repair)');
+  }
+  return notes;
+}
+function knockEfOutbound(vs, notes) { // Dec 5 (mw193): Car Knockers walk outbound PC cars before they go on the PC Interchange. Same rules as the Mattoon IC job and the Neoga N&W local (walk wait + full repair time; repairNow books parts/income; movable large set-outs; immobile cars stay).
+  const C = typeof window !== 'undefined' ? window.NII_CREWS : null;
+  if (!vs.length || !C || !C.runOutbound || !C.maintApi || !C.maintApi()) return vs;
+  const r = C.runOutbound(vs.map(v => ({ id: v.id, v, dest: v.dest, track: efCarTrack(v) })), { town: 'effingham', defaultTrack: 'Y1', onDutyTime: (typeof E !== 'undefined' && E.time != null) ? E.time : 0, t: (typeof E !== 'undefined' && E.time != null) ? E.time : 0 });
+  if (!r.available) return vs;
+  bookRepairEntries(r.entries); // knocker_fee only when repairNow booked the parts and income
+  const pl = (n, w) => n + ' ' + w + (n === 1 ? '' : 's');
+  notes.push(C.inspectWaitLabel ? C.inspectWaitLabel(r) : ('Car Knockers walked ' + pl(r.inspected.length, 'outbound car') + ' (' + r.inspectMin + ' min)' + (r.walkLateMin ? '; the crew waits ' + r.walkLateMin + ' min' : '; the crew does not wait for the walk') + (r.waitMin ? '. Plus ' + r.waitMin + ' min for ' + pl(r.repairs.length, 'small repair') + ', in full' : '')));
+  r.repairs.forEach(x => { const v = vs.find(o => o.id === x.id); notes.push((x.stage === 'temp' ? 'spot repaired, move to shop: ' : (x.who === 'crew' ? 'the crew fixed ' : 'the knockers fixed ')) + carName(v) + ': ' + String(x.name || x.code || 'repair').toLowerCase() + ' (' + x.minutes + ' min)'); });
+  const held = {};
+  const capNote = x => x.restrictMph != null ? ' (' + x.restrictMph + ' mph' + (x.tag ? ', ' + x.tag : '') + ')' : '';
+  r.setOuts.forEach(x => {
+    held[x.id] = 1;
+    const v = vs.find(o => o.id === x.id); if (!v) return;
+    if (x.to) {
+      const m = efMoveToTrack(v, x.to);
+      notes.push(m.ok ? 'large repair: set out ' + carName(v) + ' on ' + efTrackName(x.to) + ' (' + String(x.why || 'repair track').toLowerCase() + ')' + capNote(x) : 'large repair: no room on ' + efTrackName(x.to) + ' for ' + carName(v) + '; it stays bad-ordered where it is');
+    } else notes.push('large repair: ' + carName(v) + ' stays bad-ordered: no RIP, shop, siding or run-around is free');
+  });
+  (r.blocked || []).forEach(x => {
+    held[x.id] = 1;
+    const v = vs.find(o => o.id === x.id);
+    notes.push('immobile: ' + carName(v) + ' stays and blocks the spot until the wheel truck finishes' + (x.why ? ' (' + String(x.why).toLowerCase() + ')' : ''));
+  });
+  return vs.filter(v => !held[v.id]);
+}
 function efCrewPC(sort) { // PC Interchange: outbound PC cars go on it, every other car on it (Effingham, Mattoon, IC routed) comes off to the yard
   if (!ngOpen() && (M.rep || 0) < 200) return ['PC Interchange at Effingham stays closed until 200 reputation'];
-  const notes = []; let nOut = 0, nIn = 0; const ixTs = ['IX1', 'IX2'].filter(t => T[t]);
+  const notes = efApplyRepairTags(); let nOut = 0, nIn = 0; const ixTs = ['IX1', 'IX2'].filter(t => T[t]);
   const fresh = v => standingCars().find(q => q.v === v && !q.live); // re-read each time: an earlier move may have split the cut
   const C = typeof window !== 'undefined' ? window.NII_CREWS : null, today = dayNo();
   const mayTake = v => !(C && C.hiredMayTakeToInterchange && today != null && (v.relDay != null || v.relT != null) && !C.hiredMayTakeToInterchange(v, today));
-  const outVs = standingCars().filter(o => !o.live && o.v.dest === 'PC-INT' && !onPcIx(o.c)).map(o => o.v), ixOrder = efBlockTracks(ixTs, outVs.filter(mayTake)); // Nov 17: one block when it fits
+  const listed = standingCars().filter(o => !o.live && o.v.dest === 'PC-INT' && !onPcIx(o.c)).map(o => o.v);
+  const outVs = knockEfOutbound(listed.filter(mayTake), notes); // Dec 5 (mw192): inspect first; large repairs are set out and left off the interchange
+  const ixOrder = efBlockTracks(ixTs, outVs); // Nov 17: one block when it fits
   for (const v of outVs) { const o = fresh(v); if (!o) continue;
     if (!mayTake(o.v)) continue;
     const slot = efFreeSlot(ixOrder, vL(o.v)); if (!slot) { notes.push('the PC Interchange is full: ' + carName(o.v) + ' stays'); break; }
@@ -5119,6 +5174,7 @@ function efApplyPendingCrew(upTo, quiet) { // work finished while you were away 
   const take = k => { const a = S[k] || [], now = a.filter(due), later = a.filter(o => !due(o)); if (later.length) S[k] = later; else delete S[k]; return now; };
   const ix = take('pendingIx'), cw = take('pendingCrewWork').map(o => typeof o === 'string' ? o : o.k), yw = take('pendingYardWork'), nwIn = take('pendingNwIn');
   delete S.pendingYard;
+  out.push(...efApplyRepairTags());
   if (ix.length) out.push(...efCrewPC((ix.find(o => o && o.sort) || {}).sort || null));
   for (const k of cw.filter((k, i, a) => a.indexOf(k) === i)) out.push(...efCrewCustomer(k));
   for (const w of yw) out.push(...efCrewWork(w));
@@ -5126,7 +5182,7 @@ function efApplyPendingCrew(upTo, quiet) { // work finished while you were away 
     let n = 0; const nwSorted = {}, nwOver = {}, nwBump = (m, t, v) => { const o = m[t] || (m[t] = { n: 0, rr: new Set() }); o.n++; o.rr.add(efRrOf(v, 'NW')); }; const nwOrder = efBlockTracks(YARD_TS, nwIn.filter(v => !v.sortTo)); // Nov 17: one block when it fits
     for (const v of nwIn) {
       const L = vL(v);
-      const st = v.sortTo && YARD_TS.includes(v.sortTo) && T[v.sortTo] ? v.sortTo : null; delete v.sortTo; // Nov 20 (mw59ef133): a sort track picked on the call sheet
+      const st = v.sortTo && EF_PICK_TS.includes(v.sortTo) && T[v.sortTo] ? v.sortTo : null; delete v.sortTo; // Nov 20 (mw59ef133): a sort track picked on the call sheet (Cassie 190: or PC Interchange 1 / 2, the Runner)
       let slot = st ? efFreeSlot([st], L) : null; if (st && !slot) nwBump(nwOver, st, v); else if (st) nwBump(nwSorted, st, v);
       if (!slot) slot = efFreeSlot(nwOrder, L);
       if (!slot) { const rest = nwIn.slice(nwIn.indexOf(v)); // Nov 16 (Stephen: the closer to the yard, the better): runaround at Neoga, then the Mattoon yard, then Neoga's N&W Interchange
@@ -5343,5 +5399,5 @@ migrateIndustrySpots();
 // than the spot holds (short cars at all three doors), the spot holds them all, so every one still counts as spotted.
 try { for (const sp of SPOTS.filter(s => s.couple)) { const n = standingCars().filter(o => !o.live && o.pm.t === sp.t && Math.abs(o.pm.d - sp.d) <= sp.tol && o.v.dest === sp.dest).length; if (n > (sp.cap || 1)) sp.cap = n; } } catch (e) { }
 if (!VISIT) { try { bindCrewBoard(); } catch (e) { } try { efApplyPendingCrew(); } catch (e) { } }
-window.__effingham = { kick: (typeof KU !== 'undefined' ? KU : null), efPlaceYardCars, EF_PC2, EF_PC_ROUTES, efPCRoute, efPCLineRoute, efPCSigAspect, efPCRestore, efPCWalk, SWM_PAD, get EF_PC_LINED(){return EF_PC_LINED;}, get EF_PC_DIR_MODE(){return EF_PC_DIR_MODE;}, set EF_PC_DIR_MODE(v){EF_PC_DIR_MODE=v;}, swmList, swmHas, SWM_KIND, SWM_FACE_AT, EF_PCX_DWARF,efPCXDwarfAspect,efNiiAspect,efMainTrackMove,efRouteTracks,EF_RESTRICTING_ASPECTS,get EF_RESTRICTING_VARIANT(){return EF_RESTRICTING_VARIANT;},get EF_RESTRICTING_ACTIVE(){return Object.keys(EF_RESTRICTING_ASPECTS).find(k=>EF_RESTRICTING_ASPECTS[k]===EF_RESTRICTING);},EF_CLEAR_ALLOWED,set aspectClock(v){EF_ASPECT_CLOCK=v;},EF_OPS,EF_IL,efOccupied,efCorridorOccupied,efCanStartPC,efStartPC,efRequestLocal,efRequestRoute,efRequestNamed,requestNamedRoute,openTowerRequest,efXingLabel,twMenuState,twMenuPaint,twArt,ROUTE_CLEAR_ODDS,efTowerTick,efAdvanceInterlock,efGraphTargets,efPredictStop,efConservativeStop,efBodyPad,efRedAhead,efChooseRequest,efCapacitySnapshot,efRangesHit,cutInBFN,inBFN,bfAtN,efBFHit,efBFCar,efAutoProtectionStep,reverseCut,drawBlueFlags,drawNWTrain,frameN:frame,sx,sy,hz,C, get SCN() { return SCN(); }, EF_CORE_ONLY, get EF_CORE_CAPACITY() { return globalThis.EF_CORE_CAPACITY; }, get EF_GLASS_LAYOUT() { return globalThis.EF_GLASS_LAYOUT; }, get SCENERY_ON() { return SCENERY_ON; }, set SCENERY_ON(x) { SCENERY_ON = !!x; }, notes, YARD_LIMIT, ylRoomN, moveStepN: (c, s, d) => moveStep(c, s, d), newDayN: () => newDay(), releaseDue, BFN, BFNX, bfAheadN, ngOpen, get M() { return M; }, wbCard, SPOTS, ngHeld, ngFull, jobs, get spotsOn() { return spotsOn; }, set spotsOn(x) { spotsOn = !!x; }, advanceN: dt => advance(dt), planRoute, stepN: dt => step(dt), get TAGS_DRAWN() { return TAGS_DRAWN; }, carTag, throwSw, swBusy, tap, HIT, SIG_FORCE, uncTap, pathPt, save, get clr() { return nwiClear(); }, get UNC() { return UNC_ON; }, standingCars, carAtSpot, carsOnSpot, ngTrackFull, migrateIndustrySpots, DEST, waybill, newCar, placeCut, ptAt, workH, clockWhen, crewSwapMidstate, efCrewWork, efCrewCustomer, efCrewPC, efCrewClassify, efCrewBuild, efApplyPendingCrew, efCrewTracks, startWorkN, isSodaAsh, isLime, SODA_WORK_H, LIME_WORK_H, onYard, onRunner, RUNNER_TS, RUNNER_ID, onGlassLead, moveStandingCar, crossStart, openMap, mapSnap, go, get train() { const c = liveCut(); return c ? c.veh : []; }, S, T, SWITCHES, SPOTS, cam, draw, requestRoute, apTo, endDay, jobs, liveCut, myEngineId, setMyEngine, claimEngine, releaseEngine, couple, carModal, segsOverlap, toast, routeSwitchKeys, cutLen, moveCut, ctl, NWT, aspects, M, ngOpen, stripStrays, clearNorth, go };
+window.__effingham = { kick: (typeof KU !== 'undefined' ? KU : null), efPlaceYardCars, efMoveToTrack, knockEfOutbound, efCrewPC, efApplyRepairTags, EF_PC2, EF_PC_ROUTES, efPCRoute, efPCLineRoute, efPCSigAspect, efPCRestore, efPCWalk, SWM_PAD, get EF_PC_LINED(){return EF_PC_LINED;}, get EF_PC_DIR_MODE(){return EF_PC_DIR_MODE;}, set EF_PC_DIR_MODE(v){EF_PC_DIR_MODE=v;}, swmList, swmHas, SWM_KIND, SWM_FACE_AT, EF_PCX_DWARF,efPCXDwarfAspect,efNiiAspect,efMainTrackMove,efRouteTracks,EF_RESTRICTING_ASPECTS,get EF_RESTRICTING_VARIANT(){return EF_RESTRICTING_VARIANT;},get EF_RESTRICTING_ACTIVE(){return Object.keys(EF_RESTRICTING_ASPECTS).find(k=>EF_RESTRICTING_ASPECTS[k]===EF_RESTRICTING);},EF_CLEAR_ALLOWED,set aspectClock(v){EF_ASPECT_CLOCK=v;},EF_OPS,EF_IL,efOccupied,efCorridorOccupied,efCanStartPC,efStartPC,efRequestLocal,efRequestRoute,efRequestNamed,requestNamedRoute,openTowerRequest,efXingLabel,twMenuState,twMenuPaint,twArt,ROUTE_CLEAR_ODDS,efTowerTick,efAdvanceInterlock,efGraphTargets,efPredictStop,efConservativeStop,efBodyPad,efRedAhead,efChooseRequest,efCapacitySnapshot,efRangesHit,cutInBFN,inBFN,bfAtN,efBFHit,efBFCar,efAutoProtectionStep,reverseCut,drawBlueFlags,drawNWTrain,frameN:frame,sx,sy,hz,C, get SCN() { return SCN(); }, EF_CORE_ONLY, get EF_CORE_CAPACITY() { return globalThis.EF_CORE_CAPACITY; }, get EF_GLASS_LAYOUT() { return globalThis.EF_GLASS_LAYOUT; }, get SCENERY_ON() { return SCENERY_ON; }, set SCENERY_ON(x) { SCENERY_ON = !!x; }, notes, YARD_LIMIT, ylRoomN, moveStepN: (c, s, d) => moveStep(c, s, d), newDayN: () => newDay(), releaseDue, BFN, BFNX, bfAheadN, ngOpen, get M() { return M; }, wbCard, SPOTS, ngHeld, ngFull, jobs, get spotsOn() { return spotsOn; }, set spotsOn(x) { spotsOn = !!x; }, advanceN: dt => advance(dt), planRoute, stepN: dt => step(dt), get TAGS_DRAWN() { return TAGS_DRAWN; }, carTag, throwSw, swBusy, tap, HIT, SIG_FORCE, uncTap, pathPt, save, get clr() { return nwiClear(); }, get UNC() { return UNC_ON; }, standingCars, carAtSpot, carsOnSpot, ngTrackFull, migrateIndustrySpots, DEST, waybill, newCar, placeCut, ptAt, workH, clockWhen, crewSwapMidstate, efCrewWork, efCrewCustomer, efCrewPC, efCrewClassify, efCrewBuild, efApplyPendingCrew, efCrewTracks, startWorkN, isSodaAsh, isLime, SODA_WORK_H, LIME_WORK_H, onYard, onRunner, RUNNER_TS, RUNNER_ID, onGlassLead, moveStandingCar, crossStart, openMap, mapSnap, go, get train() { const c = liveCut(); return c ? c.veh : []; }, S, T, SWITCHES, SPOTS, cam, draw, requestRoute, apTo, endDay, jobs, liveCut, myEngineId, setMyEngine, claimEngine, releaseEngine, couple, carModal, segsOverlap, toast, routeSwitchKeys, cutLen, moveCut, ctl, NWT, aspects, M, ngOpen, stripStrays, clearNorth, go };
 };
