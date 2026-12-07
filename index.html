@@ -353,7 +353,7 @@ body.visit header{visibility:hidden}
   </div>
 </div>
 <div id="modalBg"><div id="modal"></div></div>
-<script>window.NII_BUILD = "mw59ef196";</script>
+<script>window.NII_BUILD = "mw59ef197";</script>
 <script>// ---------------------------------------------------------------- NI&I town loader (Oct 30): shared core + one town at a time.
 // index.html shows the loading screen, loads core.js (engine + shared art), then the current town's pack from towns/.
 // Moving to another town saves, shows the travel screen and reloads the page, so the last town's art is fully released.
@@ -371,7 +371,7 @@ function niiSlForm() {
   function ensureCss(doc) {
     doc = doc || document;
     if (doc.getElementById('nslCss')) return;
-    const st = doc.createElement('style'); st.id = 'nslCss'; st.textContent = CSS; (doc.head || doc.documentElement).appendChild(st);
+    const st = doc.createElement('style'); st.id = 'nslCss'; st.textContent = CSS + ' .nsl td.dst,.nsl td.col-dst{overflow:hidden;vertical-align:middle}.nsl td.dst .hand{display:block;max-width:100%;box-sizing:border-box;white-space:normal;overflow-wrap:break-word;word-break:break-word;line-height:1.1}.nsl td.dst .hand.nsl-long{font-size:0.88em}.nsl td.dst .hand.nsl-xlong{font-size:0.78em}'; (doc.head || doc.documentElement).appendChild(st);
   }
   function cells(r) {
     const hz = r.hz ? 'Y' : 'N';
@@ -380,7 +380,7 @@ function niiSlForm() {
   function rowHtml(r, i) {
     const cls = 'r' + (i % 8) + (r && r.done ? ' done' : '') + (r && r.add ? ' add' : '') + (r ? '' : ' blank');
     const v = r ? cells(r) : COLS.map(() => '');
-    return '<tr class="' + cls + '"' + (r ? ' data-sl="' + esc(r.k || '') + '"' : '') + '>' + COLS.map((c, j) => '<td class="col-' + c + (c === 'com' ? ' com' : c === 'dst' ? ' dst' : '') + '"><span class="hand">' + esc(v[j]) + '</span></td>').join('') + '</tr>';
+    return '<tr class="' + cls + '"' + (r ? ' data-sl="' + esc(r.k || '') + '"' : '') + '>' + COLS.map((c, j) => { const long = (c === 'dst' && v[j] && String(v[j]).length > 16) ? (String(v[j]).length > 22 ? ' nsl-xlong' : ' nsl-long') : ''; return '<td class="col-' + c + (c === 'com' ? ' com' : c === 'dst' ? ' dst' : '') + '"><span class="hand' + long + '">' + esc(v[j]) + '</span></td>'; }).join('') + '</tr>';
   }
   function html(sh, o) {
     o = o || {}; sh = sh || {};
