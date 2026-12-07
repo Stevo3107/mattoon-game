@@ -834,7 +834,7 @@ window.NII_SHARED = (() => {
     try {
       const places = (typeof WB_PLACES !== 'undefined' && WB_PLACES) || [];
       const byKind = k => places.filter(p => p[4] && p[4].indexOf(k) >= 0);
-      let pool = byKind(kind).filter(p => (!c || (p[5] && p[5].indexOf(c) >= 0)) && matchesVia(p));
+      let pool = byKind(kind).filter(p => (!c || wbCommodityMatch(p[5], c)) && matchesVia(p));
       if (!pool.length) pool = byKind(kind).filter(matchesVia);
       if (!pool.length && (kind === 'ps2' || kind === 'cf' || kind === 'cf2')) pool = byKind('hopper').filter(matchesVia);
       if (!pool.length && (kind === 'box' || kind === 'box40')) pool = byKind(kind === 'box' ? 'box40' : 'box').filter(matchesVia);
@@ -918,7 +918,7 @@ window.NII_SHARED = (() => {
     if (isIgcx(v)) return igcxRouteRelease(v, town, r); // mw59ef180: explicit IGCX via, never generic N&W alt
     if (v.beam && v.loaded) { const b = ngRng(((String(v.beam).split('').reduce((a, ch) => a * 31 + ch.charCodeAt(0), 7)) ^ 0xbea3) >>> 0); b(); // one route for the whole block
       v.far = { dir: 'out', road: BEAM[0], city: BEAM[1], state: BEAM[2], name: BEAM[3] }; const pr = pickRoute(BEAM[0], town, b, ['IC', 'PC']); v.reassigned = pr.reassigned; v.mainVia = pr.main; v.rr = 2; v.dest = viaToDest(pr.via); v.outVia = pr.via; return pr.via; }
-    if (v.loaded && v.load && PLACE_PICK) { const p = PLACE_PICK(v, v.load.c, r); if (p) { v.far = { dir: 'out', road: p[0], city: p[1], state: p[2], name: p[3] }; road = p[0]; } }
+    if (v.loaded && v.load && PLACE_PICK) { const p = ifsOutPlace(v, v.load.c, r) || PLACE_PICK(v, v.load.c, r); if (p) { v.far = { dir: 'out', road: p[0], city: p[1], state: p[2], name: p[3] }; road = p[0]; } }
     if (!road) road = ownerRoad(v);
     const pr = pickRoute(road, town, r); v.reassigned = pr.reassigned; v.mainVia = pr.main; v.rr = 2; v.dest = viaToDest(pr.via); v.outVia = pr.via; return pr.via;
   }
@@ -969,7 +969,7 @@ window.NII_SHARED = (() => {
   const NII_OUT_LOADS = {
     HOUSE: [['Canned goods', 30, 42], ['Paper goods', 30, 42], ['Furniture', 15, 25]],
     CIC: [['Corrugated boxes', 18, 28]],
-    'IFS DOCK': [['Bagged fertilizer', 45, 55], ['Seed', 45, 55], ['Farm chemicals', 30, 40]],
+    'IFS DOCK': [['Bagged feed', 45, 55], ['Feed supplements', 40, 50], ['Livestock salt', 45, 55], ['Bagged de-icing salt', 45, 55], ['Bagged lime', 45, 55], ['Bagged fertilizer', 45, 55], ['Seed', 45, 55], ['Farm chemicals', 30, 40]],
     GRAIN: [['Corn', 95, 100], ['Soybeans', 95, 100]],
     'IFS NH3': [['Anhydrous ammonia', 20, 25]],
     'IFS UAN': [['UAN solution', 55, 60]],
@@ -981,6 +981,74 @@ window.NII_SHARED = (() => {
     'EF GRAIN': [['Corn', 95, 100], ['Soybeans', 95, 100]],
     'EF PROPANE': [['LPG', 45, 55]],
   };
+  // mw59ef198 (CC-51, Stephen 9:38 PM Dec 6): Illini Farm dock ships outbound boxcars year-round
+  // (empty in, load at the dock). Counts and seasonal loads live here so Mattoon's weekPlan stays a thin data call.
+  // Rail outbound is the long haul to a rail-served dealer (local moves go by truck). New commodity names
+  // alias to existing WB_PLACES commodities; no invented companies.
+  const IFS_DOCK_OUT = {
+    base: [
+      ['Bagged feed', 45, 55, 3],
+      ['Feed supplements', 40, 50, 3],
+      ['Livestock salt', 45, 55, 3],
+      ['Bagged lime', 45, 55, 1]
+    ],
+    winter: [['Bagged de-icing salt', 45, 55, 3]],
+    spring: [['Bagged fertilizer', 45, 55, 3], ['Seed', 45, 55, 3], ['Farm chemicals', 30, 40, 3]],
+    summer: [['Bagged fertilizer', 45, 55, 3], ['Seed', 45, 55, 3]],
+    harvest: [['Bagged fertilizer', 45, 55, 3], ['Seed', 45, 55, 3]]
+  };
+  const IFS_OUT_PLACE_ALIAS = {
+    'Bagged feed': ['Feed'],
+    'Feed supplements': ['Feed'],
+    'Livestock salt': ['Feed', 'Bagged fertilizer'],
+    'Bagged de-icing salt': ['Bagged fertilizer'],
+    'Bagged lime': ['Bagged fertilizer']
+  };
+  function ifsDockOutN(sea, rnd) {
+    // Off-season (summer, winter): 1–2 cars/week. Peak (spring, harvest): 2–3, so peak stays above off-season.
+    return (sea === 'spring' || sea === 'harvest') ? rnd(2, 3) : rnd(1, 2);
+  }
+  function ifsDockOutPool(sea) {
+    const pool = IFS_DOCK_OUT.base.slice();
+    if (sea && IFS_DOCK_OUT[sea]) pool.push.apply(pool, IFS_DOCK_OUT[sea]);
+    return pool;
+  }
+  function ifsDockOutLoads(sea) {
+    return ifsDockOutPool(sea).map(function (p) { return [p[0], p[1], p[2]]; });
+  }
+  function ifsDockOutLoad(cap, rng, sea) {
+    const r = typeof rng === 'function' ? rng : Math.random;
+    const pool = ifsDockOutPool(sea);
+    let tot = 0, i, x, pick;
+    for (i = 0; i < pool.length; i++) tot += pool[i][3];
+    x = r() * tot;
+    pick = pool[0];
+    for (i = 0; i < pool.length; i++) { x -= pool[i][3]; if (x < 0) { pick = pool[i]; break; } }
+    cap = cap || 50;
+    return { c: pick[0], t: Math.min(cap, pick[1] + Math.floor(r() * (pick[2] - pick[1] + 1))) };
+  }
+  function wbCommodityKeys(c) {
+    const alts = c && IFS_OUT_PLACE_ALIAS[c];
+    return alts && alts.length ? [c].concat(alts) : (c ? [c] : []);
+  }
+  function wbCommodityMatch(list, c) {
+    if (!c) return true;
+    if (!list) return false;
+    const keys = wbCommodityKeys(c);
+    for (let i = 0; i < keys.length; i++) if (list.indexOf(keys[i]) >= 0) return true;
+    return false;
+  }
+  function ifsOutPlace(v, c, r) {
+    if (!PLACE_PICK) return null;
+    const keys = wbCommodityKeys(c);
+    if (!keys.length) keys.push(c);
+    for (let i = 0; i < keys.length; i++) {
+      const p = PLACE_PICK(v, keys[i], r);
+      if (p) return p;
+    }
+    return null;
+  }
+
   function niiEligibleCustomers(v, towns) {
     towns = towns || openTowns();
     const kind = niiKind(v);
@@ -995,6 +1063,18 @@ window.NII_SHARED = (() => {
     if (dest === 'EF SCRAP') {
       const s = scrapLoadOf({ num: String(Math.floor(rng() * 90000)) }, rng);
       return { c: (s && s.c) || 'Scrap Steel', t: Math.min(cap, (s && s.t) || 55) };
+    }
+    if (dest === 'IFS DOCK') {
+      let sea = null;
+      try {
+        const E = (typeof NII !== 'undefined' && NII.env) ? NII.env() : null;
+        const t0 = (E && E.time != null) ? E.time : (E && E.towns && E.towns.mattoon && E.towns.mattoon.time);
+        if (t0 != null) {
+          const day = Math.floor(t0 / 86400) + 1, start = Date.UTC(1975, 8, 29), d = new Date(start + (day - 1) * 864e5), m = d.getUTCMonth(), dd = d.getUTCDate();
+          sea = ((m === 8 && dd >= 15) || m === 9 || m === 10) ? 'harvest' : (m >= 2 && m <= 4) ? 'spring' : (m >= 5 && m <= 8) ? 'summer' : 'winter';
+        }
+      } catch (e) { }
+      return ifsDockOutLoad(cap, rng, sea);
     }
     const list = NII_OUT_LOADS[dest];
     if (!list || !list.length) return { c: 'Freight', t: Math.min(cap, 30) };
@@ -6473,7 +6553,7 @@ function niiSlForm() {
   }
   const SCENERY_ART_API = { register: sceneryRegister, get: sceneryGet, alive: sceneryAlive, lost: sceneryLost, recover: sceneryRecover, bind: sceneryBind, srcOf: scenerySrcOf, watchCanvas: sceneryWatchCanvas };
 
-  return { kick: KICK_API, shop: SHOP_API, maint: MAINT_API, lease: LEASE_API, pop: POP_API, sl: SL_API, trainCapMph: mtCapMph, occlude: OCC_API, artPicSrc: artPicSrc, sceneryArt: SCENERY_ART_API, spotEarn: SPOT_EARN_API, routeNormEnd: routeNormEnd, routeSameEnd: routeSameEnd, routeIsTarget: routeIsTarget, routeCoupleHit: routeCoupleHit, routeWrongEnd: routeWrongEnd, routePickEnd: routePickEnd, routeEndMsg: routeEndMsg, routePastStop: routePastStop, routeBlame: routeBlame, f7: F7_API, mu: MU_API, seeThrough: SEE_THROUGH_API, oblique: OBLIQUE_API, locoLabel, locoTypeName, ART_L, carLen, syncCarLen, tagShow, tagColors, CUST, shortDestName, repairRoute, ROUTE_DIRECT, ROAD_ROUTE, normRoad, TOWN_IX, setPlacePicker, ownerRoad, farRoadOf, routeMain, routeAlt, pickRoute, routeRelease, nwPickup, nwMsg, NW_REP_CUT, NW_WRONG_FEE, numSeries, seriesOf, seriesKind, inSeries, seriesBlocks, healNumSeries, firstFreeNum, collectVehs, carRoad, usedNums, freeNum, PS1, NG, ngRng, ngRelease, ngRoll, ngAway, CABOOSE_RULE, cabOK, CABOOSE_TOAST, hopperArt, BLUE_FLAG, SPOT_REP, HOUSE_DOOR_FLAGS, blueFlags, wbCard, wbStamp, STOP_DEC, AP_MOVES, AP, PLAN, apVdes, apAccel, PICK, standHitR, audioOn, sfx, SUBDIVS, drawTags, tagLoad, liveLoad, liveLoadLine, workFrac, workKind, ECON, STORAGE_DAY, PHY, FUEL_CAP, TRUCK_GAL, TRUCK_COST, isLease, switchFee, hireRate, hireSpecOf, hireLine, demurrage, crewFuel, driveStep, consume, fuelGph, RESTART_HTML, VIEW_CARS, LPG_ART, GON_ART, PS2_ART, CF_ART, CF_GRAIN_ART, PS2K_GRAIN_ART, PS2K_GRAIN_SHARE, beamFree, LIME_ART, CF_GRAIN_SHARE, OWNER_VIA, ownerVia, biasVia, isNii, isCaboose, isLocoUnit, isRevenueFreight, cabooseMarks, cabooseTag, CABOOSE_TAG, markCaboose, healNonRevenue, openVias, openTowns, viaToDest, destToVia, townOfCustomer, townOfIx, haulMiles, HAUL_MILES, freightPay, roadToVia, pickNiiOutbound, flipVia, emptyNiiDest, parkNiiEmpty, migrateNiiEmpties, stampRelease, niiGoAway, niiKind, niiKindFits, NII_REQ_CUST, niiEligibleCustomers, niiPickOutLoad, isIdleNiiEmpty, niiOnEngine, collectIdleNii, assignNiiRequest, runNiiRequests, isPropaneDest, isIfsDest, isLpgTank, isOtherTank, carDestOk, pickViewCar, isScrapDest, isGon, isGlassDest, isGrainDest, jobHours, elevDelayNote, ELEV_DELAY, isPs2, isCf, isCf2, cfGrainOk, GLASS_MOVES, pickGlassMove, pickGrainCar, SAND_ART, ACF_2BAY_ART, SODA_OUTSTANDING_CAP, isSodaAshCar, sodaOutstandingCount, LIME_OUTSTANDING_CAP, isLimeCar, limeOutstandingCount, BURGESS_LUMBER, BURGESS_MATERIALS, BURGESS_SHIPPER_GAP, pickBurgessMove, stencilOf, stencilTareT, stencilCapT, applyStencil, clampLoadToStencil, GLASS_SHIPPERS, SODA_GREEN_RIVER, SODA_SP, SODA_OTHER, BOTTLE_CONSIGNEES, pickGlassShipper, pickBottleConsignee, EF_WEEK, efWeekPlan, efSeason, BEAM, beamFleet, blockTogether, isBeamArt, isBeamMeta, scrapKindOf, scrapLoadOf, scrapOverlayKey, withScrapLoad, prefetchScrapLoads, armScrapGon, prepareScrapGons, setIgcxPlaces, igcxPlaces, igcxForceArt, isIgcx, isIgcxArt, igcxFleet, igcxReady, igcxRtDays, igcxMonthQuota, igcxWeekCuts, igcxFree, igcxIdleHome, igcxAtHome, igcxGoAway, igcxTick, igcxRouteRelease, igcxSimulateYear, igcxRoster, igcxArtKey, igcxPaintOf, igcxVariantOf, IGCX_FLEET_SIZE, IGCX_AWAY_MAX, IGCX_NW_CUT, efRoll, EF };
+  return { kick: KICK_API, shop: SHOP_API, maint: MAINT_API, lease: LEASE_API, pop: POP_API, sl: SL_API, trainCapMph: mtCapMph, occlude: OCC_API, artPicSrc: artPicSrc, sceneryArt: SCENERY_ART_API, spotEarn: SPOT_EARN_API, routeNormEnd: routeNormEnd, routeSameEnd: routeSameEnd, routeIsTarget: routeIsTarget, routeCoupleHit: routeCoupleHit, routeWrongEnd: routeWrongEnd, routePickEnd: routePickEnd, routeEndMsg: routeEndMsg, routePastStop: routePastStop, routeBlame: routeBlame, f7: F7_API, mu: MU_API, seeThrough: SEE_THROUGH_API, oblique: OBLIQUE_API, locoLabel, locoTypeName, ART_L, carLen, syncCarLen, tagShow, tagColors, CUST, shortDestName, ifsDockOutN, ifsDockOutLoad, ifsDockOutLoads, wbCommodityKeys, wbCommodityMatch, repairRoute, ROUTE_DIRECT, ROAD_ROUTE, normRoad, TOWN_IX, setPlacePicker, ownerRoad, farRoadOf, routeMain, routeAlt, pickRoute, routeRelease, nwPickup, nwMsg, NW_REP_CUT, NW_WRONG_FEE, numSeries, seriesOf, seriesKind, inSeries, seriesBlocks, healNumSeries, firstFreeNum, collectVehs, carRoad, usedNums, freeNum, PS1, NG, ngRng, ngRelease, ngRoll, ngAway, CABOOSE_RULE, cabOK, CABOOSE_TOAST, hopperArt, BLUE_FLAG, SPOT_REP, HOUSE_DOOR_FLAGS, blueFlags, wbCard, wbStamp, STOP_DEC, AP_MOVES, AP, PLAN, apVdes, apAccel, PICK, standHitR, audioOn, sfx, SUBDIVS, drawTags, tagLoad, liveLoad, liveLoadLine, workFrac, workKind, ECON, STORAGE_DAY, PHY, FUEL_CAP, TRUCK_GAL, TRUCK_COST, isLease, switchFee, hireRate, hireSpecOf, hireLine, demurrage, crewFuel, driveStep, consume, fuelGph, RESTART_HTML, VIEW_CARS, LPG_ART, GON_ART, PS2_ART, CF_ART, CF_GRAIN_ART, PS2K_GRAIN_ART, PS2K_GRAIN_SHARE, beamFree, LIME_ART, CF_GRAIN_SHARE, OWNER_VIA, ownerVia, biasVia, isNii, isCaboose, isLocoUnit, isRevenueFreight, cabooseMarks, cabooseTag, CABOOSE_TAG, markCaboose, healNonRevenue, openVias, openTowns, viaToDest, destToVia, townOfCustomer, townOfIx, haulMiles, HAUL_MILES, freightPay, roadToVia, pickNiiOutbound, flipVia, emptyNiiDest, parkNiiEmpty, migrateNiiEmpties, stampRelease, niiGoAway, niiKind, niiKindFits, NII_REQ_CUST, niiEligibleCustomers, niiPickOutLoad, isIdleNiiEmpty, niiOnEngine, collectIdleNii, assignNiiRequest, runNiiRequests, isPropaneDest, isIfsDest, isLpgTank, isOtherTank, carDestOk, pickViewCar, isScrapDest, isGon, isGlassDest, isGrainDest, jobHours, elevDelayNote, ELEV_DELAY, isPs2, isCf, isCf2, cfGrainOk, GLASS_MOVES, pickGlassMove, pickGrainCar, SAND_ART, ACF_2BAY_ART, SODA_OUTSTANDING_CAP, isSodaAshCar, sodaOutstandingCount, LIME_OUTSTANDING_CAP, isLimeCar, limeOutstandingCount, BURGESS_LUMBER, BURGESS_MATERIALS, BURGESS_SHIPPER_GAP, pickBurgessMove, stencilOf, stencilTareT, stencilCapT, applyStencil, clampLoadToStencil, GLASS_SHIPPERS, SODA_GREEN_RIVER, SODA_SP, SODA_OTHER, BOTTLE_CONSIGNEES, pickGlassShipper, pickBottleConsignee, EF_WEEK, efWeekPlan, efSeason, BEAM, beamFleet, blockTogether, isBeamArt, isBeamMeta, scrapKindOf, scrapLoadOf, scrapOverlayKey, withScrapLoad, prefetchScrapLoads, armScrapGon, prepareScrapGons, setIgcxPlaces, igcxPlaces, igcxForceArt, isIgcx, isIgcxArt, igcxFleet, igcxReady, igcxRtDays, igcxMonthQuota, igcxWeekCuts, igcxFree, igcxIdleHome, igcxAtHome, igcxGoAway, igcxTick, igcxRouteRelease, igcxSimulateYear, igcxRoster, igcxArtKey, igcxPaintOf, igcxVariantOf, IGCX_FLEET_SIZE, IGCX_AWAY_MAX, IGCX_NW_CUT, efRoll, EF };
 })();
 
 // Nov 25: finance ledger lives in src/ledger.js (NII_LEDGER). Hang it on NII_SHARED when the file has already loaded.
@@ -14661,6 +14741,7 @@ const FREIGHT = {
   nh3: [['Anhydrous ammonia', 20, 25]], uan: [['UAN solution', 55, 60]],
   lpg: [['LPG', 45, 55]],
   ifsBox: [['Bagged fertilizer', 45, 55], ['Seed', 45, 55], ['Farm chemicals', 30, 40]],
+  ifsOut: [['Bagged feed', 45, 55], ['Feed supplements', 40, 50], ['Livestock salt', 45, 55], ['Bagged de-icing salt', 45, 55], ['Bagged lime', 45, 55], ['Bagged fertilizer', 45, 55], ['Seed', 45, 55], ['Farm chemicals', 30, 40]],
   grain: [['Corn', 95, 100], ['Soybeans', 95, 100]],
   scrap: [['Scrap Steel', 55, 70], ['Scrap Aluminum', 55, 70]],
   glassSand: [['Glass Sand', 50, 70]],
@@ -14701,7 +14782,7 @@ const NUM_SERIES = NII_SHARED.numSeries(NUMSPEC); // Nov 4: table moved to share
 const APPROVED = {
   CIC: { kinds: ['box'], loaded: null, loads: () => FREIGHT.cic, outLoads: () => FREIGHT.cicOut }, // mostly paper rolls in; now and then an empty to ship boxes
   'IFS NH3': { kinds: ['tank'], loaded: true, loads: () => FREIGHT.nh3 }, 'IFS UAN': { kinds: ['tank'], loaded: true, loads: () => FREIGHT.uan }, // never LPG / tank_lpg
-  'IFS DOCK': { kinds: ['box', 'box40'], loaded: true, loads: () => FREIGHT.ifsBox },
+  'IFS DOCK': { kinds: ['box', 'box40'], loaded: null, loads: () => FREIGHT.ifsBox, outLoads: () => FREIGHT.ifsOut },
   GRAIN: { kinds: ['hopper', 'cf', 'ps2k'], loaded: false, loads: () => [] }, // Nov 11: five Center Flows may also load at Prairie Grain; UP/SP excluded via PAINTS.cf + carDestOk
   HOUSE: { kinds: ['box', 'box40'], loaded: null, loads: () => FREIGHT.houseIn, outLoads: () => FREIGHT.houseOut },
 };
@@ -14797,6 +14878,9 @@ function weekPlan(week) {
   for (let i = ifsN; i-- > 0;) { const q = r();
     if (q < 0.18) { const b40 = r() < B40_ODDS; out.push({ dow: wd(), kind: b40 ? 'box40' : 'box', dest: 'IFS DOCK', load: pickLoad(FREIGHT.ifsBox, b40 ? 45 : 50, r) }); }
     else { const nh3 = sea === 'summer' ? q < 0.35 : q < 0.65; out.push({ dow: wd(), kind: 'tank', dest: nh3 ? 'IFS NH3' : 'IFS UAN', load: pickLoad(nh3 ? FREIGHT.nh3 : FREIGHT.uan, 55, r) }); } }
+  // mw59ef198: IFS dock also ships outbound (empty boxcars in, load at the dock). Year-round baseline, more in spring.
+  const ifsOutN = NII_SHARED.ifsDockOutN(sea, rnd);
+  for (let i = ifsOutN; i-- > 0;) { const b40 = r() < B40_ODDS, cap = b40 ? 45 : 50; out.push({ dow: wd(), kind: b40 ? 'box40' : 'box', dest: 'IFS DOCK', load: null, out: NII_SHARED.ifsDockOutLoad(cap, r, sea) }); }
   // grain elevator: empty hoppers in (they leave loaded). Harvest: a big cut of up to 8, sometimes a second; spring some; summer few
   const cuts = { harvest: [rnd(6, 8)].concat(r() < 0.5 ? [rnd(2, 4)] : []), spring: [rnd(2, 4)], summer: r() < 0.4 ? [rnd(1, 2)] : [], winter: [rnd(1, 3)] }[sea];
   for (const n of cuts) { const dw = wd(); for (let i = 0; i < n; i++) {
