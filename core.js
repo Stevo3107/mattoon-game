@@ -2156,6 +2156,43 @@ window.NII_SHARED = (() => {
     const y = /^(?:Y|YARD\s*)(\d+)$/i.exec(code); if (y) return 'Yard ' + y[1];
     return tagShow(code);
   }
+  // mw59ef197 (CC-50, Stephen 2:26 PM Dec 6): short, readable place name for the switch-list Destination column
+  // so the player knows the exact destination (e.g. Prairie Grain, not GRAIN). Display only: dest codes and game logic are unchanged.
+  // Built from CUST (the existing customer-name table: tag / long name / city). A small override table covers names that don't shorten well
+  // (long official names, IFS spots that would otherwise all read "Illini Farm Supply", interchange codes, and the three freight houses).
+  // Unknown codes fall back to the code itself. ICG wording: IC-INT is "ICG Interchange".
+  const SL_DEST_OVERRIDE = {
+    HOUSE: 'Mattoon House',
+    CIC: 'CIC',
+    'CIC HOLD': 'CIC Hold',
+    'IFS NH3': 'Illini Farm (Ammonia)',
+    'IFS UAN': 'Illini Farm (Liquid Fert.)',
+    'IFS DOCK': 'Illini Farm (Dock)',
+    'IC-INT': 'ICG Interchange',
+    'ICG-INT': 'ICG Interchange',
+    'PC-INT': 'PC Interchange',
+    'NW-INT': 'N&W Interchange',
+    HOLD: 'Hold',
+    'EF HOUSE': 'Effingham House',
+    'EF SCRAP': 'Effingham Iron & Metal',
+    'EF BURGESS': 'Burgess Supply',
+    'NG HOUSE': 'Neoga House',
+    'NG COAL': 'M&S (Coal)',
+    'NG OIL': 'M&S (Fuel Oil)'
+  };
+  function shortDestName(code) {
+    if (code == null) return '';
+    const d = String(code).trim(); if (!d) return '';
+    if (SL_DEST_OVERRIDE[d]) return SL_DEST_OVERRIDE[d];
+    const y = /^(?:YARD\s*)(\d+)$/i.exec(d); if (y) return 'Yard ' + y[1];
+    const c = CUST[d];
+    if (c) {
+      if (c[0]) { const s = String(c[0]); return s === s.toUpperCase() ? s.toLowerCase().replace(/(^|[\s/&-])\S/g, ch => ch.toUpperCase()) : s; }
+      return String(c[1] || d).replace(/\s*\([^)]*\)\s*/g, ' ').trim();
+    }
+    return d;
+  }
+
   // mw59ef186 (CC-40, Stephen 5:34 PM Dec 4): when other cars still in the train go to the same customer / interchange railroad,
   // the kicked cut must roll deep enough that they fit behind it, clear of the fouling point. Pure helpers, shared by every town.
   function kickDestKey(v) {
@@ -5827,7 +5864,7 @@ function niiSlForm() {
   function ensureCss(doc) {
     doc = doc || document;
     if (doc.getElementById('nslCss')) return;
-    const st = doc.createElement('style'); st.id = 'nslCss'; st.textContent = CSS; (doc.head || doc.documentElement).appendChild(st);
+    const st = doc.createElement('style'); st.id = 'nslCss'; st.textContent = CSS + ' .nsl td.dst,.nsl td.col-dst{overflow:hidden;vertical-align:middle}.nsl td.dst .hand{display:block;max-width:100%;box-sizing:border-box;white-space:normal;overflow-wrap:break-word;word-break:break-word;line-height:1.1}.nsl td.dst .hand.nsl-long{font-size:0.88em}.nsl td.dst .hand.nsl-xlong{font-size:0.78em}'; (doc.head || doc.documentElement).appendChild(st);
   }
   function cells(r) {
     const hz = r.hz ? 'Y' : 'N';
@@ -5836,7 +5873,7 @@ function niiSlForm() {
   function rowHtml(r, i) {
     const cls = 'r' + (i % 8) + (r && r.done ? ' done' : '') + (r && r.add ? ' add' : '') + (r ? '' : ' blank');
     const v = r ? cells(r) : COLS.map(() => '');
-    return '<tr class="' + cls + '"' + (r ? ' data-sl="' + esc(r.k || '') + '"' : '') + '>' + COLS.map((c, j) => '<td class="col-' + c + (c === 'com' ? ' com' : c === 'dst' ? ' dst' : '') + '"><span class="hand">' + esc(v[j]) + '</span></td>').join('') + '</tr>';
+    return '<tr class="' + cls + '"' + (r ? ' data-sl="' + esc(r.k || '') + '"' : '') + '>' + COLS.map((c, j) => { const long = (c === 'dst' && v[j] && String(v[j]).length > 16) ? (String(v[j]).length > 22 ? ' nsl-xlong' : ' nsl-long') : ''; return '<td class="col-' + c + (c === 'com' ? ' com' : c === 'dst' ? ' dst' : '') + '"><span class="hand' + long + '">' + esc(v[j]) + '</span></td>'; }).join('') + '</tr>';
   }
   function html(sh, o) {
     o = o || {}; sh = sh || {};
@@ -5979,7 +6016,7 @@ function niiSlForm() {
     if (!(tare > 0)) { try { tare = stencilTareT(v); } catch (e) { tare = null; } }
     if (!(tare > 0)) { try { tare = +cx.g.TYPES[v.type].tare || null; } catch (e) { tare = null; } }
     const wt = tare > 0 ? Math.round(tare + (l ? Math.max(0, +l.t || 0) : 0)) : Math.round(+v.wt || 0), d = String(v.dest || '');
-    return { init: slRoad(cx, v), num: String(v.num || ''), com: com || 'EMPTY', dst: d === 'IC-INT' ? 'ICG-INT' : d, wt: SLC.WT_UNIT === 'lb' ? String(wt * 2000) : String(wt), ln: String(ln), le: com ? 'L' : 'E', hz: !!hz, un: hz ? (hz.un.indexOf('UN') === 0 ? hz.un.slice(2) : hz.un) : '' };
+    return { init: slRoad(cx, v), num: String(v.num || ''), com: com || 'EMPTY', dstCode: d, dst: shortDestName(d), wt: SLC.WT_UNIT === 'lb' ? String(wt * 2000) : String(wt), ln: String(ln), le: com ? 'L' : 'E', hz: !!hz, un: hz ? (hz.un.indexOf('UN') === 0 ? hz.un.slice(2) : hz.un) : '' };
   }
   function slBookKey(slot, town) { return SLC.BOOK_KEY + slot + '-' + town; }
   function slLoadBook(slot, town) { try { const b = JSON.parse(localStorage.getItem(slBookKey(slot, town)) || 'null'); if (b && Array.isArray(b.rows)) return b; } catch (e) { } return null; }
@@ -6157,7 +6194,7 @@ function niiSlForm() {
   }
   const SL_API = {
     version: SLC.VERSION, CONFIG: SLC, HAZ: SL_HAZ, hazOf: slHazOf, scan: slScan, sheet: slSheet, open: slOpenView, close: slClose, form: SLF,
-    state: () => SL_ST, isOpen: () => !!slEl, date: slDate, setYard: slSetYard, showYard: slShowYard, cutIds: (cx) => slCutIds(cx || slCtx())
+    state: () => SL_ST, isOpen: () => !!slEl, date: slDate, setYard: slSetYard, showYard: slShowYard, cutIds: (cx) => slCutIds(cx || slCtx()), destName: shortDestName
   };
   // ---- mw59ef184 OBLIQUE / UPRIGHT BUILDING LAYERS (Danny Midstate, reusable)
   const OBLIQUE_ART_IM = {};
@@ -6436,7 +6473,7 @@ function niiSlForm() {
   }
   const SCENERY_ART_API = { register: sceneryRegister, get: sceneryGet, alive: sceneryAlive, lost: sceneryLost, recover: sceneryRecover, bind: sceneryBind, srcOf: scenerySrcOf, watchCanvas: sceneryWatchCanvas };
 
-  return { kick: KICK_API, shop: SHOP_API, maint: MAINT_API, lease: LEASE_API, pop: POP_API, sl: SL_API, trainCapMph: mtCapMph, occlude: OCC_API, artPicSrc: artPicSrc, sceneryArt: SCENERY_ART_API, spotEarn: SPOT_EARN_API, routeNormEnd: routeNormEnd, routeSameEnd: routeSameEnd, routeIsTarget: routeIsTarget, routeCoupleHit: routeCoupleHit, routeWrongEnd: routeWrongEnd, routePickEnd: routePickEnd, routeEndMsg: routeEndMsg, routePastStop: routePastStop, routeBlame: routeBlame, f7: F7_API, mu: MU_API, seeThrough: SEE_THROUGH_API, oblique: OBLIQUE_API, locoLabel, locoTypeName, ART_L, carLen, syncCarLen, tagShow, tagColors, CUST, repairRoute, ROUTE_DIRECT, ROAD_ROUTE, normRoad, TOWN_IX, setPlacePicker, ownerRoad, farRoadOf, routeMain, routeAlt, pickRoute, routeRelease, nwPickup, nwMsg, NW_REP_CUT, NW_WRONG_FEE, numSeries, seriesOf, seriesKind, inSeries, seriesBlocks, healNumSeries, firstFreeNum, collectVehs, carRoad, usedNums, freeNum, PS1, NG, ngRng, ngRelease, ngRoll, ngAway, CABOOSE_RULE, cabOK, CABOOSE_TOAST, hopperArt, BLUE_FLAG, SPOT_REP, HOUSE_DOOR_FLAGS, blueFlags, wbCard, wbStamp, STOP_DEC, AP_MOVES, AP, PLAN, apVdes, apAccel, PICK, standHitR, audioOn, sfx, SUBDIVS, drawTags, tagLoad, liveLoad, liveLoadLine, workFrac, workKind, ECON, STORAGE_DAY, PHY, FUEL_CAP, TRUCK_GAL, TRUCK_COST, isLease, switchFee, hireRate, hireSpecOf, hireLine, demurrage, crewFuel, driveStep, consume, fuelGph, RESTART_HTML, VIEW_CARS, LPG_ART, GON_ART, PS2_ART, CF_ART, CF_GRAIN_ART, PS2K_GRAIN_ART, PS2K_GRAIN_SHARE, beamFree, LIME_ART, CF_GRAIN_SHARE, OWNER_VIA, ownerVia, biasVia, isNii, isCaboose, isLocoUnit, isRevenueFreight, cabooseMarks, cabooseTag, CABOOSE_TAG, markCaboose, healNonRevenue, openVias, openTowns, viaToDest, destToVia, townOfCustomer, townOfIx, haulMiles, HAUL_MILES, freightPay, roadToVia, pickNiiOutbound, flipVia, emptyNiiDest, parkNiiEmpty, migrateNiiEmpties, stampRelease, niiGoAway, niiKind, niiKindFits, NII_REQ_CUST, niiEligibleCustomers, niiPickOutLoad, isIdleNiiEmpty, niiOnEngine, collectIdleNii, assignNiiRequest, runNiiRequests, isPropaneDest, isIfsDest, isLpgTank, isOtherTank, carDestOk, pickViewCar, isScrapDest, isGon, isGlassDest, isGrainDest, jobHours, elevDelayNote, ELEV_DELAY, isPs2, isCf, isCf2, cfGrainOk, GLASS_MOVES, pickGlassMove, pickGrainCar, SAND_ART, ACF_2BAY_ART, SODA_OUTSTANDING_CAP, isSodaAshCar, sodaOutstandingCount, LIME_OUTSTANDING_CAP, isLimeCar, limeOutstandingCount, BURGESS_LUMBER, BURGESS_MATERIALS, BURGESS_SHIPPER_GAP, pickBurgessMove, stencilOf, stencilTareT, stencilCapT, applyStencil, clampLoadToStencil, GLASS_SHIPPERS, SODA_GREEN_RIVER, SODA_SP, SODA_OTHER, BOTTLE_CONSIGNEES, pickGlassShipper, pickBottleConsignee, EF_WEEK, efWeekPlan, efSeason, BEAM, beamFleet, blockTogether, isBeamArt, isBeamMeta, scrapKindOf, scrapLoadOf, scrapOverlayKey, withScrapLoad, prefetchScrapLoads, armScrapGon, prepareScrapGons, setIgcxPlaces, igcxPlaces, igcxForceArt, isIgcx, isIgcxArt, igcxFleet, igcxReady, igcxRtDays, igcxMonthQuota, igcxWeekCuts, igcxFree, igcxIdleHome, igcxAtHome, igcxGoAway, igcxTick, igcxRouteRelease, igcxSimulateYear, igcxRoster, igcxArtKey, igcxPaintOf, igcxVariantOf, IGCX_FLEET_SIZE, IGCX_AWAY_MAX, IGCX_NW_CUT, efRoll, EF };
+  return { kick: KICK_API, shop: SHOP_API, maint: MAINT_API, lease: LEASE_API, pop: POP_API, sl: SL_API, trainCapMph: mtCapMph, occlude: OCC_API, artPicSrc: artPicSrc, sceneryArt: SCENERY_ART_API, spotEarn: SPOT_EARN_API, routeNormEnd: routeNormEnd, routeSameEnd: routeSameEnd, routeIsTarget: routeIsTarget, routeCoupleHit: routeCoupleHit, routeWrongEnd: routeWrongEnd, routePickEnd: routePickEnd, routeEndMsg: routeEndMsg, routePastStop: routePastStop, routeBlame: routeBlame, f7: F7_API, mu: MU_API, seeThrough: SEE_THROUGH_API, oblique: OBLIQUE_API, locoLabel, locoTypeName, ART_L, carLen, syncCarLen, tagShow, tagColors, CUST, shortDestName, repairRoute, ROUTE_DIRECT, ROAD_ROUTE, normRoad, TOWN_IX, setPlacePicker, ownerRoad, farRoadOf, routeMain, routeAlt, pickRoute, routeRelease, nwPickup, nwMsg, NW_REP_CUT, NW_WRONG_FEE, numSeries, seriesOf, seriesKind, inSeries, seriesBlocks, healNumSeries, firstFreeNum, collectVehs, carRoad, usedNums, freeNum, PS1, NG, ngRng, ngRelease, ngRoll, ngAway, CABOOSE_RULE, cabOK, CABOOSE_TOAST, hopperArt, BLUE_FLAG, SPOT_REP, HOUSE_DOOR_FLAGS, blueFlags, wbCard, wbStamp, STOP_DEC, AP_MOVES, AP, PLAN, apVdes, apAccel, PICK, standHitR, audioOn, sfx, SUBDIVS, drawTags, tagLoad, liveLoad, liveLoadLine, workFrac, workKind, ECON, STORAGE_DAY, PHY, FUEL_CAP, TRUCK_GAL, TRUCK_COST, isLease, switchFee, hireRate, hireSpecOf, hireLine, demurrage, crewFuel, driveStep, consume, fuelGph, RESTART_HTML, VIEW_CARS, LPG_ART, GON_ART, PS2_ART, CF_ART, CF_GRAIN_ART, PS2K_GRAIN_ART, PS2K_GRAIN_SHARE, beamFree, LIME_ART, CF_GRAIN_SHARE, OWNER_VIA, ownerVia, biasVia, isNii, isCaboose, isLocoUnit, isRevenueFreight, cabooseMarks, cabooseTag, CABOOSE_TAG, markCaboose, healNonRevenue, openVias, openTowns, viaToDest, destToVia, townOfCustomer, townOfIx, haulMiles, HAUL_MILES, freightPay, roadToVia, pickNiiOutbound, flipVia, emptyNiiDest, parkNiiEmpty, migrateNiiEmpties, stampRelease, niiGoAway, niiKind, niiKindFits, NII_REQ_CUST, niiEligibleCustomers, niiPickOutLoad, isIdleNiiEmpty, niiOnEngine, collectIdleNii, assignNiiRequest, runNiiRequests, isPropaneDest, isIfsDest, isLpgTank, isOtherTank, carDestOk, pickViewCar, isScrapDest, isGon, isGlassDest, isGrainDest, jobHours, elevDelayNote, ELEV_DELAY, isPs2, isCf, isCf2, cfGrainOk, GLASS_MOVES, pickGlassMove, pickGrainCar, SAND_ART, ACF_2BAY_ART, SODA_OUTSTANDING_CAP, isSodaAshCar, sodaOutstandingCount, LIME_OUTSTANDING_CAP, isLimeCar, limeOutstandingCount, BURGESS_LUMBER, BURGESS_MATERIALS, BURGESS_SHIPPER_GAP, pickBurgessMove, stencilOf, stencilTareT, stencilCapT, applyStencil, clampLoadToStencil, GLASS_SHIPPERS, SODA_GREEN_RIVER, SODA_SP, SODA_OTHER, BOTTLE_CONSIGNEES, pickGlassShipper, pickBottleConsignee, EF_WEEK, efWeekPlan, efSeason, BEAM, beamFleet, blockTogether, isBeamArt, isBeamMeta, scrapKindOf, scrapLoadOf, scrapOverlayKey, withScrapLoad, prefetchScrapLoads, armScrapGon, prepareScrapGons, setIgcxPlaces, igcxPlaces, igcxForceArt, isIgcx, isIgcxArt, igcxFleet, igcxReady, igcxRtDays, igcxMonthQuota, igcxWeekCuts, igcxFree, igcxIdleHome, igcxAtHome, igcxGoAway, igcxTick, igcxRouteRelease, igcxSimulateYear, igcxRoster, igcxArtKey, igcxPaintOf, igcxVariantOf, IGCX_FLEET_SIZE, IGCX_AWAY_MAX, IGCX_NW_CUT, efRoll, EF };
 })();
 
 // Nov 25: finance ledger lives in src/ledger.js (NII_LEDGER). Hang it on NII_SHARED when the file has already loaded.
