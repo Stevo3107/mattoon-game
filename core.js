@@ -329,10 +329,94 @@ window.NII_SHARED = (() => {
     GRAIN: { chance: 0.15, extra: [15 / 60, 45 / 60] },
     'EF GRAIN': { chance: 0.15, extra: [30 / 60, 90 / 60] }
   };
+  // mw59ef201 (Stephen, Dec 7): realistic work hours. Game hours per car [min, max] by customer dest code, for every town; this table
+  // overrides each town's own WORK_H through jobHours (those stay as the fallback). Tune the numbers here. Prairie / Illini Grain keep the
+  // elevator delay below. EF PROPANE / EF GLASS are the old values, listed so the whole picture is in one place.
+  const WORK_HOURS = {
+    GRAIN: [1, 1.5], 'EF GRAIN': [1.5, 2],
+    'IFS DOCK': [4, 6], 'IFS NH3': [4, 6], 'IFS UAN': [3, 4], CIC: [3, 4], HOUSE: [3, 4],
+    'NG HOUSE': [3, 4], 'NG COAL': [3, 4], 'NG OIL': [3, 4],
+    'EF HOUSE': [3, 4], 'EF BURGESS': [4, 6], 'EF SCRAP': [4, 6], 'EF PROPANE': [24, 48], 'EF GLASS': [3, 5]
+  };
+  // mw59ef201: a car is only worked while it stands on the spot (centre inside the spot window), except at the elevators, which have car
+  // movers: any car on their track counts (they still load one car at a time).
+  const SPOT_ANY_TRACK = { GRAIN: 1, 'EF GRAIN': 1 };
+  function carOnSpot(v, k, sp) { // Mattoon: sp = SPOTS[k] ({ d0, d1 } window along its track); the caller has already matched the track
+    if (SPOT_ANY_TRACK[k]) return true;
+    if (!v || !v.f || !v.r || !sp || sp.d0 == null || sp.d1 == null) return true;
+    const m = (v.f.d + v.r.d) / 2;
+    return m >= sp.d0 - 0.5 && m <= sp.d1 + 0.5;
+  }
+  function onSpotAt(sp, d, lenTbl) { // Neoga / Effingham: spot centre sp.d +/- max(tol, half the red mark length); the caller matched track and dest
+    if (!sp || SPOT_ANY_TRACK[sp.dest]) return true;
+    const L = sp.L || (lenTbl && lenTbl[sp.dest]) || 50;
+    return Math.abs(sp.d - d) <= Math.max(sp.tol || 0, L / 2) + 0.5;
+  }
+  // mw59ef202 (Stephen, Dec 7): a car is on the freight house spot when its centre is inside the red mark across the building front.
+  function carInWin(v, d0, d1) {
+    if (!v || !v.f || !v.r || d0 == null || d1 == null) return true;
+    const m = (v.f.d + v.r.d) / 2;
+    return m >= d0 && m <= d1;
+  }
+  // mw59ef202 (Stephen, Dec 7): the grain elevators' car movers (Prairie Grain, Illini Grain). The next empty is moved under the spout at car-puller
+  // speed, with the rest of its coupled cut, one car at a time; loading starts only when the car is under the spout. Tune here.
+  const GRAIN_MOVER = { mph: 3, accel: 1.0 /* ft/s^2 */, tol: 3 /* ft: centre this close to the spout = under it */, snapAfter: 900 /* game s: a jump this long (End day, catch-up) just finishes the move */ };
+  const GM = { t: null, v: 0, cfg: GRAIN_MOVER };
+  function gmKin(st, dist, dt) { // how far the puller moves in dt game seconds toward a target `dist` ft away (gentle start, gentle stop); st.v = its speed in ft/s
+    if (!(dist > 0)) { st.v = 0; return 0; }
+    const vmax = GRAIN_MOVER.mph * 5280 / 3600, a = GRAIN_MOVER.accel;
+    if (dt > GRAIN_MOVER.snapAfter) { st.v = 0; return dist; }
+    let moved = 0, left = dt;
+    while (left > 1e-9 && dist - moved > 0.05) {
+      const h = Math.min(0.1, left), rem = dist - moved, want = Math.min(vmax, Math.sqrt(2 * a * rem));
+      st.v = st.v < want ? Math.min(want, st.v + a * h) : want;
+      moved += Math.min(rem, Math.max(st.v, 0.3) * h); left -= h;
+    }
+    if (dist - moved <= 0.05) { moved = dist; st.v = 0; }
+    return moved;
+  }
+  function gmMid(v, s) { const ds = []; if (v.f && v.f.s === s) ds.push(v.f.d); if (v.r && v.r.s === s) ds.push(v.r.d); return ds.length ? (Math.min.apply(null, ds) + Math.max.apply(null, ds)) / 2 : null; }
+  function gmReady(G, v) { // Prairie Grain: is this car under the spout?
+    if (!G || !G.SPOTS || !G.SPOTS.GRAIN || G.SPOUT_D == null) return true;
+    const m = gmMid(v, G.SPOTS.GRAIN.s);
+    return m != null && Math.abs(m - G.SPOUT_D) <= GRAIN_MOVER.tol + 0.01;
+  }
+  function gmSync(G) { // Prairie Grain's mover, driven by game time (state.time), so it is the same whether called every frame or every few seconds. Returns true if it moved something.
+    const st = G && G.state; if (!st || !st.veh || !G.SPOTS || !G.SPOTS.GRAIN || G.SPOUT_D == null || !G.SEG || !G.TYPES) return false;
+    const now = st.time, dt = GM.t == null ? 0 : now - GM.t; GM.t = now;
+    if (!(dt > 0)) return false;
+    const s = G.SPOTS.GRAIN.s, len = G.SEG[s].len, spout = G.SPOUT_D, tol = GRAIN_MOVER.tol, kind = v => (G.TYPES[v.type] || {}).kind;
+    const on = Object.values(st.veh).filter(v => v && v.f && v.r && (v.f.s === s || v.r.s === s));
+    if (!on.length) { GM.v = 0; return false; }
+    const consOf = v => st.cons && st.cons[v.cid];
+    if (on.some(v => kind(v) === 'loco') || on.some(v => { const c = consOf(v); return c && (Math.abs(c.v) > 0.01 || (c.veh || []).some(id => st.veh[id] && kind(st.veh[id]) === 'loco')); })) { GM.v = 0; return false; }
+    if (on.some(v => v.work && v.dest === 'GRAIN')) { GM.v = 0; return false; } // never yank a car that is loading
+    const cars = on.filter(v => kind(v) === 'car');
+    const empties = cars.filter(v => v.dest === 'GRAIN' && !v.loaded && !v.work).sort((a, b) => gmMid(b, s) - gmMid(a, s));
+    if (!empties.length || empties.some(v => Math.abs(gmMid(v, s) - spout) <= tol)) { GM.v = 0; return false; }
+    const next = empties.find(v => gmMid(v, s) < spout - tol) || empties[0];
+    const rem = spout - gmMid(next, s), dir = rem > 0 ? 1 : -1;
+    const group = cid => { const ids = (st.cons[cid] && st.cons[cid].veh) || [], vs = ids.map(id => st.veh[id]).filter(Boolean); let lo = Infinity, hi = -Infinity, ok = vs.length > 0;
+      for (const x of vs) { if (!x.f || !x.r || x.f.s !== s || x.r.s !== s) ok = false; lo = Math.min(lo, x.f.d, x.r.d); hi = Math.max(hi, x.f.d, x.r.d); }
+      return { cid, vs, lo, hi, ok }; };
+    const mine = group(next.cid); if (!mine.ok) { GM.v = 0; return false; }
+    const others = Array.from(new Set(on.map(v => v.cid))).filter(c => c !== next.cid && st.cons[c]).map(group).filter(g => g.ok);
+    const set = [mine]; let lo = mine.lo, hi = mine.hi;
+    if (dir > 0) { others.filter(g => g.lo >= hi - 0.5).sort((a, b) => a.lo - b.lo).forEach(g => { if (g.lo - hi < Math.abs(rem) + 2) { set.push(g); hi = g.hi; } }); }
+    else { others.filter(g => g.hi <= lo + 0.5).sort((a, b) => b.hi - a.hi).forEach(g => { if (lo - g.hi < Math.abs(rem) + 2) { set.push(g); lo = g.lo; } }); }
+    const allow = Math.min(Math.abs(rem), dir > 0 ? len - 6 - hi : lo - 6);
+    if (!(allow > 0.01)) { GM.v = 0; return false; }
+    const moved = gmKin(GM, allow, dt); if (!(moved > 0)) return false;
+    for (const g of set) for (const x of g.vs) { x.f.d += dir * moved; x.r.d += dir * moved; }
+    if (G.reindex) G.reindex();
+    return true;
+  }
+  const grainMover = { cfg: GRAIN_MOVER, kin: (st, dist, dt) => gmKin(st, dist, dt), sync: gmSync, ready: gmReady, state: GM };
+  try { if (typeof window !== 'undefined' && window.document && !window.__gmTimer) window.__gmTimer = setInterval(() => { try { const G = window.__game; if (G && G.state) gmSync(G); } catch (e) { } }, 50); } catch (e) { } // smooth motion between the 5 s work ticks
   function jobHours(opts) {
     opts = opts || {};
     const r = opts.rand;
-    const [a, b] = opts.range || [2, 3];
+    const [a, b] = WORK_HOURS[opts.dest] || opts.range || [2, 3];
     let hours = a + (b - a) * (r ? r() : 0);
     let delayed = false, extra = 0;
     const cfg = ELEV_DELAY[opts.dest];
@@ -2358,15 +2442,19 @@ window.NII_SHARED = (() => {
       const lead = ad.leadPt(c, block, sign), L = ad.len(block), tons = ad.tons(block);
       if (shove) {
         const why = (!ck.ok ? ck.reason : (!tk.ok ? tk.reason : (k.why || 'This cut has to be shoved.')));
-        const route = ad.route(lead, k.track, 4000);
-        if (!route) { out.reason = `There's no route from here to ${label(k.track)} ahead of the cut.`; return out; }
+        // mw59ef199pm: couple/spot use the same backup search kicks use, so a track behind the cut is reachable by a reverse then shove.
+        let route = ad.route(lead, k.track, 4000), back = 0;
+        if (!route) { for (let b = 20; b <= 4000; b += 20) { const r2 = ad.route(ad.back(lead, b), k.track, 4000); if (r2) { route = r2; back = b; break; } } }
+        if (!route) { out.reason = `There's no route from here to ${label(k.track)}.`; return out; }
+        const l0 = back ? ad.back(lead, back) : lead;
         const fouled = ad.fouledSw(route.sets, c); if (fouled) { out.reason = `Switch ${fouled} is fouled by cars, so it can't be lined for ${label(k.track)}.`; return out; }
         const claimed = ad.claimed(route); if (claimed) { out.reason = `A hired crew has ${claimed} claimed.`; return out; }
         ad.withSw(route.sets, () => {
-          const prof = ad.profile(lead, 4000, c, { virtual: opt.virtual });
-          const onTrk = o => { try { const loc = ad.locate(ad.fwd(lead, o.at)); return loc && loc.name === k.track; } catch (e) { return false; } };
+          const prof = ad.profile(l0, 4000, c, { virtual: opt.virtual });
+          const onTrk = o => { try { const loc = ad.locate(ad.fwd(l0, o.at)); return loc && loc.name === k.track; } catch (e) { return false; } };
           const carsA = (prof.ahead || []).filter(o => o.kind === 'car' && o.at > 1 && onTrk(o));
-          const endA = (prof.ahead || []).find(o => (o.kind === 'bumper' || o.kind === 'end') && o.at > (route.t || 0));
+          const endA = (prof.ahead || []).find(o => (o.kind === 'bumper' || o.kind === 'end') && o.at > (route.t || 0))
+            || (prof.ahead || []).find(o => o.kind === 'misaligned' && o.at > (route.t || 0)); // mw59ef199pm: a stub's far end may read as misaligned once the route is lined
           const coupleTo = carsA[0], far = endA ? endA.at - (KC.EMPTY_STOP_SHORT_FT || 20) : (route.t + 80);
           const clrS = (ad.clearBackFt && ad.clearBackFt(route, k.track)) || 0, deep = route.t + clrS + L + FOL.ft + 10; // mw186: leave room for same-destination cars still on the train
           let dest = coupleTo ? Math.max(route.t, coupleTo.at - 0.5) : Math.max(route.t + 20, Math.min(far, Math.max(route.t + 200, FOL.ft ? deep : 0)));
@@ -2380,14 +2468,15 @@ window.NII_SHARED = (() => {
             if (want > maxD) { out.warn.push(coupleTo ? `${spotName(sp)} is past the standing cars: it stops ${gap} ft short of them instead (Spot never couples).` : `${spotName(sp)} is past the end of ${label(k.track)}: it stops at the far end instead.`); want = maxD; }
             dest = want; out.spotFt = Math.round(dest - route.t); out.move = 'spot';
           } else if (k.move === 'couple') out.move = 'couple';
-          const stop = ad.fwd(lead, dest), loc = ad.locate(stop), rearEnd = ad.rearOf(stop, L), rloc = ad.locate(rearEnd);
+          const stop = ad.fwd(l0, dest), loc = ad.locate(stop), rearEnd = ad.rearOf(stop, L), rloc = ad.locate(rearEnd);
           const who = coupleTo ? (coupleTo.virtual ? 'the cut already heading there' : nm(coupleTo.id)) : null;
           const whyTxt = /^No kicking /i.test(why) ? why.replace(/^No kicking /i, 'Can\'t kick ') : why.replace(/^No kicking:?\s*/i, 'Can\'t kick: ');
           const spotTxt = k.move === 'spot' ? `Shove & spot on ${label(k.track)}: stops about ${out.spotFt} ft in${coupleTo ? `, about ${Math.round(coupleTo.at - dest)} ft short of ${who}` : ''}.` : '';
           const text = k.move === 'spot' ? spotTxt + (k.why ? '' : ` ${whyTxt}`) : who ? `Shove & couple to ${who} on ${label(k.track)}. ${whyTxt}` : `Shove & spot on ${label(k.track)}. ${whyTxt}`;
           out.preview = { stopAt: Math.round(dest), seg: loc.name, s: loc.s, d: loc.d, rear: { s: rloc.s, d: rloc.d }, stopPt: stop, rearPt: rearEnd, text, cls: 'ok', couple: !!coupleTo && k.move !== 'spot', shove: true, tons, len: L, rollFt: Math.round(dest), onto: k.move === 'spot' ? null : (coupleTo && coupleTo.id) };
+          if (back) out.warn.push(`The crew backs up about ${back} ft first.`);
           out.good = true; out.shove = true; out.why = why; out.shoveD = dest;
-          Object.assign(out, { ok: true, sign, block, rest, route, back: 0, relD: dest, need: 0, sets: route.sets, code: (!ck.ok ? ck.code : (tk.code || 'shove')) });
+          Object.assign(out, { ok: true, sign, block, rest, route, back, relD: dest, need: 0, sets: route.sets, code: (!ck.ok ? ck.code : (tk.code || 'shove')) });
         });
         return out;
       }
@@ -2537,8 +2626,9 @@ window.NII_SHARED = (() => {
         const r = check(k, c); if (!r.ok) { P.kicks.splice(0, R.i); runEnd(`Kick ${R.i + 1} stopped: ${r.reason}`, true); return false; }
         R.sign = r.sign; R.n0 = ad.count(c); R.keep = new Set(r.rest || []);
         ad.trainIds(c).filter(id => ad.isLoco(id)).forEach(id => R.keep.add(id));
-        if (k.shove) { ad.lineSets(r.sets); R.phase = 'shove'; R.left = r.shoveD || r.relD; R.mph = KC.SHOVE_MPH; return true; }
+        // mw59ef199pm: a couple/spot with r.back uses the existing back phase first, then start again and shove.
         if (r.back) { R.phase = 'back'; R.left = r.back; ad.lineBack(c, -R.sign, r.back); return true; }
+        if (k.shove) { ad.lineSets(r.sets); R.phase = 'shove'; R.left = r.shoveD || r.relD; R.mph = KC.SHOVE_MPH; return true; }
         ad.lineSets(r.sets); R.phase = 'accel'; R.left = r.relD; R.mph = +k.mph; return true;
       }
       if (R.phase === 'back') { // reverse away from the track, then start again
@@ -5814,6 +5904,7 @@ window.NII_SHARED = (() => {
     if (msg.typ === 'look' && msg.x != null) popOnLook(msg.x, msg.y);
     if (msg.typ === 'hello' || msg.typ === 'need') { popSendMap(true); popSendList(true); popPost({ typ: 'ping' }); }
     if (msg.typ === 'bye' && msg.kind) popRemember(msg.kind, false);
+    if (msg.typ === 'newlist') { try { slNewList(); } catch (e) { } }
   }
   function popOpenChan() {
     try { popBC = new BroadcastChannel(popChName()); popBC.onmessage = ev => popOnMsg(ev.data); } catch (e) { popBC = null; }
@@ -5935,7 +6026,7 @@ window.NII_SHARED = (() => {
 function niiSlForm() {
   // mw59ef195: Danny's pocket switch list v2c (art/ui/switch-list/v2c/) as live HTML. Used by the in-game list and by the pop-out page (same source in both).
   // Blue ink #1b4388, rules #4a72a8, logo B top left. Pure functions of the `sheet` data; nothing here touches the game or the save.
-  const CSS = "@font-face { font-family: \"NSL Oswald\"; src: url(\"art/ui/switch-list/v2c/fonts/Oswald-Medium.ttf\") format(\"truetype\"); font-weight: 500; font-style: normal; font-display: block; } @font-face { font-family: \"NSL Antonio\"; src: url(\"art/ui/switch-list/v2c/fonts/Antonio-Bold.ttf\") format(\"truetype\"); font-weight: 700; font-style: normal; font-display: block; } @font-face { font-family: \"NSL Hand\"; src: url(\"art/ui/switch-list/v2c/fonts/PatrickHand-Regular.ttf\") format(\"truetype\"); font-weight: 400; font-style: normal; font-display: block; }.nsl{--logo-primary: #7a3426; --logo-secondary: #c6a44e; --logo-ivory: #f4efe2; --form-ink: #1b4388; --form-ink-deep: #1b4388; --form-rule: #4a72a8; --paper-hi: #f7edd6; --paper-mid: #f0e1c0; --paper-lo: #e6d2a8; --paper-edge: #c9b07e; --graphite: #2a2722; --graph-soft: rgba(42, 39, 34, 0.86); --board: #4a3122; --board-hi: #6a4a32; --board-lo: #2e1d14; --clip: #c5c8cc; --clip-dk: #8b9096; --tag-cust: #b3261e; --tag-icg: #dc621d; --tag-pc: #3b6a4f; --tag-nw: #1a1a1a;} .nsl,.nsl *{box-sizing:border-box} .nsl .clipboard{position: relative; background: linear-gradient(180deg, rgba(255,255,255,.08), transparent 18%), linear-gradient(90deg, rgba(0,0,0,.18), transparent 8%, transparent 92%, rgba(0,0,0,.22)), repeating-linear-gradient(90deg, rgba(0,0,0,.04) 0 2px, transparent 2px 5px), linear-gradient(145deg, var(--board-hi), var(--board) 40%, var(--board-lo)); border-radius: 4px; box-shadow: 0 1px 0 rgba(255,255,255,.12) inset, 0 -2px 0 rgba(0,0,0,.25) inset, 0 18px 40px rgba(0,0,0,.45), 0 4px 10px rgba(0,0,0,.3);} .nsl .clip{position: absolute; left: 50%; top: 0; transform: translate(-50%, -42%); z-index: 5; filter: drop-shadow(0 3px 3px rgba(0,0,0,.4));} .nsl .sheet{position: relative; background: radial-gradient(120% 80% at 50% 0%, rgba(255,255,255,.35), transparent 46%), radial-gradient(80% 60% at 100% 100%, rgba(90,60,20,.1), transparent 50%), linear-gradient(180deg, var(--paper-hi), var(--paper-mid) 55%, var(--paper-lo)); color: var(--form-ink); overflow: hidden;} .nsl .sheet::before{content: \"\"; position: absolute; inset: 0; pointer-events: none; z-index: 4; opacity: 0.33; mix-blend-mode: multiply; background-image: url(\"art/ui/switch-list/v2c/assets/paper-grain.svg\"); background-size: 280px 280px;} .nsl .sheet::after{content: \"\"; position: absolute; top: 0; bottom: 0; left: 38%; width: 14px; z-index: 3; pointer-events: none; background: linear-gradient(90deg, rgba(80,50,20,.00), rgba(80,50,20,.10) 40%, rgba(255,255,255,.22) 50%, rgba(80,50,20,.12) 62%, rgba(80,50,20,.00)); mix-blend-mode: multiply;} .nsl .sheet-inner{position: relative; z-index: 2; height: 100%; display: flex; flex-direction: column;} .nsl .edge-wear{position: absolute; inset: 0; pointer-events: none; z-index: 5; box-shadow: inset 0 0 0 1px rgba(90, 60, 25, .22), inset 0 8px 16px rgba(255,255,255,.12), inset 0 -10px 18px rgba(90,60,20,.08);} .nsl .hdr{display: grid; grid-template-columns: auto 1fr auto; align-items: center; gap: 0.7em; padding: 0.55em 0.75em 0.35em; border-bottom: none;} .nsl .logo{height: 5.6em; width: auto; display: block; filter: drop-shadow(0 1px 0 rgba(255,255,255,.25));} .nsl .titles{text-align: center; min-width: 0;} .nsl .road-name{font-family: \"NSL Antonio\", \"Arial Narrow\", sans-serif; font-weight: 700; font-size: 1.72em; letter-spacing: 0.085em; line-height: 1; color: var(--form-ink-deep); margin: 0; text-transform: uppercase;} .nsl .slogan{font-family: \"NSL Oswald\", \"Arial Narrow\", sans-serif; font-size: 0.58em; letter-spacing: 0.28em; color: #ee7414; margin: 0.28em 0 0.38em; text-transform: uppercase;} .nsl .form-title{font-family: \"NSL Oswald\", \"Arial Narrow\", sans-serif; font-weight: 500; font-size: 1.38em; letter-spacing: 0.34em; line-height: 1; color: var(--form-ink); margin: 0; text-transform: uppercase; padding: 0.18em 0 0.08em; border-top: 2.4px solid var(--form-ink); border-bottom: 2.4px solid var(--form-ink); box-shadow: 0 4px 0 var(--form-ink), 0 5px 0 var(--paper-hi); display: inline-block; padding-left: 0.6em; padding-right: 0.4em;} .nsl .form-meta{font-family: \"NSL Oswald\", \"Arial Narrow\", sans-serif; text-align: right; font-size: 0.52em; letter-spacing: 0.08em; line-height: 1.35; color: var(--form-ink); text-transform: uppercase; align-self: start; padding-top: 0.4em;} .nsl .form-meta .fn{display: block; font-size: 1.35em; letter-spacing: 0.12em; color: var(--form-ink-deep);} .nsl .job{display: grid; grid-template-columns: 1.15fr 1.25fr 1.2fr 0.9fr 1.2fr 1.4fr; gap: 0.2em 0.7em; padding: 0.45em 0.75em 0.5em; font-family: \"NSL Oswald\", \"Arial Narrow\", sans-serif; font-size: 0.55em; letter-spacing: 0.08em; text-transform: uppercase; color: var(--form-ink);} .nsl .job .fld{border-bottom: 1.2px solid var(--form-rule); min-height: 3.6em; display: flex; flex-direction: column; justify-content: flex-end; gap: 0.12em; padding: 0 0.1em 0.08em;} .nsl .job .fld .lab{position: static; font-size: 0.92em; letter-spacing: 0.12em; opacity: 0.95; line-height: 1;} .nsl .job .fld .hand{position: static; text-transform: none; letter-spacing: 0.01em; font-size: 2.05em; line-height: 1; align-self: flex-start;} .nsl .grid-wrap{flex: 1; padding: 0 0.55em 0.15em; min-height: 0;} .nsl table.list{width: 100%; border-collapse: collapse; table-layout: fixed; font-family: \"NSL Oswald\", \"Arial Narrow\", sans-serif; color: var(--form-ink-deep);} .nsl table.list thead th{font-weight: 500; text-transform: uppercase; letter-spacing: 0.06em; font-size: 0.50em; line-height: 1.15; padding: 0.35em 0.2em 0.28em; border: 1.15px solid var(--form-rule); background: rgba(27, 67, 136, 0.08); vertical-align: bottom; text-align: center;} .nsl table.list thead th .sub{display: block; font-size: 0.82em; letter-spacing: 0.04em; opacity: 0.85; margin-top: 0.1em;} .nsl table.list td{border: 1.05px solid var(--form-rule); height: var(--row-h, 3.15em); padding: 0 0.22em; vertical-align: middle; text-align: center; position: relative; overflow: hidden;} .nsl table.list tbody tr.blank td{height: var(--row-h, 3.15em);} .nsl .col-pos{width: 5.4%;} .nsl .col-init{width: 8.0%;} .nsl .col-num{width: 9.8%;} .nsl .col-com{width: 22.2%;} .nsl .col-dst{width: 14.8%;} .nsl .col-wt{width: 7.2%;} .nsl .col-ln{width: 7.2%;} .nsl .col-le{width: 6.2%;} .nsl .col-hm{width: 8.2%;} .nsl .col-un{width: 11.0%;} .nsl th.col-pos{background: rgba(27, 67, 136, 0.08);} .nsl .hand{font-family: \"NSL Hand\", \"Segoe Print\", cursive; font-weight: 400; color: var(--graph-soft); text-transform: none; letter-spacing: 0.01em; line-height: 1; display: inline-block; transform-origin: 50% 70%;} .nsl td .hand{font-size: 1.22em;} .nsl td.com .hand, .nsl td.dst .hand{font-size: 1.12em;} .nsl tr.r0 .hand{transform: rotate(-0.5deg);} .nsl tr.r1 .hand{transform: rotate(0.35deg);} .nsl tr.r2 .hand{transform: rotate(-0.25deg);} .nsl tr.r3 .hand{transform: rotate(0.45deg);} .nsl tr.r4 .hand{transform: rotate(-0.4deg);} .nsl tr.r5 .hand{transform: rotate(0.2deg);} .nsl tr.r6 .hand{transform: rotate(-0.3deg);} .nsl tr.r7 .hand{transform: rotate(0.4deg);} .nsl tr.done td{background: rgba(80, 60, 30, 0.03);} .nsl tr.done .strike{position: absolute; left: -2%; right: -2%; top: 52%; height: 0; z-index: 3; pointer-events: none;} .nsl tr.done .strike svg{width: 100%; height: 14px; display: block; margin-top: -7px; overflow: visible;} .nsl .foot{font-family: \"NSL Oswald\", \"Arial Narrow\", sans-serif; font-size: 0.42em; letter-spacing: 0.12em; text-transform: uppercase; color: var(--form-ink); display: flex; justify-content: space-between; padding: 0.35em 0.75em 0.45em; opacity: 0.9;} .nsl .dogear{position: absolute; right: 0; bottom: 0; width: 28px; height: 28px; z-index: 6; pointer-events: none; background: linear-gradient(135deg, transparent 49%, #d7c295 50%, #c4ad7a 100%); box-shadow: -2px -2px 4px rgba(80,50,20,.12); clip-path: polygon(100% 0, 100% 100%, 0 100%);} .nsl .sheet.compact .hdr{padding: 0.32em 0.55em 0.18em; gap: 0.45em;} .nsl .sheet.compact .logo{height: 3.35em;} .nsl .sheet.compact .road-name{font-size: 1.22em; letter-spacing: 0.07em;} .nsl .sheet.compact .slogan{font-size: 0.50em; margin: 0.16em 0 0.22em; letter-spacing: 0.22em;} .nsl .sheet.compact .form-title{font-size: 1.02em; letter-spacing: 0.26em; padding: 0.12em 0.45em 0.04em; box-shadow: 0 3px 0 var(--form-ink), 0 4px 0 var(--paper-hi);} .nsl .sheet.compact .form-meta{font-size: 0.46em; padding-top: 0.15em;} .nsl .sheet.compact .job{font-size: 0.48em; padding: 0.28em 0.55em 0.3em; gap: 0.15em 0.45em;} .nsl .sheet.compact .job .fld{min-height: 3.25em; padding: 0 0.08em 0.04em;} .nsl .sheet.compact .job .fld .hand{font-size: 1.85em;} .nsl .sheet.compact .job .fld .lab{font-size: 0.88em;} .nsl .sheet.compact table.list thead th{font-size: 0.46em; padding: 0.22em 0.12em 0.16em;} .nsl .sheet.compact td .hand{font-size: 1.18em;} .nsl .sheet.compact td.com .hand, .nsl .sheet.compact td.dst .hand{font-size: 1.05em;} .nsl .sheet.compact .foot{font-size: 0.38em; padding: 0.2em 0.55em 0.28em;} .nsl .sheet.compact .dogear{width: 18px; height: 18px;} .nsl tr.done td::after{content: \"\"; position: absolute; left: -1px; right: -1px; top: 48%; height: 2px; background: rgba(42, 39, 34, 0.72); transform: rotate(-0.7deg); z-index: 3; pointer-events: none; box-shadow: 0 1px 0 rgba(42, 39, 34, 0.28);} .nsl tr.add .hand{color:rgba(60,58,54,.72);} .nsl tr.add:nth-child(odd) .hand{transform:rotate(-1.1deg) skewX(-6deg);} .nsl tr.add:nth-child(even) .hand{transform:rotate(.9deg) skewX(-5deg);}";
+  const CSS = "@font-face { font-family: \"NSL Oswald\"; src: url(\"art/ui/switch-list/v2c/fonts/Oswald-Medium.ttf\") format(\"truetype\"); font-weight: 500; font-style: normal; font-display: block; } @font-face { font-family: \"NSL Antonio\"; src: url(\"art/ui/switch-list/v2c/fonts/Antonio-Bold.ttf\") format(\"truetype\"); font-weight: 700; font-style: normal; font-display: block; } @font-face { font-family: \"NSL Hand\"; src: url(\"art/ui/switch-list/v2c/fonts/PatrickHand-Regular.ttf\") format(\"truetype\"); font-weight: 400; font-style: normal; font-display: block; }.nsl{--logo-primary: #7a3426; --logo-secondary: #c6a44e; --logo-ivory: #f4efe2; --form-ink: #1b4388; --form-ink-deep: #1b4388; --form-rule: #4a72a8; --paper-hi: #f7edd6; --paper-mid: #f0e1c0; --paper-lo: #e6d2a8; --paper-edge: #c9b07e; --graphite: #2a2722; --graph-soft: rgba(42, 39, 34, 0.86); --board: #4a3122; --board-hi: #6a4a32; --board-lo: #2e1d14; --clip: #c5c8cc; --clip-dk: #8b9096; --tag-cust: #b3261e; --tag-icg: #dc621d; --tag-pc: #3b6a4f; --tag-nw: #1a1a1a;} .nsl,.nsl *{box-sizing:border-box} .nsl .clipboard{position: relative; background: linear-gradient(180deg, rgba(255,255,255,.08), transparent 18%), linear-gradient(90deg, rgba(0,0,0,.18), transparent 8%, transparent 92%, rgba(0,0,0,.22)), repeating-linear-gradient(90deg, rgba(0,0,0,.04) 0 2px, transparent 2px 5px), linear-gradient(145deg, var(--board-hi), var(--board) 40%, var(--board-lo)); border-radius: 4px; box-shadow: 0 1px 0 rgba(255,255,255,.12) inset, 0 -2px 0 rgba(0,0,0,.25) inset, 0 18px 40px rgba(0,0,0,.45), 0 4px 10px rgba(0,0,0,.3);} .nsl .clip{position: absolute; left: 50%; top: 0; transform: translate(-50%, -42%); z-index: 5; filter: drop-shadow(0 3px 3px rgba(0,0,0,.4));} .nsl .sheet{position: relative; background: radial-gradient(120% 80% at 50% 0%, rgba(255,255,255,.35), transparent 46%), radial-gradient(80% 60% at 100% 100%, rgba(90,60,20,.1), transparent 50%), linear-gradient(180deg, var(--paper-hi), var(--paper-mid) 55%, var(--paper-lo)); color: var(--form-ink); overflow: hidden;} .nsl .sheet::before{content: \"\"; position: absolute; inset: 0; pointer-events: none; z-index: 4; opacity: 0.33; mix-blend-mode: multiply; background-image: url(\"art/ui/switch-list/v2c/assets/paper-grain.svg\"); background-size: 280px 280px;} .nsl .sheet::after{content: \"\"; position: absolute; top: 0; bottom: 0; left: 38%; width: 14px; z-index: 3; pointer-events: none; background: linear-gradient(90deg, rgba(80,50,20,.00), rgba(80,50,20,.10) 40%, rgba(255,255,255,.22) 50%, rgba(80,50,20,.12) 62%, rgba(80,50,20,.00)); mix-blend-mode: multiply;} .nsl .sheet-inner{position: relative; z-index: 2; height: 100%; display: flex; flex-direction: column;} .nsl .edge-wear{position: absolute; inset: 0; pointer-events: none; z-index: 5; box-shadow: inset 0 0 0 1px rgba(90, 60, 25, .22), inset 0 8px 16px rgba(255,255,255,.12), inset 0 -10px 18px rgba(90,60,20,.08);} .nsl .hdr{display: grid; grid-template-columns: auto 1fr auto; align-items: center; gap: 0.7em; padding: 0.55em 0.75em 0.35em; border-bottom: none;} .nsl .logo{height: 5.6em; width: auto; display: block; filter: drop-shadow(0 1px 0 rgba(255,255,255,.25));} .nsl .titles{text-align: center; min-width: 0;} .nsl .road-name{font-family: \"NSL Antonio\", \"Arial Narrow\", sans-serif; font-weight: 700; font-size: 1.72em; letter-spacing: 0.085em; line-height: 1; color: var(--form-ink-deep); margin: 0; text-transform: uppercase;} .nsl .slogan{font-family: \"NSL Oswald\", \"Arial Narrow\", sans-serif; font-size: 0.58em; letter-spacing: 0.28em; color: #ee7414; margin: 0.28em 0 0.38em; text-transform: uppercase;} .nsl .form-title{font-family: \"NSL Oswald\", \"Arial Narrow\", sans-serif; font-weight: 500; font-size: 1.38em; letter-spacing: 0.34em; line-height: 1; color: var(--form-ink); margin: 0; text-transform: uppercase; padding: 0.18em 0 0.08em; border-top: 2.4px solid var(--form-ink); border-bottom: 2.4px solid var(--form-ink); box-shadow: 0 4px 0 var(--form-ink), 0 5px 0 var(--paper-hi); display: inline-block; padding-left: 0.6em; padding-right: 0.4em;} .nsl .form-meta{font-family: \"NSL Oswald\", \"Arial Narrow\", sans-serif; text-align: right; font-size: 0.52em; letter-spacing: 0.08em; line-height: 1.35; color: var(--form-ink); text-transform: uppercase; align-self: start; padding-top: 0.4em;} .nsl .form-meta .fn{display: block; font-size: 1.35em; letter-spacing: 0.12em; color: var(--form-ink-deep);} .nsl .job{display: grid; grid-template-columns: 1.15fr 1.25fr 1.2fr 0.9fr 1.2fr 1.4fr; gap: 0.2em 0.7em; padding: 0.45em 0.75em 0.5em; font-family: \"NSL Oswald\", \"Arial Narrow\", sans-serif; font-size: 0.55em; letter-spacing: 0.08em; text-transform: uppercase; color: var(--form-ink);} .nsl .job .fld{border-bottom: 1.2px solid var(--form-rule); min-height: 3.6em; display: flex; flex-direction: column; justify-content: flex-end; gap: 0.12em; padding: 0 0.1em 0.08em;} .nsl .job .fld .lab{position: static; font-size: 0.92em; letter-spacing: 0.12em; opacity: 0.95; line-height: 1;} .nsl .job .fld .hand{position: static; text-transform: none; letter-spacing: 0.01em; font-size: 2.05em; line-height: 1; align-self: flex-start;} .nsl .grid-wrap{flex: 1; padding: 0 0.55em 0.15em; min-height: 0;} .nsl table.list{width: 100%; border-collapse: collapse; table-layout: fixed; font-family: \"NSL Oswald\", \"Arial Narrow\", sans-serif; color: var(--form-ink-deep);} .nsl table.list thead th{font-weight: 500; text-transform: uppercase; letter-spacing: 0.06em; font-size: 0.50em; line-height: 1.15; padding: 0.35em 0.2em 0.28em; border: 1.15px solid var(--form-rule); background: rgba(27, 67, 136, 0.08); vertical-align: bottom; text-align: center;} .nsl table.list thead th .sub{display: block; font-size: 0.82em; letter-spacing: 0.04em; opacity: 0.85; margin-top: 0.1em;} .nsl table.list td{border: 1.05px solid var(--form-rule); height: var(--row-h, 3.15em); padding: 0 0.22em; vertical-align: middle; text-align: center; position: relative; overflow: hidden;} .nsl table.list tbody tr.blank td{height: var(--row-h, 3.15em);} .nsl .col-pos{width: 5.4%;} .nsl .col-init{width: 8.0%;} .nsl .col-num{width: 9.8%;} .nsl .col-com{width: 22.2%;} .nsl .col-dst{width: 14.8%;} .nsl .col-wt{width: 7.2%;} .nsl .col-ln{width: 7.2%;} .nsl .col-le{width: 6.2%;} .nsl .col-hm{width: 8.2%;} .nsl .col-un{width: 11.0%;} .nsl th.col-pos{background: rgba(27, 67, 136, 0.08);} .nsl .hand{font-family: \"NSL Hand\", \"Segoe Print\", cursive; font-weight: 400; color: var(--graph-soft); text-transform: none; letter-spacing: 0.01em; line-height: 1; display: inline-block; transform-origin: 50% 70%;} .nsl td .hand{font-size: 1.22em;} .nsl td.com .hand, .nsl td.dst .hand{font-size: 1.12em;} .nsl tr.r0 .hand{transform: rotate(-0.5deg);} .nsl tr.r1 .hand{transform: rotate(0.35deg);} .nsl tr.r2 .hand{transform: rotate(-0.25deg);} .nsl tr.r3 .hand{transform: rotate(0.45deg);} .nsl tr.r4 .hand{transform: rotate(-0.4deg);} .nsl tr.r5 .hand{transform: rotate(0.2deg);} .nsl tr.r6 .hand{transform: rotate(-0.3deg);} .nsl tr.r7 .hand{transform: rotate(0.4deg);} .nsl tr.done td{background: rgba(80, 60, 30, 0.03);} .nsl tr.done .strike{position: absolute; left: -2%; right: -2%; top: 52%; height: 0; z-index: 3; pointer-events: none;} .nsl tr.done .strike svg{width: 100%; height: 14px; display: block; margin-top: -7px; overflow: visible;} .nsl .foot{font-family: \"NSL Oswald\", \"Arial Narrow\", sans-serif; font-size: 0.42em; letter-spacing: 0.12em; text-transform: uppercase; color: var(--form-ink); display: flex; justify-content: space-between; padding: 0.35em 0.75em 0.45em; opacity: 0.9;} .nsl .dogear{position: absolute; right: 0; bottom: 0; width: 28px; height: 28px; z-index: 6; pointer-events: none; background: linear-gradient(135deg, transparent 49%, #d7c295 50%, #c4ad7a 100%); box-shadow: -2px -2px 4px rgba(80,50,20,.12); clip-path: polygon(100% 0, 100% 100%, 0 100%);} .nsl .sheet.compact .hdr{padding: 0.32em 0.55em 0.18em; gap: 0.45em;} .nsl .sheet.compact .logo{height: 3.35em;} .nsl .sheet.compact .road-name{font-size: 1.22em; letter-spacing: 0.07em;} .nsl .sheet.compact .slogan{font-size: 0.50em; margin: 0.16em 0 0.22em; letter-spacing: 0.22em;} .nsl .sheet.compact .form-title{font-size: 1.02em; letter-spacing: 0.26em; padding: 0.12em 0.45em 0.04em; box-shadow: 0 3px 0 var(--form-ink), 0 4px 0 var(--paper-hi);} .nsl .sheet.compact .form-meta{font-size: 0.46em; padding-top: 0.15em;} .nsl .sheet.compact .job{font-size: 0.48em; padding: 0.28em 0.55em 0.3em; gap: 0.15em 0.45em;} .nsl .sheet.compact .job .fld{min-height: 3.25em; padding: 0 0.08em 0.04em;} .nsl .sheet.compact .job .fld .hand{font-size: 1.85em;} .nsl .sheet.compact .job .fld .lab{font-size: 0.88em;} .nsl .sheet.compact table.list thead th{font-size: 0.46em; padding: 0.22em 0.12em 0.16em;} .nsl .sheet.compact td .hand{font-size: 1.18em;} .nsl .sheet.compact td.com .hand, .nsl .sheet.compact td.dst .hand{font-size: 1.05em;} .nsl .sheet.compact .foot{font-size: 0.38em; padding: 0.2em 0.55em 0.28em;} .nsl .sheet.compact .dogear{width: 18px; height: 18px;} .nsl tr.done td::after{content: \"\"; position: absolute; left: -1px; right: -1px; top: 48%; height: 2px; background: rgba(42, 39, 34, 0.72); transform: rotate(-0.7deg); z-index: 3; pointer-events: none; box-shadow: 0 1px 0 rgba(42, 39, 34, 0.28);} .nsl tr.add .hand{color:rgba(60,58,54,.72);} .nsl tr.add:nth-child(odd) .hand{transform:rotate(-1.1deg) skewX(-6deg);} .nsl tr.add:nth-child(even) .hand{transform:rotate(.9deg) skewX(-5deg);} .nsl tr.wait .hand{color:rgba(42,39,34,.52);} .nsl tr.wait td.col-pos{overflow:visible;} .nsl tr.wait td.col-pos .hand{font-size:0.68em;letter-spacing:0;line-height:1.05;white-space:pre-line;} .nsl .nsl-actions{padding:0 0.75em 0.35em;display:flex;justify-content:flex-end;} .nsl button.nsl-new{font-family:\"NSL Oswald\",\"Arial Narrow\",sans-serif;font-weight:500;font-size:0.62em;letter-spacing:0.12em;text-transform:uppercase;color:var(--form-ink);background:rgba(247,237,214,0.85);border:1.4px solid var(--form-ink);padding:0.45em 0.95em 0.38em;cursor:pointer;border-radius:2px;line-height:1;} .nsl button.nsl-new:active{background:rgba(27,67,136,0.10);} .nsl .sheet.compact .nsl-actions{padding:0 0.55em 0.22em;} .nsl .sheet.compact button.nsl-new{font-size:0.54em;padding:0.38em 0.8em 0.32em;}";
   const LOGO = 'art/logos/ni-i-prairie-route/v4/option-b-orange-blue-tight-256.png';
   const W = 1060; // design width of the clipboard, in px (Danny's in-game placement)
   const CLIP = '<svg class="clip" viewBox="0 0 220 86" width="220" height="86" aria-hidden="true"><defs><linearGradient id="nslcg" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#e7e9ec"/><stop offset="0.45" stop-color="#c4c7cc"/><stop offset="1" stop-color="#8e9399"/></linearGradient><linearGradient id="nslcg2" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="#9aa0a6"/><stop offset="0.5" stop-color="#dfe2e6"/><stop offset="1" stop-color="#8c9197"/></linearGradient></defs><rect x="18" y="38" width="184" height="36" rx="4" fill="url(#nslcg)" stroke="#6e7378" stroke-width="1.2"/><rect x="24" y="44" width="172" height="10" rx="2" fill="url(#nslcg2)" opacity="0.9"/><circle cx="38" cy="62" r="3.2" fill="#d5d8dc" stroke="#6e7378" stroke-width="0.7"/><circle cx="182" cy="62" r="3.2" fill="#d5d8dc" stroke="#6e7378" stroke-width="0.7"/><path d="M70 42 L70 22 Q70 8 110 8 Q150 8 150 22 L150 42" fill="none" stroke="#9aa0a6" stroke-width="7" stroke-linecap="round"/><path d="M70 42 L70 22 Q70 8 110 8 Q150 8 150 22 L150 42" fill="none" stroke="#e8eaee" stroke-width="3.2" stroke-linecap="round"/><rect x="78" y="64" width="64" height="14" rx="2" fill="#b8bcc1" stroke="#6e7378" stroke-width="0.8"/><rect x="82" y="67" width="56" height="4" rx="1" fill="#eceff2"/></svg>';
@@ -5948,10 +6039,10 @@ function niiSlForm() {
   }
   function cells(r) {
     const hz = r.hz ? 'Y' : 'N';
-    return [r.pos == null ? '' : r.pos, r.init, r.num, r.com, r.dst, r.wt, r.ln, r.le, hz, r.hz ? r.un : ''];
+    return [r.pos == null ? (r.wait ? 'to\npick up' : '') : r.pos, r.init, r.num, r.com, r.dst, r.wt, r.ln, r.le, hz, r.hz ? r.un : ''];
   }
   function rowHtml(r, i) {
-    const cls = 'r' + (i % 8) + (r && r.done ? ' done' : '') + (r && r.add ? ' add' : '') + (r ? '' : ' blank');
+    const cls = 'r' + (i % 8) + (r && r.done ? ' done' : '') + (r && r.add ? ' add' : '') + (r && r.wait && !r.done ? ' wait' : '') + (r ? '' : ' blank');
     const v = r ? cells(r) : COLS.map(() => '');
     return '<tr class="' + cls + '"' + (r ? ' data-sl="' + esc(r.k || '') + '"' : '') + '>' + COLS.map((c, j) => { const long = (c === 'dst' && v[j] && String(v[j]).length > 16) ? (String(v[j]).length > 22 ? ' nsl-xlong' : ' nsl-long') : ''; return '<td class="col-' + c + (c === 'com' ? ' com' : c === 'dst' ? ' dst' : '') + '"><span class="hand' + long + '">' + esc(v[j]) + '</span></td>'; }).join('') + '</tr>';
   }
@@ -5965,7 +6056,7 @@ function niiSlForm() {
       '<div class="hdr"><img class="logo" src="' + LOGO + '" alt="NI&amp;I — The Prairie State Route"/><div class="titles"><p class="road-name">Northern Indiana and Illinois Railway</p><p class="slogan">The Prairie State Route</p><p class="form-title">Switch List</p></div><div class="form-meta"><span class="fn">Form SL-1</span>Rev. 9-75<br/>NI&amp;I Ry.</div></div>' +
       '<div class="job">' + fld('Yard', sh.yard) + fld('Job', sh.job) + fld('Date', sh.date) + fld('Time', sh.time) + fld('Engine', sh.engine) + fld('Conductor', sh.conductor) + '</div>' +
       '<div class="grid-wrap"><table class="list"><thead><tr><th class="col-pos">Pos<span class="sub">No.</span></th><th class="col-init">Init<span class="sub">Mark</span></th><th class="col-num">No.<span class="sub">Car</span></th><th class="col-com">Commodity</th><th class="col-dst">Destination</th><th class="col-wt">Wt<span class="sub">' + (sh.wtUnit === 'lb' ? 'Lbs' : 'Tons') + '</span></th><th class="col-ln">Ln<span class="sub">Feet</span></th><th class="col-le">L/E</th><th class="col-hm">Hazmat<span class="sub">Y or N</span></th><th class="col-un">UN No.</th></tr></thead><tbody>' + tb + '</tbody></table></div>' +
-      '<div class="foot"><span>NI&amp;I Ry. — Cross off moves when complete</span><span>Printed in U.S.A.</span></div></div><div class="edge-wear"></div><div class="dogear"></div></div></div></div>';
+      '<div class="nsl-actions"><button type="button" class="nsl-new" id="nslNew">New switch list</button></div><div class="foot"><span>NI&amp;I Ry. — Cross off moves when complete</span><span>Printed in U.S.A.</span></div></div><div class="edge-wear"></div><div class="dogear"></div></div></div></div>';
   }
   // scale the 1060 px board into `host`'s width; min = smallest scale (phones scroll sideways instead of shrinking the ink to nothing)
   function fit(host, o) {
@@ -5981,7 +6072,7 @@ function niiSlForm() {
 }
   const SLF = niiSlForm();
   const SLC = {
-    VERSION: 'mw59ef196',
+    VERSION: 'mw59ef200',
     // ---- one-line settings (Stephen's open questions; these are the defaults)
     INIT_STYLE: 'NII',          // INIT column for our own cars: 'NII' (as the callsheet prints it) or 'NI&I'
     DATE_STYLE: 'short',        // 'short' = Mon 29 Sep 75 (as drawn on the form); 'long' = Monday, 29 Sep 1975 (callsheet dateLabel)
@@ -6011,7 +6102,7 @@ function niiSlForm() {
   // not hazmat on purpose (listed so the report can say so): UAN solution (nitrogen fertilizer solution), Bagged fertilizer, Soda Ash, Ground Limestone, Glass Sand, Coal (stoker), grain, scrap, merchandise.
   function slHazOf(c) { if (!c) return null; for (let i = 0; i < SL_HAZ.length; i++) if (SL_HAZ[i].re.test(String(c))) return SL_HAZ[i]; return null; }
   function slIsTank(v) { return /tank/i.test(String(v && v.type || '') + ' ' + String(v && v.art || '')); }
-  const SL_ST = { slot: null, town: null, day: null, first: true, rows: [], lastC: {}, t: 0, pos: {}, posOf: {}, scanAt: 0, sig: '', train: [], ctx: null, showYard: false };
+  const SL_ST = { slot: null, town: null, day: null, first: true, rows: [], lastC: {}, t: 0, pos: {}, posOf: {}, scanAt: 0, sig: '', train: [], ctx: null, showYard: false, session: [], jobSig: '', snap: null };
   function slDate(day) {
     const d = new Date(Date.UTC(1975, 8, 29) + ((day || 1) - 1) * 86400000); // Day 1 = Mon 29 Sep 1975 (game.js START_DATE)
     const WD = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'], MO = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
@@ -6100,7 +6191,7 @@ function niiSlForm() {
   }
   function slBookKey(slot, town) { return SLC.BOOK_KEY + slot + '-' + town; }
   function slLoadBook(slot, town) { try { const b = JSON.parse(localStorage.getItem(slBookKey(slot, town)) || 'null'); if (b && Array.isArray(b.rows)) return b; } catch (e) { } return null; }
-  function slSaveBook() { try { const s = JSON.stringify({ day: SL_ST.day, t: SL_ST.t, rows: SL_ST.rows, lastC: SL_ST.lastC }); if (s !== SL_ST.sig) { SL_ST.sig = s; localStorage.setItem(slBookKey(SL_ST.slot, SL_ST.town), s); } } catch (e) { } }
+  function slSaveBook() { try { const s = JSON.stringify({ day: SL_ST.day, t: SL_ST.t, rows: SL_ST.rows, lastC: SL_ST.lastC, session: SL_ST.session || [], jobSig: SL_ST.jobSig || '', snap: SL_ST.snap }); if (s !== SL_ST.sig) { SL_ST.sig = s; localStorage.setItem(slBookKey(SL_ST.slot, SL_ST.town), s); } } catch (e) { } }
   // one pass over the yard: opens a pencil row for every car with a move to make, scratches out rows whose move is finished (or whose car has left)
   function slScan(force) {
     const now = Date.now(); if (!force && SL_ST.ctx && now - SL_ST.scanAt < 250) return SL_ST.ctx;
@@ -6109,9 +6200,9 @@ function niiSlForm() {
     if (SL_ST.slot !== slot || SL_ST.town !== cx.town || SL_ST.day !== cx.day) {
       const b = SL_ST.slot === slot && SL_ST.town === cx.town ? null : slLoadBook(slot, cx.town);
       SL_ST.slot = slot; SL_ST.town = cx.town;
-      if (b && b.day === cx.day && !(cx.time != null && b.t != null && cx.time < b.t)) { SL_ST.day = b.day; SL_ST.rows = b.rows; SL_ST.lastC = b.lastC || {}; SL_ST.first = false; SL_ST.sig = JSON.stringify({ day: b.day, t: b.t, rows: b.rows, lastC: b.lastC || {} }); }
-      else { SL_ST.day = cx.day; SL_ST.rows = []; SL_ST.first = true; SL_ST.sig = ''; if (!(b && b.day === cx.day)) SL_ST.lastC = b && b.lastC ? b.lastC : SL_ST.lastC; }
-    } else if (cx.time != null && SL_ST.t && cx.time < SL_ST.t - 60) { SL_ST.rows = []; SL_ST.first = true; SL_ST.lastC = {}; SL_ST.sig = ''; } // clock went backwards: a restart
+      if (b && b.day === cx.day && !(cx.time != null && b.t != null && cx.time < b.t)) { SL_ST.day = b.day; SL_ST.rows = b.rows; SL_ST.lastC = b.lastC || {}; SL_ST.first = false; SL_ST.session = Array.isArray(b.session) ? b.session.slice() : []; SL_ST.jobSig = b.jobSig || ''; SL_ST.snap = Array.isArray(b.snap) ? b.snap.slice() : null; SL_ST.sig = JSON.stringify({ day: b.day, t: b.t, rows: b.rows, lastC: b.lastC || {}, session: SL_ST.session, jobSig: SL_ST.jobSig, snap: SL_ST.snap }); }
+      else { SL_ST.day = cx.day; SL_ST.rows = []; SL_ST.first = true; SL_ST.sig = ''; SL_ST.session = []; SL_ST.jobSig = ''; SL_ST.snap = null; if (!(b && b.day === cx.day)) SL_ST.lastC = b && b.lastC ? b.lastC : SL_ST.lastC; }
+    } else if (cx.time != null && SL_ST.t && cx.time < SL_ST.t - 60) { SL_ST.rows = []; SL_ST.first = true; SL_ST.lastC = {}; SL_ST.sig = ''; SL_ST.session = []; SL_ST.jobSig = ''; SL_ST.snap = null; } // clock went backwards: a restart
     SL_ST.t = cx.time != null ? cx.time : SL_ST.t;
     const posOf = slPositions(cx), open = [], seen = new Set();
     for (const v of cx.cars) {
@@ -6207,29 +6298,106 @@ function niiSlForm() {
     return ids;
   }
   function slCutIds(cx) { const ids = slTrainIds(cx); slJobTargetIds(cx).forEach(id => ids.add(id)); return ids; }
+  // mw59ef200: the cut list is a snapshot the player can reprint with "New switch list".
+  // Until they press the button, coupling and uncoupling do not add or drop rows; finished moves are crossed off.
+  // If there is no snapshot yet (first open, or a new day / clock-backwards restart), one is taken automatically.
+  function slJobSig(cx) {
+    if (cx.kind === 'mattoon') {
+      let job = null; try { job = cx.g.state && cx.g.state.job; } catch (e) { }
+      if (!job || job.done || job.type === 'none') return '';
+      return 'm:' + (job.type || '') + ':' + (job.key || '') + ':' + (job.id || '');
+    }
+    let L = []; try { L = cx.g.jobs ? cx.g.jobs() : []; } catch (e) { }
+    const j = (L || []).find(x => x && !x.done);
+    if (!j) return '';
+    return (cx.kind || '') + ':' + (j.key || '') + ':' + (j.id || '') + ':' + (j.car && (j.car.id || j.car) || '');
+  }
+  function slCarById(cx, id) {
+    let v = (cx.train || []).find(x => x && x.id === id);
+    if (v) return v;
+    return (cx.cars || []).find(x => x && x.id === id) || null;
+  }
+  function slBookRow(id) {
+    const rows = (SL_ST.rows || []).filter(r => r.id === id);
+    return rows.find(r => !r.done) || rows[rows.length - 1] || null;
+  }
+  // the printed cut: cars on the hook in POS order, then the current job's uncoupled pickups
+  function slSnapCars(cx) {
+    const trainIds = slTrainIds(cx), jobIds = slJobTargetIds(cx), posOf = SL_ST.posOf || slPositions(cx);
+    const items = [], seen = new Set();
+    const onTrain = [];
+    trainIds.forEach(id => onTrain.push(id));
+    onTrain.sort((a, b) => (posOf[a] == null ? 1e9 : posOf[a]) - (posOf[b] == null ? 1e9 : posOf[b]));
+    function add(id, wait) {
+      if (!id || seen.has(id)) return;
+      seen.add(id);
+      const v = slCarById(cx, id), r = slBookRow(id);
+      let f = r && r.f ? r.f : null;
+      if (!f && v) f = slFields(cx, v);
+      if (!f) return;
+      const k = r && r.k ? r.k : (id + '|' + String((v && v.dest) || (f && f.dstCode) || ''));
+      items.push({ id: id, k: k, wait: !!wait, pos0: posOf[id] == null ? null : posOf[id], f: f });
+    }
+    onTrain.forEach(id => add(id, false));
+    (SL_ST.rows || []).forEach(r => { if (r && jobIds.has(r.id) && !trainIds.has(r.id)) add(r.id, true); });
+    jobIds.forEach(id => { if (!trainIds.has(id)) add(id, true); });
+    return items;
+  }
+  function slNewList() {
+    const cx = slScan(true); if (!cx) return [];
+    SL_ST.snap = slSnapCars(cx);
+    slSaveBook();
+    try { slRender(); } catch (e) { }
+    try { if (typeof popSendList === 'function') popSendList(true); } catch (e) { }
+    return SL_ST.snap;
+  }
+  function slEnsureSnap(cx) {
+    if (!SL_ST.snap) SL_ST.snap = slSnapCars(cx);
+    return SL_ST.snap;
+  }
   function slEmptyNote(cx, rows) {
     if (rows && rows.length) return '';
     let hasEng = !!(cx.train && cx.train.length);
     try { if (cx.g.myEngineId && cx.g.myEngineId()) hasEng = true; } catch (e) { }
     if (!hasEng) return 'No engine selected. Tap an engine to work a cut, or show the whole yard.';
-    return 'No cut on the engine. Couple onto a cut to fill this list, or show the whole yard.';
+    return 'No cut on the engine. Couple onto a cut and press New switch list, or show the whole yard.';
   }
 
-  // the sheet the form draws. o.pop = for the pop-out (POP_LIVE_POS decides whether POS follows the train). mw59ef196: filtered to the working cut unless showYard.
+  // the sheet the form draws. o.pop = for the pop-out (POP_LIVE_POS decides whether POS follows the train).
+  // mw59ef200: the cut view is a frozen snapshot; Whole yard is still the live pencil book.
   function slSheet(o) {
     o = o || {}; const cx = slScan(false); if (!cx) return null;
-    const showYard = slShowYard(), cutIds = slCutIds(cx), trainIds = slTrainIds(cx);
+    const showYard = slShowYard(), cutIds = slCutIds(cx), trainIds = slTrainIds(cx), jobIds = slJobTargetIds(cx);
+    if (!showYard) slEnsureSnap(cx);
     const nYard = SL_ST.rows.length;
-    let rows = SL_ST.rows.map(r => {
+    function mapBook(r) {
       const live = SL_ST.posOf[r.id]; let pos = live == null ? null : live;
       if (o.pop && !SLC.POP_LIVE_POS) pos = r.pos0;
       if (r.done && !(o.pop && !SLC.POP_LIVE_POS)) pos = live == null ? null : live;
-      return Object.assign({ k: r.k, pos, done: !!r.done, add: !!r.add, id: r.id }, r.f);
-    });
-    if (!showYard) rows = rows.filter(r => cutIds.has(r.id) && (!r.done || trainIds.has(r.id))); // a finished move stays only if that car is still on the engine
+      return Object.assign({ k: r.k, pos, done: !!r.done, add: !!r.add, id: r.id, wait: false }, r.f);
+    }
+    let rows;
+    if (showYard) rows = SL_ST.rows.map(mapBook);
+    else {
+      rows = (SL_ST.snap || []).map(s => {
+        const r = slBookRow(s.id), v = slCarById(cx, s.id);
+        let done = !!(r && r.done);
+        if (!done && !trainIds.has(s.id)) {
+          const st = v ? slOpenState(cx, v) : null;
+          if (!v || st !== true) done = true;
+        }
+        const live = SL_ST.posOf[s.id]; let pos = live == null ? null : live;
+        if (o.pop && !SLC.POP_LIVE_POS) pos = s.pos0;
+        if (done && !(o.pop && !SLC.POP_LIVE_POS)) pos = live == null ? null : live;
+        const wait = !done && !!s.wait && !trainIds.has(s.id);
+        const f = (r && r.f) ? r.f : (s.f || {});
+        return Object.assign({ k: (r && r.k) || s.k, pos, done: !!done, add: !!(r && r.add), id: s.id, wait }, f);
+      });
+    }
     const yard = popTownName(cx.town), clock = slTxt('clock') || '', empty = showYard ? '' : slEmptyNote(cx, rows);
-    return { yard, job: SLC.JOB_LABEL.replace('{town}', yard), date: slDate(cx.day), time: clock, engine: slEngineLabel(cx), conductor: slConductor(cx), rows, wtUnit: SLC.WT_UNIT, day: cx.day, town: cx.town, posLive: !o.pop || SLC.POP_LIVE_POS, showYard, scope: showYard ? 'yard' : 'cut', empty, nYard, nCut: rows.length, cutIds: Array.from(cutIds) };
+    return { yard, job: SLC.JOB_LABEL.replace('{town}', yard), date: slDate(cx.day), time: clock, engine: slEngineLabel(cx), conductor: slConductor(cx), rows, wtUnit: SLC.WT_UNIT, day: cx.day, town: cx.town, posLive: !o.pop || SLC.POP_LIVE_POS, showYard, scope: showYard ? 'yard' : 'cut', empty, nYard, nCut: rows.length, cutIds: Array.from(cutIds), snap: (SL_ST.snap || []).map(s => s.id) };
   }
+
   // ---- the in-game view: tap the job bar (where the list used to open) to take the switch list out of your pocket
   let slEl = null, slTimer = 0, slLastHtml = '';
   function slClose() { if (!slEl) return; try { clearInterval(slTimer); } catch (e) { } slTimer = 0; slEl.remove(); slEl = null; slLastHtml = ''; document.removeEventListener('keydown', slKey, true); }
@@ -6253,6 +6421,7 @@ function niiSlForm() {
     document.body.appendChild(bg); slEl = bg;
     bg.querySelector('#nslClose').addEventListener('click', slClose);
     bg.querySelector('#nslYard').addEventListener('click', () => slSetYard(!slShowYard()));
+    bg.addEventListener('click', ev => { if (ev.target && ev.target.id === 'nslNew') { ev.preventDefault(); slNewList(); } });
     bg.querySelector('#nslJobs').addEventListener('click', () => { slClose(); const jb = document.getElementById('jobbar'); if (jb) { window.__slPass = true; try { jb.click(); } finally { window.__slPass = false; } } });
     bg.addEventListener('click', ev => { if (ev.target === bg || ev.target.id === 'nslScroll' || ev.target.classList.contains('nsl-fit')) slClose(); });
     document.addEventListener('keydown', slKey, true);
@@ -6274,7 +6443,7 @@ function niiSlForm() {
   }
   const SL_API = {
     version: SLC.VERSION, CONFIG: SLC, HAZ: SL_HAZ, hazOf: slHazOf, scan: slScan, sheet: slSheet, open: slOpenView, close: slClose, form: SLF,
-    state: () => SL_ST, isOpen: () => !!slEl, date: slDate, setYard: slSetYard, showYard: slShowYard, cutIds: (cx) => slCutIds(cx || slCtx()), destName: shortDestName
+    state: () => SL_ST, isOpen: () => !!slEl, date: slDate, setYard: slSetYard, showYard: slShowYard, cutIds: (cx) => slCutIds(cx || slCtx()), destName: shortDestName, jobSig: (cx) => slJobSig(cx || slCtx()), session: () => (SL_ST.session || []).slice(), snap: () => (SL_ST.snap ? SL_ST.snap.slice() : null), newList: slNewList
   };
   // ---- mw59ef184 OBLIQUE / UPRIGHT BUILDING LAYERS (Danny Midstate, reusable)
   const OBLIQUE_ART_IM = {};
@@ -6553,7 +6722,7 @@ function niiSlForm() {
   }
   const SCENERY_ART_API = { register: sceneryRegister, get: sceneryGet, alive: sceneryAlive, lost: sceneryLost, recover: sceneryRecover, bind: sceneryBind, srcOf: scenerySrcOf, watchCanvas: sceneryWatchCanvas };
 
-  return { kick: KICK_API, shop: SHOP_API, maint: MAINT_API, lease: LEASE_API, pop: POP_API, sl: SL_API, trainCapMph: mtCapMph, occlude: OCC_API, artPicSrc: artPicSrc, sceneryArt: SCENERY_ART_API, spotEarn: SPOT_EARN_API, routeNormEnd: routeNormEnd, routeSameEnd: routeSameEnd, routeIsTarget: routeIsTarget, routeCoupleHit: routeCoupleHit, routeWrongEnd: routeWrongEnd, routePickEnd: routePickEnd, routeEndMsg: routeEndMsg, routePastStop: routePastStop, routeBlame: routeBlame, f7: F7_API, mu: MU_API, seeThrough: SEE_THROUGH_API, oblique: OBLIQUE_API, locoLabel, locoTypeName, ART_L, carLen, syncCarLen, tagShow, tagColors, CUST, shortDestName, ifsDockOutN, ifsDockOutLoad, ifsDockOutLoads, wbCommodityKeys, wbCommodityMatch, repairRoute, ROUTE_DIRECT, ROAD_ROUTE, normRoad, TOWN_IX, setPlacePicker, ownerRoad, farRoadOf, routeMain, routeAlt, pickRoute, routeRelease, nwPickup, nwMsg, NW_REP_CUT, NW_WRONG_FEE, numSeries, seriesOf, seriesKind, inSeries, seriesBlocks, healNumSeries, firstFreeNum, collectVehs, carRoad, usedNums, freeNum, PS1, NG, ngRng, ngRelease, ngRoll, ngAway, CABOOSE_RULE, cabOK, CABOOSE_TOAST, hopperArt, BLUE_FLAG, SPOT_REP, HOUSE_DOOR_FLAGS, blueFlags, wbCard, wbStamp, STOP_DEC, AP_MOVES, AP, PLAN, apVdes, apAccel, PICK, standHitR, audioOn, sfx, SUBDIVS, drawTags, tagLoad, liveLoad, liveLoadLine, workFrac, workKind, ECON, STORAGE_DAY, PHY, FUEL_CAP, TRUCK_GAL, TRUCK_COST, isLease, switchFee, hireRate, hireSpecOf, hireLine, demurrage, crewFuel, driveStep, consume, fuelGph, RESTART_HTML, VIEW_CARS, LPG_ART, GON_ART, PS2_ART, CF_ART, CF_GRAIN_ART, PS2K_GRAIN_ART, PS2K_GRAIN_SHARE, beamFree, LIME_ART, CF_GRAIN_SHARE, OWNER_VIA, ownerVia, biasVia, isNii, isCaboose, isLocoUnit, isRevenueFreight, cabooseMarks, cabooseTag, CABOOSE_TAG, markCaboose, healNonRevenue, openVias, openTowns, viaToDest, destToVia, townOfCustomer, townOfIx, haulMiles, HAUL_MILES, freightPay, roadToVia, pickNiiOutbound, flipVia, emptyNiiDest, parkNiiEmpty, migrateNiiEmpties, stampRelease, niiGoAway, niiKind, niiKindFits, NII_REQ_CUST, niiEligibleCustomers, niiPickOutLoad, isIdleNiiEmpty, niiOnEngine, collectIdleNii, assignNiiRequest, runNiiRequests, isPropaneDest, isIfsDest, isLpgTank, isOtherTank, carDestOk, pickViewCar, isScrapDest, isGon, isGlassDest, isGrainDest, jobHours, elevDelayNote, ELEV_DELAY, isPs2, isCf, isCf2, cfGrainOk, GLASS_MOVES, pickGlassMove, pickGrainCar, SAND_ART, ACF_2BAY_ART, SODA_OUTSTANDING_CAP, isSodaAshCar, sodaOutstandingCount, LIME_OUTSTANDING_CAP, isLimeCar, limeOutstandingCount, BURGESS_LUMBER, BURGESS_MATERIALS, BURGESS_SHIPPER_GAP, pickBurgessMove, stencilOf, stencilTareT, stencilCapT, applyStencil, clampLoadToStencil, GLASS_SHIPPERS, SODA_GREEN_RIVER, SODA_SP, SODA_OTHER, BOTTLE_CONSIGNEES, pickGlassShipper, pickBottleConsignee, EF_WEEK, efWeekPlan, efSeason, BEAM, beamFleet, blockTogether, isBeamArt, isBeamMeta, scrapKindOf, scrapLoadOf, scrapOverlayKey, withScrapLoad, prefetchScrapLoads, armScrapGon, prepareScrapGons, setIgcxPlaces, igcxPlaces, igcxForceArt, isIgcx, isIgcxArt, igcxFleet, igcxReady, igcxRtDays, igcxMonthQuota, igcxWeekCuts, igcxFree, igcxIdleHome, igcxAtHome, igcxGoAway, igcxTick, igcxRouteRelease, igcxSimulateYear, igcxRoster, igcxArtKey, igcxPaintOf, igcxVariantOf, IGCX_FLEET_SIZE, IGCX_AWAY_MAX, IGCX_NW_CUT, efRoll, EF };
+  return { kick: KICK_API, shop: SHOP_API, maint: MAINT_API, lease: LEASE_API, pop: POP_API, sl: SL_API, trainCapMph: mtCapMph, occlude: OCC_API, artPicSrc: artPicSrc, sceneryArt: SCENERY_ART_API, spotEarn: SPOT_EARN_API, routeNormEnd: routeNormEnd, routeSameEnd: routeSameEnd, routeIsTarget: routeIsTarget, routeCoupleHit: routeCoupleHit, routeWrongEnd: routeWrongEnd, routePickEnd: routePickEnd, routeEndMsg: routeEndMsg, routePastStop: routePastStop, routeBlame: routeBlame, f7: F7_API, mu: MU_API, seeThrough: SEE_THROUGH_API, oblique: OBLIQUE_API, locoLabel, locoTypeName, ART_L, carLen, syncCarLen, tagShow, tagColors, CUST, shortDestName, ifsDockOutN, ifsDockOutLoad, ifsDockOutLoads, wbCommodityKeys, wbCommodityMatch, repairRoute, ROUTE_DIRECT, ROAD_ROUTE, normRoad, TOWN_IX, setPlacePicker, ownerRoad, farRoadOf, routeMain, routeAlt, pickRoute, routeRelease, nwPickup, nwMsg, NW_REP_CUT, NW_WRONG_FEE, numSeries, seriesOf, seriesKind, inSeries, seriesBlocks, healNumSeries, firstFreeNum, collectVehs, carRoad, usedNums, freeNum, PS1, NG, ngRng, ngRelease, ngRoll, ngAway, CABOOSE_RULE, cabOK, CABOOSE_TOAST, hopperArt, BLUE_FLAG, SPOT_REP, HOUSE_DOOR_FLAGS, blueFlags, wbCard, wbStamp, STOP_DEC, AP_MOVES, AP, PLAN, apVdes, apAccel, PICK, standHitR, audioOn, sfx, SUBDIVS, drawTags, tagLoad, liveLoad, liveLoadLine, workFrac, workKind, ECON, STORAGE_DAY, PHY, FUEL_CAP, TRUCK_GAL, TRUCK_COST, isLease, switchFee, hireRate, hireSpecOf, hireLine, demurrage, crewFuel, driveStep, consume, fuelGph, RESTART_HTML, VIEW_CARS, LPG_ART, GON_ART, PS2_ART, CF_ART, CF_GRAIN_ART, PS2K_GRAIN_ART, PS2K_GRAIN_SHARE, beamFree, LIME_ART, CF_GRAIN_SHARE, OWNER_VIA, ownerVia, biasVia, isNii, isCaboose, isLocoUnit, isRevenueFreight, cabooseMarks, cabooseTag, CABOOSE_TAG, markCaboose, healNonRevenue, openVias, openTowns, viaToDest, destToVia, townOfCustomer, townOfIx, haulMiles, HAUL_MILES, freightPay, roadToVia, pickNiiOutbound, flipVia, emptyNiiDest, parkNiiEmpty, migrateNiiEmpties, stampRelease, niiGoAway, niiKind, niiKindFits, NII_REQ_CUST, niiEligibleCustomers, niiPickOutLoad, isIdleNiiEmpty, niiOnEngine, collectIdleNii, assignNiiRequest, runNiiRequests, isPropaneDest, isIfsDest, isLpgTank, isOtherTank, carDestOk, pickViewCar, isScrapDest, isGon, isGlassDest, isGrainDest, jobHours, WORK_HOURS, SPOT_ANY_TRACK, carOnSpot, onSpotAt, carInWin, grainMover, elevDelayNote, ELEV_DELAY, isPs2, isCf, isCf2, cfGrainOk, GLASS_MOVES, pickGlassMove, pickGrainCar, SAND_ART, ACF_2BAY_ART, SODA_OUTSTANDING_CAP, isSodaAshCar, sodaOutstandingCount, LIME_OUTSTANDING_CAP, isLimeCar, limeOutstandingCount, BURGESS_LUMBER, BURGESS_MATERIALS, BURGESS_SHIPPER_GAP, pickBurgessMove, stencilOf, stencilTareT, stencilCapT, applyStencil, clampLoadToStencil, GLASS_SHIPPERS, SODA_GREEN_RIVER, SODA_SP, SODA_OTHER, BOTTLE_CONSIGNEES, pickGlassShipper, pickBottleConsignee, EF_WEEK, efWeekPlan, efSeason, BEAM, beamFleet, blockTogether, isBeamArt, isBeamMeta, scrapKindOf, scrapLoadOf, scrapOverlayKey, withScrapLoad, prefetchScrapLoads, armScrapGon, prepareScrapGons, setIgcxPlaces, igcxPlaces, igcxForceArt, isIgcx, isIgcxArt, igcxFleet, igcxReady, igcxRtDays, igcxMonthQuota, igcxWeekCuts, igcxFree, igcxIdleHome, igcxAtHome, igcxGoAway, igcxTick, igcxRouteRelease, igcxSimulateYear, igcxRoster, igcxArtKey, igcxPaintOf, igcxVariantOf, IGCX_FLEET_SIZE, IGCX_AWAY_MAX, IGCX_NW_CUT, efRoll, EF };
 })();
 
 // Nov 25: finance ledger lives in src/ledger.js (NII_LEDGER). Hang it on NII_SHARED when the file has already loaded.
@@ -15381,7 +15550,7 @@ const BLUE_FLAG = NII_SHARED.BLUE_FLAG; // Nov 4: rules, toasts and penalties sh
 const BF = {
   CIC: { name: 'Central Illinois Corrugated', short: 'CIC', seg: SI.CIC, inDir: 1, dests: ['CIC'], bx: [CIC_X - 10, CIC_X + 490], bh: 45, by: 20, day: d => cicDay(d), near: [] },
   IFS: { name: 'Illini Farm Supply', short: 'Farm Supply', seg: SI.IFS, inDir: 1, dests: ['IFS NH3', 'IFS UAN', 'IFS DOCK'], bx: [IFS_X - 10, IFS_X + 570], bh: 45, by: 20, day: () => true, near: [SI.IRA] },
-  GRAIN: { name: 'Prairie Grain Co.', short: 'Prairie Grain', seg: SI.GLD, inDir: -1, dests: ['GRAIN'], bx: [PG_X - 120, PG_X + 150], bh: 120, by: PG_OFF, day: () => true, near: [SI.GRA, SI.GL] }, // Nov 25 (mw59ef143, Stephen): a flag at each end of the loading track; positions filled in after segClear
+  GRAIN: { name: 'Prairie Grain Co.', short: 'Prairie Grain', seg: SI.GLD, inDir: -1, dests: ['GRAIN'], bx: [PG_X - 120, PG_X + 150], bh: 120, by: PG_OFF, day: () => true, near: [SI.GRA, SI.GL, SI.MN5] }, // Nov 25 (mw59ef143, Stephen): a flag at each end of the loading track; positions filled in after segClear. mw200flag: MN5 (the main between G and G1) is the through runaround, so the crew is still in the area until they leave it
   HOUSE: { name: 'the Mattoon freight house', short: 'Freight house', seg: SI.HSE, inDir: 1, dests: ['HOUSE'], bx: [FH.x0 - 10, FH.x1 + 10], bh: 40, by: Y_H + 6, day: () => true, near: [], flagIn: Math.max(20, FH.d0 + (FH.d1 - FH.d0) / 6 - 25) }, // Nov 25 (mw59ef143, Stephen): just beyond the northernmost of the 3 door spots, 25 ft past it toward the switch
   RIP: { name: 'the Mattoon RIP track', short: 'RIP track', seg: SI.RIP, inDir: 1, dests: [], bx: [RIP_XS, P.bRip[0]], bh: 22, by: RIP_Y, day: () => true, near: [], flagIn: 110 }, // mw59ef174: work zone, blue flag 110 ft in from the points, same pattern as the Effingham car shop
 };
@@ -15810,7 +15979,7 @@ function segClear(s) { if (SEG_CLR[s]) return SEG_CLR[s]; const g = SEG[s]; if (
 function carWhere(v) {
   const onSeg = (s, d0, d1) => v.f && v.r && v.f.s === s && v.r.s === s && Math.min(v.f.d, v.r.d) >= d0 - 0.5 && Math.max(v.f.d, v.r.d) <= d1 + 0.5;
   const onTrack = s => !!(v.f && v.r && v.f.s === s && v.r.s === s);
-  return { spot: k => !!(SPOTS[k] && onTrack(SPOTS[k].s)), house: onTrack(FH.s), yard: n => onSeg(YARD[n], 0, SEG[YARD[n]].len) || (n === NY && SI.Y6E != null && onSeg(SI.Y6E, 0, SEG[SI.Y6E].len)), icOut: onSeg(SI.ICO, 0, SEG[SI.ICO].len), icIn: onSeg(SI.ICI, 0, SEG[SI.ICI].len), get icx() { return this.icOut || this.icIn; } }; // Nov 17 (Stephen): icx = on either ICG interchange track (ICI = ICG Interchange 1, ICO = ICG Interchange 2). mw59ef158: a customer siding is a spot along its whole track, not only a tight window at the spout or door.
+  return { spot: k => !!(SPOTS[k] && onTrack(SPOTS[k].s) && NII_SHARED.carOnSpot(v, k, SPOTS[k])), house: onTrack(FH.s) && NII_SHARED.carInWin(v, FH.d0, FH.d1), yard: n => onSeg(YARD[n], 0, SEG[YARD[n]].len) || (n === NY && SI.Y6E != null && onSeg(SI.Y6E, 0, SEG[SI.Y6E].len)), icOut: onSeg(SI.ICO, 0, SEG[SI.ICO].len), icIn: onSeg(SI.ICI, 0, SEG[SI.ICI].len), get icx() { return this.icOut || this.icIn; } }; // Nov 17 (Stephen): icx = on either ICG interchange track (ICI = ICG Interchange 1, ICO = ICG Interchange 2). mw59ef158: a customer siding is a spot along its whole track, not only a tight window at the spout or door.
 }
 function jobStatus() {
   const j = state.job, v = j.car && V(j.car); if (!v) return { there: false, attached: false, ok: false };
@@ -15836,7 +16005,7 @@ function paySpotOnLeave(K) { // Dec 2 (mw59ef152, Stephen): +2 per car spotted, 
   const z = BF[K], g = CUST_GROUP[K]; if (!z || !g) return; const today = dayNo(), start = (today - 1) * 86400;
   const cars = Object.values(state.veh).filter(v => { if (TYPES[v.type].kind !== 'car' || locoOf(C(v.cid))) return false;
     if (!g.dests.includes(v.dest)) return false; if (v.relK) return false; if (v.spotRepDay === today) return false;
-    if (!(K === 'GRAIN' ? onGrainTrack(v) : (inBF(K, v.f) || inBF(K, v.r)))) return false;
+    if (!(K === 'GRAIN' ? onGrainTrack(v) : (inBF(K, v.f) || inBF(K, v.r)))) return false; if (K !== 'GRAIN' && !placedDest(v, v.dest)) return false; // mw59ef202: spot rep only for cars on their spot
     if (v.spotT != null && v.spotT >= start) return true; if (v.work && v.work.from >= start) return true; if (!v.work) return true; return false; });
   if (!cars.length) return; let rp = 0; for (const v of cars) { rp += REP.SPOT + (v.hot && v.loaded ? REP.HOT : 0); v.spotRepDay = today; }
   if (!rp) return; state.rep += rp; try { checkUnlocks(); } catch (e) { }
@@ -15913,7 +16082,7 @@ function carTag(v) { const tagSty = c => (NII_SHARED.tagColors && NII_SHARED.tag
   if (!d || !sd) return null; /* Nov 16 fix: a car for another town's customer has no Mattoon tag (it froze the picture) */ return { code, load: loadLine(v), sub: d.sub, subName: sd.name, color: sty.color, ink: sty.ink, name: d.name }; }
 // ---- customers working spotted cars: unloading (inbound loads pay their freight when done) or loading; released to IC when done
 function workHours(v) { const range = WORK_H[v.dest] || [2, 3], r = seeded(state.icSeq * 131 + (+v.num || 7) + Math.round(state.time)); if (NII_SHARED && NII_SHARED.jobHours) { const rec = NII_SHARED.jobHours({ dest: v.dest, range: range, rand: r, car: v }); return rec.hours; } return range[0] + (range[1] - range[0]) * r(); }
-function startWork(v) { if (v.work) return; { const fee = switchFee(v); book('earn', fee); IND(v.dest, 'in'); IND(v.dest, 'inc', fee); toast(`Switching fee: $${fee} for ${roadOf(v)} ${v.num}`, 'good'); } if (v.spotT == null) v.spotT = state.time; const h = workHours(v); v.work = { from: state.time, until: state.time + h * 3600, what: v.dest === 'GRAIN' ? 'loading' : v.out ? 'loading' : 'unloading', hrs: h, elevDelay: !!v._elevDelay }; if (v._elevDelay) delete v._elevDelay;
+function startWork(v) { if (v.work) return; if (v.dest === 'GRAIN' && NII_SHARED.grainMover && !NII_SHARED.grainMover.ready(window.__game, v)) return; /* mw59ef202: loading starts under the spout */ { const fee = switchFee(v); book('earn', fee); IND(v.dest, 'in'); IND(v.dest, 'inc', fee); toast(`Switching fee: $${fee} for ${roadOf(v)} ${v.num}`, 'good'); } if (v.spotT == null) v.spotT = state.time; const h = workHours(v); v.work = { from: state.time, until: state.time + h * 3600, what: v.dest === 'GRAIN' ? 'loading' : v.out ? 'loading' : 'unloading', hrs: h, elevDelay: !!v._elevDelay }; if (v._elevDelay) delete v._elevDelay;
   { const T = TYPES[v.type] || {}, cap = (v.cap != null ? Math.floor(v.cap) : T.cap); if (v.work.what === 'loading') { if (v.dest === 'GRAIN') { const r = seeded(+v.num + state.icSeq * 17 + Math.round(v.work.until)); v.work.target = pickLoad(v.beam ? FREIGHT.grain.filter(x => x[0] === 'Corn') : FREIGHT.grain, cap, r); } else if (v.out) v.work.target = { c: v.out.c, t: Math.min(cap, v.out.t) }; } else { const l0 = carLoad(v); if (l0) v.work.fromLoad = { c: l0.c, t: l0.t }; } }
 }
 const workLine = v => `${v.dest === 'GRAIN' ? 'Prairie Grain is loading it' + ((NII_SHARED.elevDelayNote && NII_SHARED.elevDelayNote(v)) || '') : v.dest === 'HOUSE' ? `The freight agent is ${v.work.what} it` : `The customer is ${v.work.what} it`} (${loadLine(v)}, done about ${clockStr(v.work.until)})`;
@@ -15949,6 +16118,7 @@ function grainMid(v) {
   return ds.length ? (Math.min(...ds) + Math.max(...ds)) / 2 : 0;
 }
 function grainAdvance() {
+  if (NII_SHARED.grainMover) return NII_SHARED.grainMover.sync(window.__game); // mw59ef202: the car puller moves the next car under the spout, at a few mph (no teleport)
   const s = SI.GLD, len = SEG[s].len, spout = SPOUT_D, loco = locoCons();
   const cars = Object.values(state.veh).filter(v => v && TYPES[v.type] && TYPES[v.type].kind === 'car' && (v.f && (v.f.s === s || (v.r && v.r.s === s))) && !(loco && v.cid === loco.id));
   if (!cars.length) return false;
@@ -16603,7 +16773,7 @@ function drawMap() {
   // buildings and pads
   const rect = (x0, y0, x1, y1, fill, stroke) => { const [a, b] = w2s(x0, y1), [c, d] = w2s(x1, y0); g.fillStyle = fill; g.fillRect(a, b, c - a, d - b); if (stroke) { g.strokeStyle = stroke; g.lineWidth = 1.5; g.strokeRect(a, b, c - a, d - b); } };
   rect(FH.x0, Y_H + 10, FH.x1, Y_H + 40, '#e2d6c0', '#6b5d45'); if (mapOpen) text('Freight house', (FH.x0 + FH.x1) / 2, Y_H + 25, fs, '#3d3326', 'center', true);
-  rect(FH.x0, Y_H - 4, FH.x1, Y_H + 6, 'rgba(234,116,36,.18)'); line([[FH.x0, Y_H - 7], [FH.x0, Y_H + 6]], 2, '#ea7424'); line([[FH.x1, Y_H - 7], [FH.x1, Y_H + 6]], 2, '#ea7424');
+  rect(FH.x0, Y_H - 4, FH.x1, Y_H + 6, 'rgba(220,30,30,0.3)', 'rgba(190,20,20,0.75)'); // mw59ef202: one red mark across the building front, same fill/stroke as drawSpotMarks (was the orange house highlight)
   const [px0] = xy(PAD.s, PAD.d0), [px1] = xy(PAD.s, PAD.d1);
   rect(px0, Y_E + 6, px1, Y_E + 14, 'rgba(120,120,120,.22)'); rect(px0 + 10, Y_E + 16, px0 + 58, Y_E + 32, '#d4d4d4', '#555'); if (mapOpen) text('fuel / sand', px0 + 34, Y_E + 24, fs * 0.8, '#222');
   // tracks
@@ -17637,7 +17807,7 @@ function spotMarks() { if (SPOT_MARKS) return SPOT_MARKS; const L = t => (TYPES[
   for (const k of ['CIC', 'IFS DOCK']) for (const c of SPOTS[k].spots) add(SPOTS[k].s, c, L('boxcarIC'));
   for (const k of ['IFS NH3', 'IFS UAN']) for (const c of SPOTS[k].spots) add(SPOTS[k].s, c, L('tank'));
   add(SPOTS.GRAIN.s, SPOUT_D, L('hopper'));
-  const n = 3, w = (FH.d1 - FH.d0) / n; for (let i = 0; i < n; i++) add(FH.s, FH.d0 + w * (i + 0.5), Math.min(w - 2, L('boxcarIC')));
+  add(FH.s, (FH.d0 + FH.d1) / 2, FH.d1 - FH.d0); // mw59ef202: one long mark across the building front; carWhere().house uses the same window
   return (SPOT_MARKS = out); }
 function drawSpotMarks(g) {
   for (const m of spotMarks()) { const len = SEG[m.s].len, d0 = Math.max(0, m.d0), d1 = Math.min(len, m.d1); if (d1 <= d0) continue;

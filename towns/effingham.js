@@ -2056,7 +2056,7 @@ function workPrep(v, now) { // mw59ef158: remember the target or starting load s
 }
 function carAtSpot(v, pm) { // mw59ef158: anywhere on the customer's own spot track counts as spotted
   if (!v || !pm || !v.dest) return null;
-  return SPOTS.find(s => s.workActive !== false && s.t === pm.t && s.dest === v.dest && (!v.spotT || s.t === v.spotT)) || null;
+  return SPOTS.find(s => s.workActive !== false && s.t === pm.t && s.dest === v.dest && (!v.spotT || s.t === v.spotT) && (!SH.onSpotAt || SH.onSpotAt(s, pm.d, SPOT_LEN))) || null; // mw59ef201: the car must stand on the spot (Illini Grain: any car on its track)
 }
 function standingCars() { const out = []; for (const c of S.cuts) { const live = c.veh.some(isLoco); for (const q of vehPos(c)) out.push({ ...q, c, live }); } return out; }
 function IND(dest, f, amt) { try { NII.ind(NII.indKey(dest), f, amt == null ? 1 : amt); } catch (e) { } } // Industries page counters (Nov 1)
@@ -2076,11 +2076,34 @@ function releaseDue() { for (const q of standingCars()) { const v = q.v; if (!v.
     if (SH.isNii && SH.isNii(v) && v.loaded) { book('earn', ECON.NII_LOADED); IND(v.from, 'inc', ECON.NII_LOADED); }
     const tag = !v.loaded && SH.isNii && SH.isNii(v) ? 'yard or wherever you want (company empty, no destination)' : via === 'PC' ? 'PC (leave it on the PC Interchange)' : via === 'NW' ? 'N&W (take it to Neoga)' : via ? 'ICG (take it to Mattoon)' : 'the yard';
     toast(`${roadOf(v)} ${v.num} is ready to pull: goes out by the ${tag}${v.reassigned ? ', REROUTED' : ''}.`, 'good'); } }
+const EF_GM = { v: 0 };
+function efGrainMove(dt) { // mw59ef202: Illini Grain's car puller: the next empty is moved under the spout at a few mph (one car at a time); loading starts when it is there
+  const GM = SH.grainMover; if (!GM || !(dt > 0)) return false;
+  const sp = SPOTS.find(s => s.dest === 'EF GRAIN' && s.workActive !== false); if (!sp || !T[sp.t]) return false;
+  const all = standingCars().filter(q => q.pm.t === sp.t);
+  if (all.some(q => q.live) || all.some(q => q.v.dest === 'EF GRAIN' && q.v.work)) { EF_GM.v = 0; return false; }
+  const empties = all.filter(q => q.v.dest === 'EF GRAIN' && !q.v.work && !q.v.doneAt && !q.v.loaded && !q.v.load);
+  if (!empties.length) { EF_GM.v = 0; return false; }
+  empties.sort((a, b) => Math.abs(a.pm.d - sp.d) - Math.abs(b.pm.d - sp.d));
+  const nx = empties[0], rem = sp.d - nx.pm.d;
+  if (Math.abs(rem) <= GM.cfg.tol) { EF_GM.v = 0; return false; }
+  const c = nx.c; if (!c.path.every(g => g.t === sp.t)) { EF_GM.v = 0; return false; }
+  const ext = k => { let lo = Infinity, hi = -Infinity; for (const g of k.path) if (g.t === sp.t) { lo = Math.min(lo, g.d0, g.d1); hi = Math.max(hi, g.d0, g.d1); } return hi < lo ? null : [lo, hi]; };
+  const [lo, hi] = ext(c), up = rem > 0, chain = [c]; let edge = up ? hi : lo, room;
+  const others = S.cuts.filter(o => o !== c && ext(o)).sort((a, b) => up ? ext(a)[0] - ext(b)[0] : ext(b)[1] - ext(a)[1]); // the puller shoves whatever stands ahead of the car (a loaded car, another cut), as at Prairie
+  for (const o of others) { const e = ext(o); if (up ? e[0] < edge - 0.5 : e[1] > edge + 0.5) continue; if (!o.path.every(g => g.t === sp.t) || o.veh.some(isLoco) || (up ? e[0] - edge : edge - e[1]) > Math.abs(rem) + 2) break; chain.push(o); edge = up ? e[1] : e[0]; }
+  room = up ? T[sp.t].len - 1 - edge : edge - 1;
+  const allow = Math.min(Math.abs(rem), room); if (!(allow > 0.01)) { EF_GM.v = 0; return false; }
+  const m = GM.kin(EF_GM, allow, dt); if (!(m > 0)) return false;
+  for (const k of chain.slice().reverse()) { const head = k.path[k.path.length - 1]; moveCut(k, ((head.dir > 0) === up ? 1 : -1) * m); } return true; }
+const efGrainReady = (v, pm, sp) => v.dest !== 'EF GRAIN' || !SH.grainMover || Math.abs(pm.d - sp.d) <= SH.grainMover.cfg.tol + 0.01;
 function advance(dt,operationalTime=true) { // game time passes in Effingham: car hire, work at the spots, demurrage
   if (dt <= 0) return; if(operationalTime)efAdvanceInterlock(dt);const t0 = E.time; E.time += dt; S.clockT = E.time; /* Nov 16: last time this town was run (catch-up) */ try { SH.shop && SH.shop.tick('effingham'); } catch (e) { } let hire = 0;
+  try { efGrainMove(dt); } catch (e) { } // mw59ef202
   for (const q of standingCars()) { const v = q.v; if (!isLoco(v) && v.type !== 'caboose' && roadOf(v) !== 'NII') { const hr = SH.hireRate(v, winterNow()); hire += hr; IND(DEST[v.dest] ? v.dest : v.from || 'PC', 'cost', hr * dt / 3600); }
     if (q.live || !DEST[v.dest]) continue; const sp = carAtSpot(v, q.pm); if (!sp) continue; if (MILLER(v.dest) && weekend(E.time) && !v.work) continue; // Miller: no switching fee or unloading Sat/Sun
     if (workBusyOf(v.dest, sp.t) >= workCapOf(v.dest, sp.t)) continue;
+    if (!efGrainReady(v, q.pm, sp)) continue; // mw59ef202: Illini Grain loads only under the spout
     startWorkN(v, sp); }
   releaseDue();
   try { SH.maint && SH.maint.tick('effingham'); } catch (e) { } // mw59ef173: bad orders, repairs, inspections

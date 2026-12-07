@@ -175,7 +175,7 @@ const NW_ROUTE_ODDS = 0.20;                        // outbound car reassigned to
 const INBOUND_ODDS = { HOUSE: 0.21, COAL: 0.32, OIL: 0.10 }; // Nov 1: ~1.5 / 2.2 / 0.7 cars a 7-day week // chance per customer per day of an interchange car
 const NW_SHARE = 0.35;                             // share of inbound cars that the N&W sets on the N&W Interchange (rest come down from IC at Mattoon)
 const WORK_H = { 'NG HOUSE': [2, 3], 'NG COAL': [3, 4], 'NG OIL': [2, 3] }; // Nov 4 (flow fix): hours at the spot, Mattoon-style (house track as Mattoon's; Miller like IFS)
-const workH = v => { const [a, b] = WORK_H[v.dest] || [2, 3]; return a + (b - a) * seeded((+v.num || 7) * 131 + Math.round(E.time))(); };
+const workH = v => { const range = WORK_H[v.dest] || [2, 3], r = seeded((+v.num || 7) * 131 + Math.round(E.time)); if (SH.jobHours) return SH.jobHours({ dest: v.dest, range: range, rand: r, car: v }).hours; return range[0] + (range[1] - range[0]) * r(); }; // mw59ef201: hours come from NII_SHARED.WORK_HOURS
 const monAM = t => { let d = Math.floor(t / 86400); while (d % 7 >= 5) d++; return Math.max(t, d * 86400 + 8 * 3600); }; // Miller works Mon-Fri: work that lands on a weekend finishes Monday 8 AM
 const FTS = 5280 / 3600, K = 0.6, HK = 0.9;        // mph -> ft/s; screen squash of depth; height scale
 // ================================================================= TRACK (feet; x along the main north->south, y depth: - farm side, + town side)
@@ -425,7 +425,7 @@ function workPrep(v, now) { // mw59ef158: remember the target or starting load s
 }
 function carAtSpot(v, pm) { // mw59ef158: anywhere on the customer's own spot track counts as spotted
   if (!v || !pm || !v.dest) return null;
-  return SPOTS.find(sp => sp.t === pm.t && sp.dest === v.dest) || null;
+  return SPOTS.find(sp => sp.t === pm.t && sp.dest === v.dest && (!SH.onSpotAt || SH.onSpotAt(sp, pm.d, SPOT_LEN))) || null; // mw59ef201: the car must stand on the spot
 }
 function standingCars() { const out = []; for (const c of S.cuts) { const live = c.veh.some(isLoco); for (const q of vehPos(c)) out.push({ ...q, c, live }); } return out; }
 function IND(dest, f, amt) { try { NII.ind(NII.indKey(dest), f, amt == null ? 1 : amt); } catch (e) { } } // Industries page counters (Nov 1)
