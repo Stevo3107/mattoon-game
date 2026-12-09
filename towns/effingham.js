@@ -4490,7 +4490,7 @@ function draw0() { if (!resize()) { if (g.reset) g.reset(); else { g.setTransfor
   items.push({ y: 0.5, f: drawNWTrain });
   items.sort((a, b) => a.y - b.y).forEach(o => o.f()); drawEFIndustryCarLoads(); drawEFIndustryRoofs(); if (globalThis.EF_TOWN) EF_TOWN.canopy();
   try { kickDrawN(g); } catch (e) { } // mw59ef163: kick previews + rolling labels
-  if (S.tags) TAGS_DRAWN = SH.drawTags(g, HIT.cars.filter(h => !isLoco(h.q.v)).map(h => ({ id: h.q.v.id, x0: h.x0, x1: h.x1, y0: h.y0, depth: -h.y1, t: carTag(h.q.v), bo: SH.maint ? SH.maint.tagNote(h.q.v) : '' })), W, H); else TAGS_DRAWN = []; // Nov 4: Mattoon's tags, one painter (shared.js)
+  if (S.tags) TAGS_DRAWN = SH.drawTags(g, HIT.cars.filter(h => !isLoco(h.q.v)).map(h => ({ id: h.q.v.id, x0: h.x0, x1: h.x1, y0: h.y0, depth: -h.y1, t: carTag(h.q.v), bo: SH.maint ? SH.maint.tagNote(h.q.v) : '' })), W, H); else { TAGS_DRAWN = []; try { SH.maint.drawBadFlags(g, HIT.cars.filter(h => !isLoco(h.q.v)).map(h => ({ id: h.q.v.id, v: h.q.v, x0: h.x0, x1: h.x1, y0: h.y0 })), W); } catch (e) { } } // Nov 4: Mattoon's tags, one painter (shared.js); mw59ef203: bad orders show with Tags off
   if (TAP_FLASH) { const a = 1 - (performance.now() - TAP_FLASH.t) / 350; if (a <= 0) TAP_FLASH = null; else { g.globalAlpha = a; g.beginPath(); g.arc(TAP_FLASH.x, TAP_FLASH.y, 16 + (1 - a) * 10, 0, 7); g.lineWidth = 3; g.strokeStyle = TAP_FLASH.bad ? '#c8281e' : '#ffd23f'; g.stroke(); g.globalAlpha = 1; } }
   // labels
   g.font = '700 12px Arial'; g.fillStyle = '#222'; g.textAlign = 'left'; g.fillText('◀ N to Neoga', Math.max(6, sx(XN) + 6), sy(0) + 26); g.textAlign = 'right'; g.fillText('End of track ▶', Math.min(W - 6, sx(XS) - 6), sy(0) + 26);
