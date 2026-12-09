@@ -233,7 +233,7 @@ window.NII_SHARED = (() => {
       const w = Math.min(TAG_W, Math.max(0, carW - 8)), sc = strip ? 1 : Math.max(w / TAG_W, scMin);
       const TAG_H = strip ? TAG_STRIP_H : (two ? TAG_H2 : TAG_H1) * sc;
       const prefY = h.y0 - (strip ? 3 : 6 * sc) - TAG_H;
-      rows.push({ id: h.id, bo: h.bo || '', t, sty, mid, cx: mid, carW, strip, two, TAG_H, w, sc, prefY, st, fs: TAG_FS * sc, fs2: TAG_FS2 * sc });
+      rows.push({ id: h.id, bo: h.bo != null ? h.bo : mtNoteById(h.id), t, sty, mid, cx: mid, carW, strip, two, TAG_H, w, sc, prefY, st, fs: TAG_FS * sc, fs2: TAG_FS2 * sc });
       seen[h.id] = 1;
     }
     for (const id of Object.keys(TAG_STATE)) if (!seen[id]) delete TAG_STATE[id];
@@ -333,9 +333,9 @@ window.NII_SHARED = (() => {
   // overrides each town's own WORK_H through jobHours (those stay as the fallback). Tune the numbers here. Prairie / Illini Grain keep the
   // elevator delay below. EF PROPANE / EF GLASS are the old values, listed so the whole picture is in one place.
   const WORK_HOURS = {
-    GRAIN: [1, 1.5], 'EF GRAIN': [1.5, 2],
-    'IFS DOCK': [4, 6], 'IFS NH3': [4, 6], 'IFS UAN': [3, 4], CIC: [3, 4], HOUSE: [3, 4],
-    'NG HOUSE': [3, 4], 'NG COAL': [3, 4], 'NG OIL': [3, 4],
+    GRAIN: [0.33, 0.5], 'EF GRAIN': [0.33, 0.5], // mw59ef203: 20-30 game minutes per car at both elevators
+    'IFS DOCK': [4, 6], 'IFS NH3': [8, 16], 'IFS UAN': [8, 16], CIC: [3, 4], HOUSE: [3, 4], // mw59ef203: IFS tank tracks 8-16 h
+    'NG HOUSE': [3, 4], 'NG COAL': [3, 4], 'NG OIL': [8, 12], // mw59ef203: Neoga oil tanks 8-12 h
     'EF HOUSE': [3, 4], 'EF BURGESS': [4, 6], 'EF SCRAP': [4, 6], 'EF PROPANE': [24, 48], 'EF GLASS': [3, 5]
   };
   // mw59ef201: a car is only worked while it stands on the spot (centre inside the spot window), except at the elevators, which have car
@@ -2126,6 +2126,11 @@ window.NII_SHARED = (() => {
   // Units on the API: speeds in mph, distances in feet, weights in tons. Nothing here touches the game state (no side effects) except kick.emit().
   const KICK = {
     GOOD_MPH: 4,             // the speed a good kick couples at (planner default)
+    AUTO_MAX_MPH: 7,         // mw59ef203: empty-track Auto kicks never release faster than this (standing-car kicks use the solver below)
+    AUTO_COUPLE_MPH: 4,        // Dec 8: Auto kick aims to couple at this speed
+    AUTO_COUPLE_MIN_MPH: 3.5,  // Dec 8: a small undershoot (3.5-4.0) is fine
+    AUTO_COUPLE_MARGIN_MPH: 0.03, // Dec 8: the running sim can couple a hair harder than the preview: solve for 3.97 so the real coupling stays <= 4.0
+    AUTO_SOLVE_MAX_MPH: 12,    // Dec 8: sane upper limit on the solved release speed (= MPH_MAX, the planner's top kick speed)
     COUPLE_AIM_MPH: 3,       // mw165: auto speed aims to couple at about this (ok-class, 2–4 mph)
     COUPLE_MIN_MPH: 2,       // mw165: auto speed that reaches standing cars should couple at least this hard
     SHOVE_MPH: 4,            // mw165: yard speed while the crew shoves a no-kick cut
@@ -2297,6 +2302,17 @@ window.NII_SHARED = (() => {
     }
     return { stopAt: st.pos, t: (o.maxSteps || 4800) * dt, couple: chain[0] || null, lastCouple: chain[chain.length - 1] || null, chain, hit: null, foul: null, steps: o.maxSteps || 4800, runthrough: rt, vAfter: st.v, timeout: true };
   }
+  // kickSolveCouple(cut, prof, target, mMax, dt) — PURE. The release speed (mph) whose predicted coupling, by predict() (the sim's own rollStep physics:
+  // distance to the standing cars, grade, cut weight, rolling resistance), is `target` mph and never above it. Returns null when even mMax can't make it
+  // couple at all (the caller shoves). The hardest coupling in the chain is used, so no coupling in a chain of standing cuts goes over the target.
+  function kickSolveCouple(cut, prof, target, mMax, dt) {
+    const at = (m) => { const p = predict(Object.assign({}, cut, { v: m, pos: 0 }), prof, { dt }); const ch = p.chain || []; return ch.length ? Math.max.apply(null, ch.map(q => +q.mph || 0)) : null; };
+    let lo = 0, hi = mMax, cHi = at(mMax);
+    if (cHi == null || cHi < target) return { mph: cHi == null ? null : mMax, couple: cHi, reach: cHi != null };
+    for (let i = 0; i < 22; i++) { const mid = (lo + hi) / 2, c = at(mid); if (c != null && c >= target) hi = mid; else lo = mid; } // lo: never couples at target; hi: couples at >= target
+    const c = at(hi); if (c == null || c > target + 1e-6) return { mph: null, couple: c, reach: c != null }; // a jump straight past the target (shouldn't happen): caller decides
+    return { mph: hi, couple: c, reach: true };
+  }
   // distance a cut rolls from mph on level, open track (planner hints)
   function rollDistance(mph, tons, cars) { return predict({ v: mph, pos: 0, tons, cars: cars || 1 }, {}).stopAt; }
   // emit(detail): window CustomEvent 'nii-kick', detail { type: 'stop'|'couple'|'foul'|'runthrough', cars: [ids], track, mph, rough, cls, town, ... }
@@ -2393,19 +2409,51 @@ window.NII_SHARED = (() => {
     const label = id => ((KC.LABELS[ad.town] || {})[id]) || (ad.trackTitle && ad.trackTitle(id)) || id, nm = id => ad.carName(id);
     const targets = () => { const t = (KC.TARGETS[ad.town] || []).filter(n => ad.hasTrack(n)); for (const n of (KC.NO_KICK[ad.town] || [])) if (ad.hasTrack(n) && t.indexOf(n) < 0) t.push(n); for (const n of ((KC.MAINS || {})[ad.town] || [])) if (ad.hasTrack(n) && t.indexOf(n) < 0) t.push(n); return t; }; // mw165: customer tracks appear as shove destinations; Cassie 190: mains too
     const MOVE_NAMES = { kick: 'Kick', couple: 'Couple', spot: 'Spot' }; // Cassie 190: Plan Moves
-    const SPOT_NAMES = { clear: 'just clear of the switch', mid: 'middle of the open room', far: 'far end (short of cars or the end)' };
+    const KHINT = { kick: 'Kick: pick a speed (or Auto); the crew lets the cars roll on their own.', couple: 'Couple: the crew shoves the cut onto the cars already standing on that track, including cars you set out earlier, and couples to them.', spot: 'Spot: the crew shoves the cut straight to its red mark (or the place you pick) and stops there. No kicking, no coupling.' };
+    const SPOT_NAMES = { mark: 'on its red mark', clear: 'just clear of the switch', mid: 'middle of the open room', far: 'far end (short of cars or the end)' };
     const spotName = sp => SPOT_NAMES[sp] || (isFinite(+sp) && sp !== '' && sp != null ? `${+sp} ft in` : SPOT_NAMES.clear);
     const kickWhy = n => { const t = trackKickInfo(n, ad.town); if (t.ok) return ''; const m = /:\s*(.*?)(?:\.\s|\.$|$)/.exec(t.reason || ''); return (m ? m[1] : t.reason || 'no kicking').replace(/^it's\s+/i, ''); };
-    let KPREV = [], KMSG = '';
-    function fee(key, note) { const f = KC.FEES[key]; if (!f) return ''; ad.penalty(f[0], f[1], note); return ` -$${f[0]} -${f[1]} rep`; }
+    let KPREV = [], KMSG = '', KNOTE = '', DROPPING = false, KLAST = { move: 'kick', spot: 'mark' };
+    function fee(key, note) { const f = KC.FEES[key]; if (!f || tapSafe()) return ''; // mw59ef203: no fees in tap mode or a Plan Moves run
+      ad.penalty(f[0], f[1], note); return ` -$${f[0]} -${f[1]} rep`; }
     function sfx(n) { try { ad.sfx(n); } catch (e) { } }
+    // mw59ef203 (Stephen, Dec 7): Plan Moves and tap moves never cost money or rep and never bend a car. Manual (drive-mode) kicks keep their fees.
+    function tapSafe() { try { return ad.mode() === 'tap' || !!(kp() && kp().run); } catch (e) { return false; } }
+    // mw59ef203: the red marks on a track, from the town's own spot data (Mattoon SPOTS / FH; Neoga and Effingham SPOTS). Centres nearest the entry first.
+    function hostG() { try { return typeof window === 'undefined' ? null : ({ mattoon: window.__game, neoga: window.__neoga, effingham: window.__effingham })[ad.town] || null; } catch (e) { return null; } }
+    function marksFor(dest, en) {
+      const G = hostG(); if (!G || !dest || SPOT_ANY_TRACK[dest]) return [];
+      let ds = [];
+      try {
+        if (ad.town === 'mattoon') {
+          const sp = G.SPOTS && G.SPOTS[dest];
+          if (sp && sp.s === en.s && sp.spots && sp.spots.length) ds = sp.spots.slice();
+          else if (dest === 'HOUSE' && G.FH && G.FH.s === en.s && G.FH.d0 != null && G.FH.d1 != null) ds = [(G.FH.d0 + G.FH.d1) / 2];
+        } else if (Array.isArray(G.SPOTS)) ds = G.SPOTS.filter(sp => sp && sp.dest === dest && sp.t === en.s && sp.d != null && sp.workActive !== false).map(sp => sp.d);
+      } catch (e) { ds = []; }
+      return ds.sort((a, b) => (a - en.d) * en.dir - (b - en.d) * en.dir);
+    }
+    // where the leading end of the cut must stop (ft beyond the track's entry) so its first car with a mark sits centred on that mark. null = no mark applies (grain tracks have none: they stay loose).
+    function markAim(route, block, inF) {
+      const en = route && route.entry; if (!en || en.d == null || !en.dir) return null;
+      const order = inF ? block.slice() : block.slice().reverse(), lens = order.map(id => { try { return +ad.len([id]) || 50; } catch (e) { return 50; } }), cnt = {};
+      for (const id of order) { const d = (ad.car(id) || {}).dest; if (d) cnt[d] = (cnt[d] || 0) + 1; }
+      let off = 0;
+      for (let i = 0; i < order.length; i++) {
+        const dest = (ad.car(order[i]) || {}).dest, mid = off + lens[i] / 2; off += lens[i];
+        const ms = marksFor(dest, en); if (!ms.length) continue;
+        const m = ms[Math.min(cnt[dest], ms.length) - 1];
+        return { x: (m - en.d) * en.dir + mid, dest, mark: m, id: order[i] };
+      }
+      return null;
+    }
     function event(type, ids, track, mph, cls, extra) { // window 'nii-kick' + fees + toast (same words in every town)
-      const x = extra || {}, m = Math.round((+mph || 0) * 100) / 100, rough = cls !== 'ok', who = ids.length === 1 ? nm(ids[0]) : `${ids.length} kicked cars`; let f = '';
+      const x = extra || {}, m = Math.round((+mph || 0) * 100) / 100, safe = tapSafe(), rough = cls !== 'ok' && !safe, who = ids.length === 1 ? nm(ids[0]) : `${ids.length} kicked cars`; let f = '';
       if (type === 'couple') { f = rough ? fee(cls, `Kicked cut hit at ${m.toFixed(1)} mph`) : ''; ad.toast(rough ? `${who} coupled ${cls === 'damage' ? 'too hard' : 'hard'} at ${m.toFixed(1)} mph${f}.` : `${who} coupled at ${m.toFixed(1)} mph.`, rough ? 'bad' : 'good'); sfx(cls === 'damage' ? 'crash' : 'clank'); }
       else if (type === 'runthrough') { f = fee(x.derail ? 'derail' : 'runthrough', `Kicked cut ran through switch ${x.tag || ''}${x.derail ? ' and derailed' : ''}`); ad.toast(x.derail ? `${who} ran through switch ${x.tag} lined against it and derailed${f}.` : `${who} ran through switch ${x.tag} lined against it: points forced${f}.`, 'bad'); sfx('crash'); }
       else if (type === 'foul') { if (x.sideswipe) { f = fee(cls === 'damage' ? 'foul' : 'hard', `Kicked cut sideswiped cars at switch ${x.tag || ''}`); ad.toast(`${who} sideswiped cars fouling switch ${x.tag} at ${m.toFixed(1)} mph${f}.`, 'bad'); sfx('crash'); } else ad.toast(`${who} stopped fouling ${x.tag ? 'switch ' + x.tag : 'the next track (short of the clearance point)'}. Shove it clear.`, 'bad'); }
       else if (type === 'stop') { if (x.bumper && rough) { f = fee(cls, `Kicked cut hit the bumper at ${m.toFixed(1)} mph`); ad.toast(`${who} hit the bumper at ${m.toFixed(1)} mph${f}.`, 'bad'); sfx('crash'); } else if (!x.quiet) ad.toast(`${who} stopped on ${label(track)}.`); }
-      const d = emitKick(Object.assign({ type, cars: ids.slice(), track, mph: m, rough: type === 'runthrough' || (type === 'foul' && !!x.sideswipe) || rough, cls, town: ad.town }, x));
+      const d = emitKick(Object.assign({ type, safe, cars: ids.slice(), track, mph: m, rough: type === 'runthrough' || (type === 'foul' && !!x.sideswipe) || rough, cls, town: ad.town }, x));
       ad.save(); return d;
     }
     // a rolling cut has come to rest: fouling a switch, or short of its track's clearance point, is a foul; otherwise a plain stop. ends: [{pt,...}] both ends of the cut as points
@@ -2416,6 +2464,7 @@ window.NII_SHARED = (() => {
     }
     // pulling the pin on the move: '' when allowed, else the reason. cut: car objects; leads: the cut runs ahead of the engine; lead: its leading point; under: track keys it stands on
     function pinReason(cutIds, mph, leads, lead, selfC, under) {
+      if (DROPPING) return ''; // mw59ef203: cutting a shoved cut off the engine is not a kick: no kick rules (customer track, loaded flat or hazmat) apply
       const cars = cutIds.map(ad.car), ck = canKick(cars); if (!ck.ok) return ck.reason;
       const tr = new Set(under || []);
       if (leads && lead) { const prof = ad.profile(lead, 3000, selfC), p = predict({ v: mph, pos: 0, tons: ad.tons(cutIds), cars, len: ad.len(cutIds) }, prof); for (const g of prof.segs) if (g.at <= p.stopAt) tr.add(g.s); }
@@ -2461,9 +2510,10 @@ window.NII_SHARED = (() => {
           // Cassie 190 (Plan Moves): k.move 'couple' must reach standing cars; 'spot' stops the cut at k.spot ('clear' | 'mid' | 'far' | ft in) and never couples
           if (k.move === 'couple' && !coupleTo) { out.reason = `No cars stand on ${label(k.track)} to couple to. Pick Spot to leave the cut there.`; return; }
           if (k.move === 'spot') {
-            const gap = KC.SPOT_GAP_FT || 5, minD = route.t + clrS + L + 2, maxD = Math.min(far, coupleTo ? coupleTo.at - gap : far), sp = k.spot == null || k.spot === '' ? 'clear' : k.spot;
+            const sp = k.spot == null || k.spot === '' ? 'mark' : k.spot, gap = KC.SPOT_GAP_FT || 5, minD = route.t + clrS + L + 2, maxD = Math.min(sp === 'mark' && endA ? endA.at - 3 : far, coupleTo ? coupleTo.at - gap : Infinity); // mw59ef203: a red mark may sit right at the end of a short spur
             if (maxD < minD) { out.reason = `No room to spot ${Math.round(L)} ft clear of the switch on ${label(k.track)}${coupleTo ? ' short of the standing cars. Pick Couple.' : '.'}`; return; }
-            let want = sp === 'far' ? maxD : sp === 'mid' ? (minD + maxD) / 2 : sp === 'clear' ? minD + (FOL.ft || 0) : route.t + (+sp || 0);
+            let mk = null; if (sp === 'mark') { mk = markAim(route, block, inF); if (!mk && !block.every(id => SPOT_ANY_TRACK[(ad.car(id) || {}).dest])) out.warn.push(`No red mark for ${block.length === 1 ? 'this car' : 'these cars'} on ${label(k.track)}: it spots just clear of the switch instead.`); } out.mark = mk;
+            let want = sp === 'mark' ? (mk ? route.t + mk.x : minD + (FOL.ft || 0)) : sp === 'far' ? maxD : sp === 'mid' ? (minD + maxD) / 2 : sp === 'clear' ? minD + (FOL.ft || 0) : route.t + (+sp || 0);
             if (want < minD) { out.warn.push(`${spotName(sp)} would leave the cut fouling the switch: it stops ${Math.round(minD - route.t)} ft in instead.`); want = minD; }
             if (want > maxD) { out.warn.push(coupleTo ? `${spotName(sp)} is past the standing cars: it stops ${gap} ft short of them instead (Spot never couples).` : `${spotName(sp)} is past the end of ${label(k.track)}: it stops at the far end instead.`); want = maxD; }
             dest = want; out.spotFt = Math.round(dest - route.t); out.move = 'spot';
@@ -2471,7 +2521,7 @@ window.NII_SHARED = (() => {
           const stop = ad.fwd(l0, dest), loc = ad.locate(stop), rearEnd = ad.rearOf(stop, L), rloc = ad.locate(rearEnd);
           const who = coupleTo ? (coupleTo.virtual ? 'the cut already heading there' : nm(coupleTo.id)) : null;
           const whyTxt = /^No kicking /i.test(why) ? why.replace(/^No kicking /i, 'Can\'t kick ') : why.replace(/^No kicking:?\s*/i, 'Can\'t kick: ');
-          const spotTxt = k.move === 'spot' ? `Shove & spot on ${label(k.track)}: stops about ${out.spotFt} ft in${coupleTo ? `, about ${Math.round(coupleTo.at - dest)} ft short of ${who}` : ''}.` : '';
+          const spotTxt = k.move === 'spot' ? `Shove & spot on ${label(k.track)}: ${out.mark ? 'centres on its red mark (' + out.mark.dest + ')' : 'stops'} about ${out.spotFt} ft in${coupleTo ? `, about ${Math.round(coupleTo.at - dest)} ft short of ${who}` : ''}.` : '';
           const text = k.move === 'spot' ? spotTxt + (k.why ? '' : ` ${whyTxt}`) : who ? `Shove & couple to ${who} on ${label(k.track)}. ${whyTxt}` : `Shove & spot on ${label(k.track)}. ${whyTxt}`;
           out.preview = { stopAt: Math.round(dest), seg: loc.name, s: loc.s, d: loc.d, rear: { s: rloc.s, d: rloc.d }, stopPt: stop, rearPt: rearEnd, text, cls: 'ok', couple: !!coupleTo && k.move !== 'spot', shove: true, tons, len: L, rollFt: Math.round(dest), onto: k.move === 'spot' ? null : (coupleTo && coupleTo.id) };
           if (back) out.warn.push(`The crew backs up about ${back} ft first.`);
@@ -2519,6 +2569,7 @@ window.NII_SHARED = (() => {
         const endA = (prof.ahead || []).find(o => o.kind === 'bumper' || o.kind === 'end');
         out.hasCars = carsAhead.length > 0; out.farFt = endA ? endA.at - (KC.EMPTY_STOP_SHORT_FT || 20) : Math.round(p.stopAt);
         out.aimMph = last ? last.mph : null; out.aimCls = last ? last.cls : (h ? h.cls : 'ok');
+        out.hitMph = h ? h.mph : null; // Dec 8: bumper / end impact speed, for the empty-track solver
         out.good = seg === k.track && (!!cp || inClear) && !(h && h.kind !== 'end') && !(p.runthrough || []).length && (!last || last.mph <= KC.GOOD_MPH + 1e-9);
         if (out.roomNote) text += out.roomNote;
         out.preview = { stopAt: Math.round(p.stopAt), seg, s: loc.s, d: loc.d, rear: { s: rloc.s, d: rloc.d }, stopPt: stop, rearPt: rearEnd, text, cls: last ? last.cls : (h ? h.cls : 'ok'), couple: !!cp, tons, len: L, rollFt: Math.round(p.stopAt), onto: last && (last.id || (last.ob && last.ob.id)), hitBumper: !!(h && h.kind === 'bumper'), chain: ch };
@@ -2540,7 +2591,7 @@ window.NII_SHARED = (() => {
       return out;
     }
     function planOpen(msg) {
-      KMSG = msg || ''; const c = ad.engine(), P = kp(); previewAll();
+      KMSG = msg || ''; const note = KNOTE; KNOTE = ''; const c = ad.engine(), P = kp(); previewAll();
       const destOf = id => { try { return destLabel(ad.car(id)) || ''; } catch (e) { return ''; } };
       const carTxt = id => { const d = destOf(id); return d ? `${nm(id)}, to ${d}` : nm(id); };
       const ck = (i, r) => r.ok ? `<div class="kprev" style="font-size:12px;color:#1c5a2f">Preview: ${esc(r.preview.text)}</div>${r.warn.map(w => `<div style="font-size:12px;color:#a35c00">${esc(w)}</div>`).join('')}` : `<div style="font-size:12px;color:#b3261e"><b>Blocked:</b> ${esc(r.reason)}</div>`;
@@ -2552,14 +2603,15 @@ window.NII_SHARED = (() => {
       let est = ''; try { const CR = typeof window !== 'undefined' && window.NII_CREWS; if (CR && CR.planMovesMinutes && P.kicks.length) { const m = CR.planMovesMinutes(P.kicks); est = `<p class="kest" style="font-size:12px;color:#444">Crew time about ${Math.round(m.total)} min (kicks ${Math.round(m.kick)}, couples ${Math.round(m.couple)}, spots ${Math.round(m.spot)}).</p>`; } } catch (e) { }
       ad.showModal(`<h2>Plan Moves</h2><p class="kintro kintro-long" style="font-size:13px">Pick a move for each cut. <b>Kick</b>: the crew pulls the pin at the kick speed ${KC.RELEASE_FT} ft before the switch and lets the cars roll. <b>Couple</b>: the crew shoves the cut onto the cars standing on the track and couples. <b>Spot</b>: the crew shoves the cut to the place you pick on the track and stops there without coupling. They line the switches. Moves run in this order. Kick rules: no loaded flats or gondolas, no loaded hazmat tank cars (empties are fine), no kicking onto customer tracks.</p><p class="kintro kintro-short">Kick lets the cars roll; Couple shoves onto standing cars; Spot shoves to a place and stops. No kicking loaded flats, gondolas, loaded hazmat, or onto customer tracks.</p>${run}
         <ol class="klist">${rows || '<li style="list-style:none;color:#666">No moves planned yet.</li>'}</ol>${est}
+        ${note ? `<p class="knote" style="color:#1c5a2f;font-size:13px">${esc(note)}</p>` : ''}
         ${KMSG ? `<p class="kmsg" style="color:#b3261e;font-size:13px"><b>${esc(KMSG)}</b></p>` : ''}
         ${c ? `<div class="kadd"><b>Add:</b>
           <select id="kCut" aria-label="Cars to kick">${opts.map(o => `<option value="${o.key}">${o.ids.length} car${o.ids.length === 1 ? '' : 's'} at the ${o.end}: ${o.ids.map(id => esc(carTxt(id))).join('; ')}</option>`).join('') || '<option value="">No cars left to kick</option>'}</select>
-          <select id="kMove" aria-label="Move"><option value="kick" selected>Kick</option><option value="couple">Couple</option><option value="spot">Spot</option></select>
-          <select id="kTrk" aria-label="Track">${[...new Map(targets().map(n => [label(n), n])).values()].map(n => { const w = kickWhy(n); return `<option value="${n}"${w ? ` title="${esc('No kicking: ' + w)}"` : ''}>${esc(label(n))}${w ? esc(` (couple/spot only: ${w})`) : ''}</option>`; }).join('')}</select>
-          <select id="kMph" aria-label="Kick speed (kick only)"><option value="auto" selected>Auto speed</option>${mphs.map(m => `<option value="${m}">${m.toFixed(1)} mph</option>`).join('')}</select>
-          <select id="kSpot" aria-label="Where to stop (spot only)">${['clear', 'mid', 'far'].map(v => `<option value="${v}">Spot: ${esc(SPOT_NAMES[v])}</option>`).join('')}${[100, 200, 300, 500, 800].map(f => `<option value="${f}">Spot: ${f} ft in</option>`).join('')}</select>
-          <button data-kk="add">Add move</button></div><p class="khint" style="font-size:12px;color:#666">Speed is for Kick; the stopping place is for Spot. Couple shoves onto the cars already on the track.</p>` : '<p>Pick your engine first.</p>'}
+          <select id="kMove" aria-label="Move">${['kick', 'couple', 'spot'].map(v => `<option value="${v}"${v === KLAST.move ? ' selected' : ''}>${MOVE_NAMES[v]}</option>`).join('')}</select>
+          <select id="kTrk" aria-label="Track">${[...new Map(targets().map(n => [label(n), n])).values()].map(n => { const w = kickWhy(n); return `<option value="${n}"${w ? ` title="${esc('No kicking: ' + w)}" data-nk="1"${KLAST.move === 'kick' ? ' disabled' : ''}` : ''}>${esc(label(n))}${w ? esc(` (couple/spot only: ${w})`) : ''}</option>`; }).join('')}</select>
+          <select id="kMph" aria-label="Kick speed (kick only)" style="${KLAST.move === 'kick' ? '' : 'display:none'}"><option value="auto" selected>Auto speed</option>${mphs.map(m => `<option value="${m}">${m.toFixed(1)} mph</option>`).join('')}</select>
+          <select id="kSpot" aria-label="Where to stop (spot only)" style="${KLAST.move === 'spot' ? '' : 'display:none'}">${['mark', 'clear', 'mid', 'far'].map(v => `<option value="${v}"${v === KLAST.spot ? ' selected' : ''}>Spot: ${esc(SPOT_NAMES[v])}</option>`).join('')}${[100, 200, 300, 500, 800].map(f => `<option value="${f}"${String(f) === String(KLAST.spot) ? ' selected' : ''}>Spot: ${f} ft in</option>`).join('')}</select>
+          <button data-kk="add">Add move</button></div><p class="khint" id="kHint" style="font-size:12px;color:#666">${esc(KHINT[KLAST.move] || '')}</p>` : '<p>Pick your engine first.</p>'}
         <div class="btns"><button data-kk="run" ${P.kicks.length && !P.run ? '' : 'disabled'}>Run moves</button><button class="alt" data-kk="clear" ${P.kicks.length && !P.run ? '' : 'disabled'}>Clear</button><button class="alt" data-kk="close">Close</button></div>`);
     }
     function add(key, track, mph, move, spot) { // Cassie 190: move 'kick' (default) | 'couple' | 'spot'; spot: 'clear' | 'mid' | 'far' | ft in. -> '' or the reason it was blocked. mph 'auto': aim to couple to standing cars at ~3 mph (ok-class), or stop near the far end if the track is empty. A cut that can't be kicked (loaded flat/gon/hazmat, customer/steep track) is added as a shove.
@@ -2582,27 +2634,65 @@ window.NII_SHARED = (() => {
       const ck = canKick(o.ids.map(ad.car)), tk = trackKickInfo(track, ad.town);
       if (move === 'couple' || move === 'spot') { // Cassie 190: shoved moves, allowed on any destination including no-kick tracks and mains
         const k = { cut: o.ids.slice(), track, shove: true, move, why: move === 'couple' ? 'Shove & couple.' : 'Shove & spot.', code: move };
-        if (move === 'spot') k.spot = spot == null || spot === '' ? 'clear' : spot;
+        if (move === 'spot') k.spot = spot == null || spot === '' ? 'mark' : spot;
         const r = check(k, c, { skip, virtual }); if (!r.ok) return r.reason; P.kicks.push(k); ad.save(); return ''; }
       if (!tk.ok) return `Can't kick onto ${label(track)}: ${kickWhy(track) || tk.reason}. Pick Couple or Spot for this track.`; // Cassie 190: no-kick tracks are couple / spot only
       const mustShove = (!ck.ok && (ck.code === 'flatgon' || ck.code === 'hazmat')) || (!tk.ok && (tk.code === 'customer' || tk.code === 'grade'));
       if (mustShove) { const k = { cut: o.ids.slice(), track, shove: true, why: !ck.ok ? ck.reason : tk.reason, code: !ck.ok ? ck.code : tk.code }; const r = check(k, c, { skip, virtual }); if (!r.ok) return r.reason; P.kicks.push(k); ad.save(); return ''; }
-      if (mph === 'auto' || mph == null || mph === '') { let first = null; const rows = [];
+      if (mph === 'auto' || mph == null || mph === '') { let first = null; const rows = [], AUTO_CAP = KC.AUTO_MAX_MPH || 7;
         for (let m = KC.MPH_MIN; m <= KC.MPH_MAX + 1e-9; m += 0.5) { const r = check({ cut: o.ids.slice(), track, mph: m }, c, { skip, virtual }); if (!r.ok) { if (!first) first = r.reason; if (r.code) break; continue; } rows.push({ m, r }); }
         const hasCars = rows.some(x => x.r.hasCars);
         let pick = null;
         if (hasCars) {
-          const band = rows.filter(x => x.r.preview && x.r.preview.couple && x.r.aimCls === 'ok' && x.r.aimMph >= (KC.COUPLE_MIN_MPH || 2) - 1e-9 && x.r.aimMph <= KC.GOOD_MPH + 1e-9);
-          const pool = band.length ? band : rows.filter(x => x.r.preview && x.r.preview.couple && x.r.aimCls === 'ok');
-          if (pool.length) pick = pool.slice().sort((a, b) => Math.abs((a.r.aimMph || 0) - (KC.COUPLE_AIM_MPH || 3)) - Math.abs((b.r.aimMph || 0) - (KC.COUPLE_AIM_MPH || 3)))[0];
+          // mw59ef203: every coupling in the chain must be ok-class and no harder than GOOD_MPH, and the release is never faster than AUTO_MAX_MPH; lowest sufficient speed wins a tie
+          const calm = x => x.m <= AUTO_CAP + 1e-9 && ((x.r.preview && x.r.preview.chain) || []).every(q => (q.cls || 'ok') === 'ok' && (+q.mph || 0) <= KC.GOOD_MPH + 1e-9);
+          const band = rows.filter(x => calm(x) && x.r.preview && x.r.preview.couple && x.r.aimCls === 'ok' && x.r.aimMph >= (KC.COUPLE_MIN_MPH || 2) - 1e-9 && x.r.aimMph <= KC.GOOD_MPH + 1e-9);
+          const pool = band.length ? band : rows.filter(x => calm(x) && x.r.preview && x.r.preview.couple && x.r.aimCls === 'ok');
+          if (pool.length) pick = pool.slice().sort((a, b) => (Math.abs((a.r.aimMph || 0) - (KC.COUPLE_AIM_MPH || 3)) - Math.abs((b.r.aimMph || 0) - (KC.COUPLE_AIM_MPH || 3))) || a.m - b.m)[0];
         }
         if (!pick && !hasCars) {
-          const ok = rows.filter(x => x.r.good && !(x.r.preview && x.r.preview.hitBumper));
+          const ok = rows.filter(x => x.m <= AUTO_CAP + 1e-9 && x.r.good && !(x.r.preview && x.r.preview.hitBumper));
           if (ok.length) { const far = ok[0].r.farFt; pick = (far != null ? ok.slice().sort((a, b) => Math.abs(a.r.preview.stopAt - far) - Math.abs(b.r.preview.stopAt - far))[0] : ok[0]); }
         }
         const needF = rows.reduce((a, x) => Math.max(a, (x.r && x.r.needFt) || 0), 0); // mw186: same-destination cars still on the train must fit behind
         if (needF > 0 && !(pick && (pick.r.roomFt || 0) >= needF - 1e-6)) { const alt = kickPickForRoom(rows, needF); if (alt && (!pick || (alt.r.roomFt || 0) > (pick.r.roomFt || 0))) pick = alt; }
-        if (pick) { P.kicks.push({ cut: o.ids.slice(), track, mph: pick.m }); ad.save(); return ''; }
+        // Dec 8 (Stephen 6:47 / 6:48 AM): Auto kick SOLVER for Plan Moves / tap. Standing cars: work out the release speed with the sim's own roll physics
+        // (check() -> predict(): distance to the standing cars, grade, cut weight, rolling resistance) so the cut couples at 4.0 mph, never over.
+        // Empty track: kick as deep as it safely can (toward the far end / bumper) so there is room behind it, arriving at a bumper at no more than 4 mph.
+        // Shove only when no safe release speed up to 12 mph (the planner's top speed) gets the cut onto the track / to the cars.
+        const SV = { target: (KC.AUTO_COUPLE_MPH || 4) - (KC.AUTO_COUPLE_MARGIN_MPH || 0), max: Math.min(KC.AUTO_SOLVE_MAX_MPH || 12, KC.MPH_MAX || 12) }; let solved = null;
+        {
+          const cache = {};
+          const at = (m) => { const k = m.toFixed(4); if (!(k in cache)) { let r; try { r = check({ cut: o.ids.slice(), track, mph: m }, c, { skip, virtual }); } catch (e) { r = { ok: false }; } cache[k] = r; } return cache[k]; };
+          const chain = (r) => (r.preview && r.preview.chain) || [];
+          const cpl = (r) => { const ch = chain(r); return ch.length ? Math.max.apply(null, ch.map(q => +q.mph || 0)) : null; };
+          const bump = (r) => !!(r.preview && r.preview.hitBumper);
+          const bumpMph = (r) => bump(r) ? (+r.aimMph || 0) : 0;
+          const safe = (r) => { if (!(r && r.ok && r.preview && r.onTrack && !(r.runthrough && r.runthrough.length))) return false; if (!chain(r).every(q => (q.cls || 'ok') === 'ok')) return false; if (bump(r)) return r.hitMph != null && r.hitMph <= SV.target + 1e-9; return !!r.good; };
+          // candidate release speeds, fine grid (0.05 mph) from the top down
+          const grid = []; for (let m = SV.max; m >= KC.MPH_MIN - 1e-9; m = Math.round((m - 0.05) * 100) / 100) grid.push(m);
+          if (hasCars) {
+            let best = null; // safe, couples, hardest coupling <= 4; prefer the one closest to 4
+            for (const m of grid) { const r = at(m); if (!safe(r)) continue; const cm = cpl(r); if (cm == null || cm > SV.target + 1e-9) continue; if (!best || cm > best.c + 1e-9) best = { m, c: cm }; }
+            if (best) { // refine between the best grid speed and the next faster one (0.05 mph) by bisection, staying <= 4 mph and safe
+              let lo = best.m, hi = Math.min(SV.max, best.m + 0.05);
+              for (let i = 0; i < 7; i++) { const mid = (lo + hi) / 2, r = at(mid), cm = cpl(r); if (safe(r) && cm != null && cm <= SV.target + 1e-9) lo = mid; else hi = mid; }
+              const r = at(lo), cm = cpl(r); if (safe(r) && cm != null && cm <= SV.target + 1e-9 && cm >= best.c) best = { m: lo, c: cm };
+              solved = { m: Math.floor(best.m * 100 + 1e-6) / 100, c: best.c };
+            }
+          } else {
+            let best = null; // safe and deepest
+            for (const m of grid) { const r = at(m); if (!safe(r)) continue; const depth = +r.preview.stopAt || 0; if (!best || depth > best.depth + 0.5) best = { m, depth }; }
+            if (best) solved = { m: best.m, c: null };
+          }
+        }
+        if (solved) { P.kicks.push({ cut: o.ids.slice(), track, mph: solved.m, solved: true }); ad.save(); return ''; }
+        // Dec 8: (old Auto pick removed here; the solver above decides, otherwise the crew shoves)
+        { // mw59ef203: no gentle kick speed does it: the crew shoves it (couple to the cars, or spot it) rather than launching it
+          const ks = hasCars ? { cut: o.ids.slice(), track, shove: true, move: 'couple', why: 'Too far to kick gently.', code: 'couple' } : { cut: o.ids.slice(), track, shove: true, move: 'spot', spot: 'mark', why: 'Too far to kick gently.', code: 'spot' };
+          const rs = check(ks, c, { skip, virtual });
+          if (rs.ok) { P.kicks.push(ks); KNOTE = `No gentle kick speed (up to ${AUTO_CAP} mph) ${hasCars ? 'reaches the cars on' : 'puts the cut into'} ${label(track)}, so the crew shoves it ${hasCars ? 'and couples' : 'and spots it'} instead.`; ad.save(); return ''; }
+        }
         return first || (hasCars ? `No kick speed from ${KC.MPH_MIN} to ${KC.MPH_MAX} mph reaches the cars on ${label(track)} at about 3 mph. Pick a speed yourself, or shove it.` : `No kick speed from ${KC.MPH_MIN} to ${KC.MPH_MAX} mph gets it into ${label(track)} gently. Pick a speed yourself, or shove it.`); }
       const k = { cut: o.ids.slice(), track, mph: +mph }, r = check(k, c, { skip, virtual });
       if (!r.ok) return r.reason; P.kicks.push(k); ad.save(); return '';
@@ -2658,8 +2748,9 @@ window.NII_SHARED = (() => {
           if (R.sign > 0) { const i = ids.findIndex(id => R.keep.has(id) || ad.isLoco(id)); drop = i >= 0 ? ids.slice(0, i) : ids.filter(id => !R.keep.has(id)); }
           else { const ri = [...ids].reverse().findIndex(id => R.keep.has(id) || ad.isLoco(id)); drop = ri >= 0 ? ids.slice(ids.length - ri) : ids.filter(id => !R.keep.has(id)); }
           if (!drop.length) drop = ((P.kicks[R.i] && P.kicks[R.i].cut) || []).slice();
-          const kc = ad.pin(c, drop, R.sign, { drop: true });
+          let kc = null; DROPPING = true; try { kc = ad.pin(c, drop, R.sign, { drop: true }); } finally { DROPPING = false; }
           if (!kc) { runEnd(`Shove ${R.i + 1} stopped: couldn't cut off.`, true); return true; }
+          try { if (kc.kick) delete kc.kick; } catch (e) { } // mw59ef203: a spot / couple drop stands where it is; it is not a rolling kicked cut
           R.phase = 'shoveBack'; R.left = 40; return true;
         }
         return true;
@@ -2687,11 +2778,18 @@ window.NII_SHARED = (() => {
       for (const q of ad.rollingLabels()) { const p = ad.proj(q.pt); if (!p) continue; const t = `rolling ${q.mph.toFixed(1)} mph`;
         g.save(); g.font = '700 12px -apple-system,Segoe UI,Roboto,Arial'; g.textAlign = 'center'; const w = g.measureText(t).width + 10; g.fillStyle = 'rgba(28,43,80,.85)'; g.fillRect(p[0] - w / 2, p[1] - 44, w, 18); g.fillStyle = '#fff'; g.fillText(t, p[0], p[1] - 31); g.restore(); }
     }
+    function change(el) { // mw59ef203: pick Kick / Couple / Spot and only that action's options show
+      if (!el || el.id !== 'kMove') return; const mv = el.value; KLAST.move = mv;
+      const q = id => document.getElementById(id), show = (e, on) => { if (e) e.style.display = on ? '' : 'none'; };
+      show(q('kMph'), mv === 'kick'); show(q('kSpot'), mv === 'spot'); const hn = q('kHint'); if (hn) hn.textContent = KHINT[mv] || '';
+      const t = q('kTrk'); if (t) { for (const o of Array.from(t.options)) if (o.dataset && o.dataset.nk) o.disabled = mv === 'kick'; const so = t.options[t.selectedIndex]; if (so && so.disabled) { const f = Array.from(t.options).find(o => !o.disabled); if (f) t.value = f.value; } }
+    }
     function mount() { const act = document.getElementById('actions'); if (act && !act.querySelector('[data-kk="plan"]')) act.insertAdjacentHTML('beforeend', '<button class="act" data-kk="plan">Plan Moves</button>'); }
     function click(b) {
       const a = b.dataset.kk, P = kp(), i = +b.dataset.i;
       if (a === 'plan') planOpen();
-      else if (a === 'add') { const msg = add((document.getElementById('kCut') || {}).value, (document.getElementById('kTrk') || {}).value, (document.getElementById('kMph') || {}).value, (document.getElementById('kMove') || {}).value || 'kick', (document.getElementById('kSpot') || {}).value); planOpen(msg); }
+      else if (a === 'add') { const q = id => document.getElementById(id) || {}, mv = q('kMove').value || 'kick'; KLAST.move = mv; if (mv === 'spot') KLAST.spot = q('kSpot').value || 'mark'; // mw59ef203: only the chosen move's own setting is read (no stray kick speed or spot place leaks into the others)
+        const msg = add(q('kCut').value, q('kTrk').value, mv === 'kick' ? q('kMph').value : null, mv, mv === 'spot' ? q('kSpot').value : null); planOpen(msg); }
       else if (a === 'up' && i > 0) { [P.kicks[i - 1], P.kicks[i]] = [P.kicks[i], P.kicks[i - 1]]; ad.save(); planOpen(); }
       else if (a === 'down' && i < P.kicks.length - 1) { [P.kicks[i + 1], P.kicks[i]] = [P.kicks[i], P.kicks[i + 1]]; ad.save(); planOpen(); }
       else if (a === 'del') { P.kicks.splice(i, 1); ad.save(); planOpen(); }
@@ -2700,9 +2798,10 @@ window.NII_SHARED = (() => {
       else if (a === 'stop') { runEnd('Moves stopped.', true); ad.hideModal(); }
       else if (a === 'close') ad.hideModal();
     }
-    const ui = { ad, flowClear, town: ad.town, kp, label, targets, event, settle, pinReason, check, previewAll, cutOptions, planOpen, add, runStart, runEnd, runStep, draw, mount, click, preview: () => KPREV, fee };
+    const ui = { ad, flowClear, town: ad.town, kp, label, targets, event, settle, pinReason, check, previewAll, cutOptions, planOpen, add, runStart, runEnd, runStep, draw, mount, click, change, preview: () => KPREV, fee, tapSafe, markAim, last: KLAST };
     KICK_API.active = ui;
     if (typeof document !== 'undefined' && !KICK_API.hbBound) { KICK_API.hbBound = true; document.addEventListener('click', e => { const b = e.target.closest && e.target.closest('[data-hb]'); if (b && KICK_API.active) kickHandbrake(b.dataset.hb); }); }
+    if (typeof document !== 'undefined' && !KICK_API.cBound) { KICK_API.cBound = true; document.addEventListener('change', e => { if (KICK_API.active && KICK_API.active.change) KICK_API.active.change(e.target); }); }
     if (typeof document !== 'undefined' && !KICK_API.bound) { KICK_API.bound = true; document.addEventListener('click', e => { const b = e.target.closest && e.target.closest('[data-kk]'); if (b && KICK_API.active) KICK_API.active.click(b); }); }
     return ui;
   }
@@ -4351,7 +4450,8 @@ window.NII_SHARED = (() => {
   // where the car is found. Air-hose age follows 1975 AAR Interchange Rule 5 (see MAINT.HOSE).
   // Shared logic only. Town packs register a host (cars, clock, money) and their repair sites (track ids). Every number is in MAINT.
   const MAINT = {
-    ARRIVE_ODDS: 0.05,          // chance a foreign car comes in from the ICG (or N&W / PC) bad-ordered, at the reference condition
+    ARRIVE_SMALL_ODDS: 0.10,    // mw59ef203 (Stephen): chance, flat per car, that an arriving foreign car (ICG, N&W, PC) needs a small (light) repair
+    ARRIVE_LARGE_ODDS: 0.05,    // mw59ef203 (Stephen): chance, flat per car, that it needs a large (heavy) repair. One roll per car, once (v.mtSeen)
     SERVICE_ODDS_DAY: 0.006,    // chance per car per game day of a defect turning up in service, at the reference condition
     OUTBOUND_ODDS: 0.03,        // chance an outbound yard inspection finds a wear defect, at the reference condition
     COND_REF: 75, COND_DEFAULT: 75, COND_MIN: 20, COND_MAX: 100, COND_PER_YEAR: 1.5, COND_YEAR: 1975, // condition from age when a car has none
@@ -4408,9 +4508,9 @@ window.NII_SHARED = (() => {
       AGE_AT: ['inbound', 'outbound', 'yard', 'cots', 'idts'], // never 'road' or 'service'
       ENDS: ['A', 'B'],
       PULL_IN: 0.375,            // 3/8 inch
-      OBLITERATED_ODDS: 0.02,    // when first assigning dates to a car that has none
-      STAMP_WITHIN_YEARS: 12,    // typical stamp is this many years before the game year, not before the built year
-      STAMP_OLD_ODDS: 0.12,      // chance an existing car's hose is already over-age when we first stamp it
+      OBLITERATED_ODDS: 0.005,   // when first assigning dates to a car that has none (mw59ef203: was 0.02 per end)
+      STAMP_WITHIN_YEARS: 7,     // typical stamp is this many years before the game year, not before the built year (mw59ef203: was 12, which is past the 8-year limit)
+      STAMP_OLD_ODDS: 0.01,      // chance an existing car's hose is already over-age when we first stamp it (mw59ef203: was 0.12 per end)
       TESTS: ['cots', 'idts'],
       DEFECTS: {
         over_age: { name: 'Air hose over 8 years old', age: true },
@@ -4515,6 +4615,7 @@ window.NII_SHARED = (() => {
     return MAINT.COND_DEFAULT;
   }
   function mtWear(v) { return Math.max(MAINT.WEAR_MIN, Math.min(MAINT.WEAR_MAX, 1 + (MAINT.COND_REF - mtCond(v)) / MAINT.WEAR_SPAN)); }
+  function mtPickSize(size, rnd) { const t = {}; for (const k of Object.keys(MAINT.JOBS)) { const d = MAINT.JOBS[k]; if ((d.size || 'big') === size) t[k] = d; } return Object.keys(t).length ? mtPick(t, rnd) : null; }
   function mtPick(table, rnd) { const ks = Object.keys(table), tot = ks.reduce((a, k) => a + (table[k].weight || table[k] || 0), 0); let x = (rnd || Math.random)() * tot; for (const k of ks) { x -= (table[k].weight || table[k] || 0); if (x <= 0) return k; } return ks[ks.length - 1]; }
   function mtDef(v) { const b = v && v.badOrder; if (!b) return null; const jobs = b.engine ? MAINT.ENGINE.DEFECTS[b.code] : (MAINT.JOBS[b.code] || (b.code === 'body' ? MAINT.JOBS.body_major : null)); return jobs || (b.code === 'inspection' ? { name: 'Inspection overdue', size: 'big', where: ['shop'], siteH: MAINT.ENGINE.INSPECT_H, laborH: MAINT.ENGINE.INSPECT_H, parts: MAINT.ENGINE.INSPECT_COST } : null); }
   function mtIsBad(v) { return !!(v && v.badOrder); }
@@ -4764,6 +4865,12 @@ window.NII_SHARED = (() => {
     }
     return out;
   }
+  function mtBadMsg(v, h, who) { // mw59ef203: name the car and say what to do (Stephen: "nothing is tagged, I couldn't tell which car")
+    const cap = mtRestrictMph(v), def = mtDef(v), tr = String(mtCarTrack(h, v, '') || '');
+    return mtLabel(v) + (tr ? ' (on ' + tr + ')' : '') + ' was damaged in a hard coupling: ' + v.badOrder.name.toLowerCase() + '.' + who
+      + (cap !== Infinity && cap > 0 ? ' Your train is held to ' + cap + ' mph while it is coupled.' : '')
+      + (def && mtIsLight(def) && !v.badOrder.engine ? ' Tap it and Call the Car Knockers.' : ' Tap it to see the repair options.');
+  }
   function mtSetBad(h, v, code, src, engine, extra) {
     const def = engine ? MAINT.ENGINE.DEFECTS[code] : MAINT.JOBS[code];
     const resp = (extra && extra.resp) || (src === 'handling' ? 'handling' : (def && def.resp) || 'owner');
@@ -4778,7 +4885,7 @@ window.NII_SHARED = (() => {
       MT_TOAST_AT = Date.now();
       const via = v.via === 'NW' ? 'N&W' : v.via === 'PC' ? 'PC' : 'ICG';
       const who = resp === 'handling' ? ' Our handling: we pay, no bill to the owner.' : '';
-      h.toast(src === 'arrival' ? mtLabel(v) + ' came in from the ' + via + ' bad-ordered: ' + v.badOrder.name.toLowerCase() + '.' : src === 'handling' ? mtLabel(v) + ' was damaged in a hard coupling: ' + v.badOrder.name.toLowerCase() + '.' + who : engine ? (code === 'inspection' ? mtLabel(v) + ' is past its inspection and is bad-ordered. Take it to ' + MAINT.ENGINE.WHERE + '.' : mtLabel(v) + ' broke down: ' + v.badOrder.name.toLowerCase() + '. It can limp at ' + MAINT.BAD_ORDER_MPH + ' mph to ' + MAINT.ENGINE.WHERE + '.') : mtLabel(v) + ' bad-ordered: ' + v.badOrder.name.toLowerCase() + '.', 'bad');
+      h.toast(src === 'arrival' ? mtLabel(v) + ' came in from the ' + via + ' bad-ordered: ' + v.badOrder.name.toLowerCase() + '.' : src === 'handling' ? mtBadMsg(v, h, who) : engine ? (code === 'inspection' ? mtLabel(v) + ' is past its inspection and is bad-ordered. Take it to ' + MAINT.ENGINE.WHERE + '.' : mtLabel(v) + ' broke down: ' + v.badOrder.name.toLowerCase() + '. It can limp at ' + MAINT.BAD_ORDER_MPH + ' mph to ' + MAINT.ENGINE.WHERE + '.') : mtLabel(v) + ' bad-ordered: ' + v.badOrder.name.toLowerCase() + '.', 'bad');
     }
     return v.badOrder;
   }
@@ -4826,12 +4933,17 @@ window.NII_SHARED = (() => {
     try { leaseTick(town, opts.lease); } catch (e) { } // mw59ef193: leasing + off-line car hire (daily, idempotent)
     const st = (h.townState && h.townState()) || {}, now = mtNow(h), rnd = opts.rnd || Math.random, cars = mtCars(h);
     const firstRun = !st.mt; if (firstRun) st.mt = { t: now };
+    if (!st.mt.mig203) { // mw59ef203: clear the cars the old arrival hose check wrongly bad-ordered (never a repair in progress, a temp fix, or any other defect)
+      st.mt.mig203 = 1; let n = 0;
+      for (const v of cars) { const b = v && v.badOrder; if (b && b.src === 'arrival' && b.code === 'air_hose' && (b.reason === 'over_age' || b.reason === 'obliterated') && !v.shopHold && !v.shopJob && !b.tempFixed && !b.engine) { delete v.badOrder; delete v.hose; n++; } }
+      st.mt.mig203n = n; if (n && h.save) { try { h.save(); } catch (e) { } }
+    }
     const out = { arrivals: [], service: [], engines: [], done: [] };
     for (const v of cars) {
       if (!v) continue;
       const loco = mtLoco(h, v);
       if (loco && v.inspDue == null) { const sp = MAINT.ENGINE.FIRST_SPREAD; v.inspDue = now + MAINT.ENGINE.INSPECT_DAYS * 86400 * (sp[0] + (sp[1] - sp[0]) * rnd()); }
-      if (!v.mtSeen) { v.mtSeen = true; if (!firstRun && !loco && mtForeign(v) && !v.badOrder) { if (mtInspectHose(h, v, 'inbound', { rnd: rnd, src: 'arrival' })) out.arrivals.push(v); else if (rnd() < MAINT.ARRIVE_ODDS * mtWear(v)) { const k = mtPick(MAINT.JOBS, rnd); mtSetBad(h, v, k, 'arrival', false, { rnd: rnd }); out.arrivals.push(v); } } }
+      if (!v.mtSeen) { v.mtSeen = true; if (!firstRun && !loco && mtForeign(v) && !v.badOrder && !mtHeld(v)) { const u = rnd(), L = MAINT.ARRIVE_LARGE_ODDS, S = MAINT.ARRIVE_SMALL_ODDS, size = u < L ? 'big' : u < L + S ? 'small' : null; if (size) { const k = mtPickSize(size, rnd); if (k) { mtSetBad(h, v, k, 'arrival', false, { rnd: rnd }); out.arrivals.push(v); } } } }
       if (loco && !v.badOrder && !mtHeld(v) && v.inspDue != null && now >= v.inspDue + MAINT.ENGINE.GRACE_DAYS * 86400) { mtSetBad(h, v, 'inspection', 'service', true); out.engines.push(v); }
       if (!loco) { mtEnsureHoseDates(v, { rnd: rnd, year: mtGameYear(h), month: mtGameMonth(h) }); mtNoteYardIn(h, v, now); }
     }
@@ -5130,11 +5242,21 @@ window.NII_SHARED = (() => {
   }
   function mtDrawPill(g, cx, y, text, sc) {
     sc = sc || 1; if (!g || !text) return;
-    g.save(); g.font = '800 ' + Math.max(7, 10 * sc) + 'px -apple-system,Segoe UI,Roboto,Arial'; g.textAlign = 'center'; g.textBaseline = 'middle';
-    const w = g.measureText(text).width + 10 * sc, hh = 13 * sc;
-    g.fillStyle = text === 'BAD ORDER' || text === 'NO MOVE' ? '#b3261e' : /^(LEASED TO |FREE ROAM$|FOR LEASE$)/.test(text) ? '#0b6b73' : /MPH$/.test(text) ? '#8a5a00' : '#8a5a00'; g.strokeStyle = '#ffffff'; g.lineWidth = Math.max(1, 1.2 * sc);
+    g.save(); g.font = '800 ' + Math.max(8, 11 * sc) + 'px -apple-system,Segoe UI,Roboto,Arial'; g.textAlign = 'center'; g.textBaseline = 'middle';
+    const w = g.measureText(text).width + 12 * sc, hh = 15 * sc;
+    g.fillStyle = text === 'BAD ORDER' || text === 'NO MOVE' || /MPH$/.test(text) ? '#c0160c' : /^(LEASED TO |FREE ROAM$|FOR LEASE$)/.test(text) ? '#0b6b73' : '#8a5a00'; g.strokeStyle = '#ffffff'; g.lineWidth = Math.max(1.5, 1.8 * sc); // mw59ef203: bad orders and speed limits are red, bigger, white-edged (the old brown 5 MPH pill blended in)
     g.beginPath(); if (g.roundRect) g.roundRect(cx - w / 2, y - hh, w, hh, 3 * sc); else g.rect(cx - w / 2, y - hh, w, hh); g.fill(); g.stroke();
     g.fillStyle = '#ffffff'; g.fillText(text, cx, y - hh / 2 + 0.5); g.restore();
+  }
+  // mw59ef203: the note for a car that is bad-ordered / speed-limited / in repair (never the lease tags), and a painter for cars with Tags off
+  function mtBadNote(v) { if (!v) return ''; if (!(v.badOrder || mtJob(v) || mtImmobile(v) || (v.restrictMph != null && isFinite(v.restrictMph)))) return ''; return mtTagNote(v); }
+  function mtNoteById(id) { try { for (const k of Object.keys(MT_HOSTS)) { const v = mtFind(MT_HOSTS[k], id); if (v) return mtTagNote(v); } } catch (e) { } return ''; }
+  function mtDrawBadFlags(g, items, VW) { // items: [{ id, v?, x0, x1, y0 }] screen boxes of the cars; draws a red pill above every bad-ordered car even when the Tags button is off
+    if (!g || !items) return; g.save();
+    for (const it of items) { if (!it) continue; let v = it.v; if (!v) { for (const k of Object.keys(MT_HOSTS)) { v = mtFind(MT_HOSTS[k], it.id); if (v) break; } }
+      const note = mtBadNote(v); if (!note) continue; let x0 = it.x0, x1 = it.x1; if (x0 > x1) { const t = x0; x0 = x1; x1 = t; } if (x1 < 0 || (VW && x0 > VW)) continue;
+      mtDrawPill(g, (x0 + x1) / 2, it.y0 - 4, note, Math.max(0.9, Math.min(1.3, (x1 - x0) / 90))); }
+    g.restore();
   }
   function mtCardHtml(v, town) {
     const h = mtHost(town); if (!v) return '';
@@ -5198,8 +5320,10 @@ window.NII_SHARED = (() => {
     return null;
   }
   // Handling-line damage from a hard kick or rough coupling (impactClass 'hard' or 'damage'). Low, tunable odds.
+  function mtTapMode(town) { try { const h = mtHost(town), st = h && h.townState && h.townState(); return !!st && st.mode === 'tap'; } catch (e) { return false; } }
   function mtOnImpact(d) {
     if (!d || (d.cls !== 'hard' && d.cls !== 'damage')) return null;
+    if (d.safe || mtTapMode(d.town)) return null; // mw59ef203: tap moves and Plan Moves never damage a car
     if (d.type === 'stop' && !d.bumper && !d.rough) return null;
     const odds = d.cls === 'damage' ? MAINT.IMPACT.DAMAGE_ODDS : MAINT.IMPACT.HARD_ODDS;
     const h = mtHost(d.town), rnd = d.rnd || Math.random;
@@ -5339,7 +5463,7 @@ window.NII_SHARED = (() => {
     sites: mtSites, host: mtHost, tick: mtTick, isBad: mtIsBad, isHeld: mtHeld, job: mtJob, cond: mtCond, wear: mtWear, clearTestEngineHolds: mtClearTestEngineHolds,
     setBad: (v, code, town, src) => mtSetBad(mtHost(town), v, code, src || 'service', !!MAINT.ENGINE.DEFECTS[code] || code === 'inspection'),
     callKnockers: mtCallKnockers, repairHere: mtRepairHere, finish: (v, town) => mtFinish(mtHost(town), v),
-    capMph: mtCapMph, departBlock: mtDepartBlock, tagNote: mtTagNote, drawPill: mtDrawPill, cardHtml: mtCardHtml, act: mtAct,
+    capMph: mtCapMph, departBlock: mtDepartBlock, pickSize: mtPickSize, tagNote: mtTagNote, badNote: mtBadNote, drawBadFlags: mtDrawBadFlags, drawPill: mtDrawPill, cardHtml: mtCardHtml, act: mtAct,
     bill: mtBill, quote: mtQuote, itemize: mtItemize, netTable: mtNetTable, ledgerKey: mtKey,
     hirePaused: mtHirePaused, wePay: mtWePay, respOf: mtRespOf, isLight: mtIsLight, where: mtWhere,
     repairersOf: mtRepairersOf, whoFixes: mtWhoFixes, whoName: mtWhoName, crewFixes: mtCrewFixes,
@@ -15331,16 +15455,16 @@ let live = { slip: false, slide: false, eq: 0 };
 // saved the whole game and rebuilt the message box; now a repeat without a charge saves at most every 2 s (the 3 s autosave still runs)
 let evSaveT = -1e9;
 function event(kind, a) {
-  const s = state, m0 = s.money;
+  const s = state, m0 = s.money, free = s.mode === 'tap'; // mw59ef203: tap mode and Plan Moves never cost money or rep
   if (kind === 'couple') {
-    if (a > 6) { book('damage', 120, { note: `Hard hit at ${a.toFixed(1)} mph` }); s.rep -= 5; s.dayBad = true; toast(`Hard hit at ${a.toFixed(1)} mph! Car damaged: -$120 -5 rep. Couple under 4 mph.`, 'bad'); sfx('crash'); }
-    else if (a > 4) { book('damage', 30, { note: `Rough coupling at ${a.toFixed(1)} mph` }); s.rep -= 2; toast(`Rough coupling at ${a.toFixed(1)} mph: -$30 -2 rep. Keep it under 4 mph.`, 'bad'); sfx('clank'); }
+    if (!free && a > 6) { book('damage', 120, { note: `Hard hit at ${a.toFixed(1)} mph` }); s.rep -= 5; s.dayBad = true; toast(`Hard hit at ${a.toFixed(1)} mph! Car damaged: -$120 -5 rep. Couple under 4 mph.`, 'bad'); sfx('crash'); }
+    else if (!free && a > 4) { book('damage', 30, { note: `Rough coupling at ${a.toFixed(1)} mph` }); s.rep -= 2; toast(`Rough coupling at ${a.toFixed(1)} mph: -$30 -2 rep. Keep it under 4 mph.`, 'bad'); sfx('clank'); }
     else { toast(`Coupled (${a.toFixed(1)} mph).`, 'good'); sfx('clank'); }
   } else if (kind === 'bumper') {
-    if (a > 3) { book('damage', 50, { note: `Hit the bumper at ${a.toFixed(1)} mph` }); s.rep -= 3; s.dayBad = true; toast(`Hit the bumper at ${a.toFixed(1)} mph: -$50 -3 rep.`, 'bad'); sfx('crash'); }
+    if (!free && a > 3) { book('damage', 50, { note: `Hit the bumper at ${a.toFixed(1)} mph` }); s.rep -= 3; s.dayBad = true; toast(`Hit the bumper at ${a.toFixed(1)} mph: -$50 -3 rep.`, 'bad'); sfx('crash'); }
     else if (a > 0.3) toast('Stopped against the bumper.');
   } else if (kind === 'foul') {
-    if (a > 3) { book('damage', 80, { note: `Sideswiped a car at the switch (${a.toFixed(1)} mph)` }); s.rep -= 4; s.dayBad = true; toast(`Sideswiped a car at the switch (${a.toFixed(1)} mph): -$80 -4 rep.`, 'bad'); sfx('crash'); }
+    if (!free && a > 3) { book('damage', 80, { note: `Sideswiped a car at the switch (${a.toFixed(1)} mph)` }); s.rep -= 4; s.dayBad = true; toast(`Sideswiped a car at the switch (${a.toFixed(1)} mph): -$80 -4 rep.`, 'bad'); sfx('crash'); }
     else toast('Blocked: a car is fouling that switch.', 'bad');
   } else if (kind === 'edge') {
     if (a === 'nE' && NII.TOWNS.mattoon.south) askTravel(NII.TOWNS.mattoon.south);
@@ -15462,10 +15586,10 @@ function kickPin(c, i, opt) {
   const isL = id => TYPES[V(id).type].kind === 'loco', la = a.some(isL), lb = b.some(isL);
   if (la === lb) { toast('Pull the pin between your engine and the cars you want to kick.', 'bad'); return null; }
   const cut = la ? b : a, cars = cut.map(V), sign = Math.sign(c.v) || 1, cutLeads = (cut === a) === (sign > 0), mph = Math.abs(c.v) * MPH, under = new Set(); for (const v of cars) { under.add(v.f.s); under.add(v.r.s); }
-  const why = KU.pinReason(cut, mph, cutLeads, cutLeads ? (sign > 0 ? front(c) : rev(rear(c))) : null, c, under); if (why) { toast(why, 'bad'); return null; }
+  const why = (opt && opt.drop) ? '' : KU.pinReason(cut, mph, cutLeads, cutLeads ? (sign > 0 ? front(c) : rev(rear(c))) : null, c, under); if (why) { toast(why, 'bad'); return null; } // mw59ef203: a cut-off is not a kick
   const cid = 'c' + state.nextCid++; c.veh = a; state.cons[cid] = { id: cid, veh: b, v: c.v }; b.forEach(id => { V(id).cid = cid; });
-  const kc = la ? state.cons[cid] : c; kc.kick = { t0: state.time, mph: Math.round(mph * 100) / 100, from: SEG[V(cut[0]).f.s].name, plan: !!(opt && opt.plan), loose: true }; // loose: the pin is lifted, it won't recouple to the engine on a gentle touch
-  reindex(); sfx('pin'); toast(`Pin pulled: ${cut.length === 1 ? kCarName(cars[0]) : cut.length + ' cars'} kicked at ${mph.toFixed(1)} mph.`, 'good'); save(); return kc;
+  const kc = la ? state.cons[cid] : c; if (!(opt && opt.drop)) kc.kick = { t0: state.time, mph: Math.round(mph * 100) / 100, from: SEG[V(cut[0]).f.s].name, plan: !!(opt && opt.plan), loose: true }; // loose: the pin is lifted, it won't recouple to the engine on a gentle touch
+  reindex(); sfx('pin'); toast((opt && opt.drop) ? `Cut off ${cut.length === 1 ? kCarName(cars[0]) : cut.length + ' cars'}.` : `Pin pulled: ${cut.length === 1 ? kCarName(cars[0]) : cut.length + ' cars'} kicked at ${mph.toFixed(1)} mph.`, 'good'); save(); return kc;
 }
 function kickRel(c, o, ob, sign) { // c (moving sign) touched rolling cut o at end ob: o's speed along our motion, closing speed
   const tf = ob.veh.id === o.veh[0] && ob.w === 'f', comp = tf ? -o.v : o.v; return { comp, oSign: tf ? -1 : 1, mph: Math.max(0, Math.abs(c.v) - comp) * MPH }; }
@@ -16820,6 +16944,7 @@ function drawMap() {
       g.fillStyle = tg.color; g.strokeStyle = '#fff'; g.lineWidth = 1.5; g.beginPath(); if (g.roundRect) g.roundRect(a - tw / 2, ty, tw, 17, 4); else g.rect(a - tw / 2, ty, tw, 17); g.fill(); g.stroke();
       g.fillStyle = tg.ink; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillText(NII_SHARED.tagShow(tg.code), a, ty + 9); { const bo = NII_SHARED.maint && NII_SHARED.maint.tagNote(v); if (bo) NII_SHARED.maint.drawPill(g, a, ty - 2, bo, 1); } }
     else if (T.kind !== 'loco' && z > 0.8) text(v.num, mx, my - 13 / z, fs * 0.85, '#333', 'center', true);
+    if (!tg && NII_SHARED.maint && NII_SHARED.maint.badNote) { const bo2 = NII_SHARED.maint.badNote(v); if (bo2) { const [a2, b2] = w2s(mx, my); NII_SHARED.maint.drawPill(g, a2, b2 - Math.max(9, 10 * z) / 2 - 5, bo2, 1.15); } } // mw59ef203: bad orders show on the map even with Tags off
   }
   // couplings between consists: small gap marks
   // tap target / route marker
@@ -17846,7 +17971,7 @@ function drawScene(dt) {
   }
   while (hz < hazes.length) { g.fillStyle = hazes[hz][1]; g.fillRect(0, 0, VW, gyOf(hazes[hz][0])); hz++; }
   drawLabels(g);
-  if (!tagsOn) TAGS_DRAWN = [];
+  if (!tagsOn) { TAGS_DRAWN = []; try { NII_SHARED.maint.drawBadFlags(g, HIT.vehs.map(h => ({ id: h.v.id, v: h.v, x0: h.x0, x1: h.x1, y0: h.y0 })), VW); } catch (e) { } } // mw59ef203: bad orders show in the scene with Tags off
   let TR = {}; if (tagsOn) { try { TR = drawTags(g); } catch (e) { frameFail(e, 'tags'); g.setTransform(DPR, 0, 0, DPR, 0, 0); g.globalAlpha = 1; } }
   // Dec 2 (mw59ef154, Stephen): the yellow Waybill car label and arrow over a job car are gone. Destination tags stay. Tapping a job still selects it for the checklist; it is no longer drawn on the car.
   // freight house spot markers (only when that's where the car goes): orange pennants at the two door ends (FH.d0 / FH.d1). Decorative; spotting still uses FH. NII_SHARED.HOUSE_DOOR_FLAGS is the one switch (false = hide everywhere).
