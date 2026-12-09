@@ -2134,6 +2134,11 @@ window.NII_SHARED = (() => {
     COUPLE_AIM_MPH: 3,       // mw165: auto speed aims to couple at about this (ok-class, 2–4 mph)
     COUPLE_MIN_MPH: 2,       // mw165: auto speed that reaches standing cars should couple at least this hard
     SHOVE_MPH: 4,            // mw165: yard speed while the crew shoves a no-kick cut
+    // mw59ef205 (Stephen, Dec 9 8:15 AM): Plan Moves couple / spot shoves run up to the track speed in transit and brake back to SHOVE_MPH for the final approach.
+    TRANSIT_TRACK_MPH: { main: 25, other: 10 }, // the sim's own track speed: 25 mph on the main, 10 mph everywhere else (game.js / Neoga / Effingham SPEED)
+    TRANSIT_MAIN_RX: /^M/,   // main-track names in all three towns start with M (MM, MW, ME, MN.., MS.., MNC; Neoga M1-M6; Effingham M0-M10); no other track does
+    TRANSIT_FINAL_FT: 30,    // inside this distance the old profile is used unchanged (4 mph, then 2 mph = COUPLE_MIN_MPH)
+    TRANSIT_MARGIN_FT: 15,   // brake to SHOVE_MPH this far before the final zone, so the step into the old profile is never faster than 4 mph
     EMPTY_STOP_SHORT_FT: 20, // mw165: on an empty track, auto aims to stop this far short of the bumper/end
     HARD_MPH: 6,             // impact above this (scaled by tonnage) is 'hard'
     DAMAGE_MPH: 8.5,         // impact above this (scaled by tonnage) is 'damage'
@@ -2697,6 +2702,37 @@ window.NII_SHARED = (() => {
       const k = { cut: o.ids.slice(), track, mph: +mph }, r = check(k, c, { skip, virtual });
       if (!r.ok) return r.reason; P.kicks.push(k); ad.save(); return '';
     }
+    // mw59ef205: highest speed allowed right now on a shoved couple / spot, in ft/s.
+    //  - track speed where the leading end is (25 main / 10 other), never above a bad-order restriction on the train;
+    //  - the braking curve: braking at the Tap STOP rate (STOP_DEC) must bring it down to SHOVE_MPH (4) by TRANSIT_MARGIN_FT before the final 30 ft.
+    // Inside the final zone the caller uses the old profile, so couplings and spot stops land as before.
+    function transitCap(c, R, left) {
+      try {
+        const T = KC.TRANSIT_TRACK_MPH || { main: 25, other: 10 }, rx = KC.TRANSIT_MAIN_RX || /^M/;
+        const ids = ad.trainIds(c) || [];
+        const nm = (p) => { try { const l = p && ad.locate(p); return l ? String(l.name || '') : ''; } catch (e) { return ''; } };
+        const lead = ad.leadPt(c, ids, R.sign), tail = ad.leadPt(c, ids, -R.sign);
+        const main = rx.test(nm(lead)) && rx.test(nm(tail)); // main speed only while the whole train is on the main
+        let mph = main ? T.main : T.other;
+        try { if (NII_SHARED.maint && NII_SHARED.maint.capMph) { const bo = NII_SHARED.maint.capMph(ids.map(id => ad.car(id)).filter(Boolean), ad.town); if (bo < mph) mph = bo; } } catch (e) { }
+        const vApp = (KC.SHOVE_MPH || 4) * FT;
+        // mw205b: distance to whatever ends the shove: the planned end, or a car / bumper ahead if that comes first
+        let rem = left;
+        try {
+          if (ad.profile) {
+            const prof = ad.profile(lead, Math.max(50, left + 200), c);
+            for (const o of (prof && prof.ahead) || []) {
+              if (o && (o.kind === 'car' || o.kind === 'bumper' || o.kind === 'end') && o.at > 0.05 && o.at < rem) rem = o.at;
+            }
+          }
+        } catch (e) { }
+        const zone = (KC.TRANSIT_FINAL_FT || 30) + (KC.TRANSIT_MARGIN_FT || 15);
+        if (rem < zone) return 0;
+        const d = rem - zone;
+        const vBrake = Math.sqrt(vApp * vApp + 2 * STOP_DEC * Math.max(0, d));
+        return Math.min(mph * FT, vBrake);
+      } catch (e) { return 0; }
+    }
     function runStart() { const P = kp(); if (!P.kicks.length) return 'No kicks planned.'; if (ad.mode() !== 'tap') return 'Switch to Tap mode to run the kicks. (In Drive mode, pull the pin yourself: UN-COUPLE, then tap the car while moving.)'; if (!ad.engine()) return 'Pick your engine first.';
       P.run = { i: 0, phase: 'start', t: ad.time() }; ad.clearAuto(); ad.save(); return ''; }
     function runEnd(msg, bad) { const P = kp(); P.run = null; if (msg) ad.toast(msg, bad ? 'bad' : 'good'); ad.save(); }
@@ -2738,7 +2774,9 @@ window.NII_SHARED = (() => {
       if (R.phase === 'wait') { if (!ad.rolling(R.cut[0]) || ad.time() - R.t > 900 || flowClear(R, P, c)) { R.i++; R.phase = 'start'; } return true; }
       if (R.phase === 'shove') {
         const left = R.left, cap = ((left < 30 ? (KC.COUPLE_MIN_MPH || 2) : (KC.SHOVE_MPH || 4)) * FT);
-        const sp = Math.min(cap, ad.speed(c) + KC.ACCEL_FTS2 * dt, Math.sqrt(2 * STOP_DEC * Math.max(0.5, left)));
+        // mw59ef205: outside the final 30 ft (+ margin) the cap rises toward track speed, limited by the braking curve that brings it back to 4 mph
+        const tcap = left >= (KC.TRANSIT_FINAL_FT || 30) + (KC.TRANSIT_MARGIN_FT || 15) ? transitCap(c, R, left) : 0;
+        const sp = Math.min(Math.max(cap, tcap), ad.speed(c) + KC.ACCEL_FTS2 * dt, Math.sqrt(2 * STOP_DEC * Math.max(0.5, left)));
         const ds = Math.min(sp * dt, Math.max(0, left));
         ad.setSpeed(c, R.sign * sp); if (ds) ad.move(c, R.sign, ds); R.left -= ds;
         const coupled = ad.count(c) > R.n0;
