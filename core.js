@@ -2139,6 +2139,10 @@ window.NII_SHARED = (() => {
     TRANSIT_MAIN_RX: /^M/,   // main-track names in all three towns start with M (MM, MW, ME, MN.., MS.., MNC; Neoga M1-M6; Effingham M0-M10); no other track does
     TRANSIT_FINAL_FT: 30,    // inside this distance the old profile is used unchanged (4 mph, then 2 mph = COUPLE_MIN_MPH)
     TRANSIT_MARGIN_FT: 15,   // brake to SHOVE_MPH this far before the final zone, so the step into the old profile is never faster than 4 mph
+    // mw59ef206 (Stephen, Dec 10 9:08 PM): the back-up and pull-back phases (clearing a switch, reversing, pulling away after a cut-off) use track speed too.
+    // They stop exactly at their own distance (the stop curve) and slow to SHOVE_MPH for the last TRANSIT_FINAL_FT + TRANSIT_MARGIN_FT before any car / bumper standing in their path.
+    TRANSIT_BACK: true,
+    COUPLE_CREEP_FT: 2,      // mw59ef206: a Couple that stops short of the standing cars creeps up to this far at the final-approach speed to close the coupler
     EMPTY_STOP_SHORT_FT: 20, // mw165: on an empty track, auto aims to stop this far short of the bumper/end
     HARD_MPH: 6,             // impact above this (scaled by tonnage) is 'hard'
     DAMAGE_MPH: 8.5,         // impact above this (scaled by tonnage) is 'damage'
@@ -2169,14 +2173,32 @@ window.NII_SHARED = (() => {
       neoga: ['M1', 'M2', 'M3', 'M4', 'M5', 'M6'],
       effingham: ['MN0', 'MN1', 'M0', 'M1', 'M2', 'M3', 'M4', 'M5', 'M6', 'M7', 'M8', 'M9', 'M10']
     },
-    LABELS: {                // display names where the town's own track name is not the one to show (data only)
-      mattoon: { Y1: 'Yard 1', Y2: 'Yard 2', Y3: 'Yard 3', Y4: 'Yard 4', Y5: 'Yard 5', Y6: 'Yard 6', ENG: 'Engine track', CB: 'Caboose track', HSE: 'House track', ICI: 'ICG Inbound', ICO: 'ICG Outbound', ICK: 'ICG track ICK', ICT: 'ICG track ICT', ICL: 'ICG lead', RIP: 'RIP track', Y6E: 'Yard 6',
-        MM: 'Main', MW: 'Main (Champaign side)', ME: 'Main (Effingham side)', ME2: 'Main (Effingham side)', MS: 'Main (south end)', MS2: 'Main (south end)', // Cassie 190: mains
-        MNC: 'North main', MN0: 'North main', MN1: 'North main', MN2: 'North main', MN3: 'North main', MN4: 'North main', MN5: 'North main', MN6: 'North main (MN6, toward Champaign)' },
-      neoga: { M1: 'Main', M2: 'Main', M3: 'Main', M4: 'Main', M5: 'Main', M6: 'Main' },
+    LABELS: {                // display names where the town's own track name is not the one to show (data only). mw59ef206 item 4: the real names (no codes); only the two exit pieces of each main carry 'Main North' / 'Main South'
+      mattoon: { Y1: 'Yard 1', Y2: 'Yard 2', Y3: 'Yard 3', Y4: 'Yard 4', Y5: 'Yard 5', Y6: 'Yard 6', Y6E: 'Yard 6', ENG: 'Engine track', CB: 'Caboose track', HSE: 'House track', RIP: 'RIP track',
+        ICI: 'ICG Interchange 1', ICO: 'ICG Interchange 2', ICK: 'ICG lead', ICL: 'ICG lead', ICT: 'ICG Tail',
+        CIC: 'CIC box plant', IFS: 'Illini Farm Supply', IRA: 'Farm Supply run-around', GRA: 'Prairie Grain north lead', GLD: 'Prairie Grain loading track', GL: 'Prairie Grain south lead', GT: 'Prairie Grain track',
+        'MAIN:N': 'Main North', 'MAIN:S': 'Main South',
+        MM: 'Main', MW: 'Main', ME: 'Main', ME2: 'Main', MS: 'Main', MS2: 'Main South', MNC: 'Main', MN0: 'Main', MN1: 'Main', MN2: 'Main', MN3: 'Main', MN5: 'Main', MN4: 'Main North', MN6: 'Main North' },
+      neoga: { 'MAIN:N': 'Main North', 'MAIN:S': 'Main South', M1: 'Main North', M2: 'Main', M3: 'Main', M4: 'Main', M5: 'Main', M6: 'Main South' },
       effingham: { YLW: 'Runner', YLF12: 'Runner', YLTAIL: 'Runner', YLCS: 'Runner', CS: 'Car Shop',
-        MN0: 'Main', MN1: 'Main', M0: 'Main', M1: 'Main', M2: 'Main', M3: 'Main', M4: 'Main', M5: 'Main', M6: 'Main', M7: 'Main', M8: 'Main', M9: 'Main', M10: 'Main' }
+        IX1: 'PC Interchange 1', IX2: 'PC Interchange 2', HT: 'House track', B1: 'Burgess lumber track', B2: 'Burgess materials track', B1W: 'Burgess lumber lead', B2W: 'Burgess materials lead',
+        GSC: 'Glass sand spots', GSP: 'Glass sand approach', GL: 'Glass limestone lead', GLP: 'Glass limestone approach', GA: 'Glass soda ash lead', GAP: 'Glass soda ash approach', GWB: 'Glass warehouse approach',
+        'MAIN:N': 'Main North', 'MAIN:S': 'Main South',
+        MN0: 'Main North', MN1: 'Main', M0: 'Main', M1: 'Main', M2: 'Main', M3: 'Main', M4: 'Main', M5: 'Main', M6: 'Main', M7: 'Main', M8: 'Main', M9: 'Main', M10: 'Main South' }
     },
+    // mw59ef206 item 4: choices that are not offered (ICK is part of the ICG lead; GT is not a track a crew works)
+    HIDE: { mattoon: ['ICK', 'GT'], neoga: [], effingham: [] },
+    // mw59ef206 item 4: 'Main North' / 'Main South'. North = the lower-x end of the map in every town (Mattoon: toward Champaign; Neoga: toward Mattoon; Effingham: screen left, toward Neoga).
+    // EXIT = the main piece just beyond the last switch in that direction (the train stops clear of that switch); OUT = the outermost piece (used when the train is already at or past the exit, it then runs to the far end).
+    MAIN_EXIT: { mattoon: { N: 'MN4', S: 'MS2' }, neoga: { N: 'M1', S: 'M6' }, effingham: { N: 'MN0', S: 'M10' } },
+    MAIN_OUT: { mattoon: { N: 'MN6', S: 'MS2' }, neoga: { N: 'M1', S: 'M6' }, effingham: { N: 'MN0', S: 'M10' } },
+    MAIN_X0: {               // x of each main piece's first end (every main piece runs west to east, so its distance d grows toward the south) -> a compass position for any point on a main
+      mattoon: { MN6: -10575, MN4: -8800, MN5: -8290, MN3: -6219, MN2: -2219, MN1: -2108, MN0: -1572, MNC: -1380, MW: -500, MM: 0, ME: 2400, ME2: 2445, MS: 4998, MS2: 5398 },
+      neoga: { M1: -500, M2: 500, M3: 600, M4: 1800, M5: 2150, M6: 2657 },
+      effingham: { MN0: -2400, MN1: -1400, M0: -1100, M1: 50, M2: 1780, M3: 1790, M4: 2340, M5: 2520, M6: 8400, M7: 8520, M8: 9800, M9: 10000, M10: 12974 }
+    },
+    MAIN_LEN: { mattoon: { MN6: 1775, MN4: 510, MS2: 400 }, neoga: { M1: 1000, M6: 643 }, effingham: { MN0: 1000, M10: 1426 } }, // length of each OUT piece (the open far end of a main is not a bumper the profile can see) and of each EXIT piece (its inner end is the last switch)
+    MAIN_ROUTE_FT: 16000,    // a Main North / South move may be a long way from the yard
     END_NAMES: { mattoon: ['north', 'south'], neoga: ['north', 'south'], effingham: ['left', 'right'] }, // names for the lower-x / higher-x end of the train in the planner
     NO_KICK: {               // customer spurs (and their leads) per town
       mattoon: ['CIC', 'IFS', 'IRA', 'GL', 'GLD', 'GRA', 'GT', 'HSE', 'RIP'],
@@ -2412,7 +2434,7 @@ window.NII_SHARED = (() => {
     const KC = KICK, FT = 5280 / 3600, esc = ad.esc || (t => String(t).replace(/&/g, '&amp;').replace(/</g, '&lt;'));
     const kp = () => { const h = ad.host(), P = h.kickPlan || (h.kickPlan = { kicks: [], run: null }); if (!Array.isArray(P.kicks)) P.kicks = []; return P; }; // saved with the town (plain data)
     const label = id => ((KC.LABELS[ad.town] || {})[id]) || (ad.trackTitle && ad.trackTitle(id)) || id, nm = id => ad.carName(id);
-    const targets = () => { const t = (KC.TARGETS[ad.town] || []).filter(n => ad.hasTrack(n)); for (const n of (KC.NO_KICK[ad.town] || [])) if (ad.hasTrack(n) && t.indexOf(n) < 0) t.push(n); for (const n of ((KC.MAINS || {})[ad.town] || [])) if (ad.hasTrack(n) && t.indexOf(n) < 0) t.push(n); return t; }; // mw165: customer tracks appear as shove destinations; Cassie 190: mains too
+    const targets = () => { const t = (KC.TARGETS[ad.town] || []).filter(n => ad.hasTrack(n)); for (const n of (KC.NO_KICK[ad.town] || [])) if (ad.hasTrack(n) && t.indexOf(n) < 0) t.push(n); { const hid = (KC.HIDE || {})[ad.town] || [], t2 = t.filter(n => hid.indexOf(n) < 0), ex = (KC.MAIN_EXIT || {})[ad.town] || {}; for (const d of ['N', 'S']) if (ex[d] && ad.hasTrack(ex[d])) t2.push('MAIN:' + d); return t2; } }; // mw165: customer tracks appear as shove destinations; Cassie 190: mains too
     const MOVE_NAMES = { kick: 'Kick', couple: 'Couple', spot: 'Spot' }; // Cassie 190: Plan Moves
     const KHINT = { kick: 'Kick: pick a speed (or Auto); the crew lets the cars roll on their own.', couple: 'Couple: the crew shoves the cut onto the cars already standing on that track, including cars you set out earlier, and couples to them.', spot: 'Spot: the crew shoves the cut straight to its red mark (or the place you pick) and stops there. No kicking, no coupling.' };
     const SPOT_NAMES = { mark: 'on its red mark', clear: 'just clear of the switch', mid: 'middle of the open room', far: 'far end (short of cars or the end)' };
@@ -2477,7 +2499,39 @@ window.NII_SHARED = (() => {
       return '';
     }
     // check one planned kick {cut:[ids], track, mph} against the engine's train c. opt.skip: cars earlier kicks take; opt.virtual: where they come to rest
-    function check(k, c, opt) {
+    const mainDir = t => /^MAIN:[NS]$/.test(t || '') ? String(t).slice(5) : '';
+    const mainX = pt => { try { const o = (KC.MAIN_X0 || {})[ad.town] || {}, l = pt && ad.locate(pt); return l && o[l.name] != null && typeof l.d === 'number' ? o[l.name] + l.d : null; } catch (e) { return null; } }; // compass x of a point on a main (null off the mains)
+    // mw59ef206 item 4: Main North / Main South moves the whole train (the engine, with or without cars) toward that end of the main. It stops just clear of the last switch that way
+    // (MAIN_EXIT piece, spot 'clear'); a train already at / past that point runs on to the far end of the main instead (MAIN_OUT piece, spot 'far'). Either way it must really end up farther north / south than it started.
+    function checkMain(k, c, opt) {
+      opt = opt || {}; const out = { ok: false, reason: '', warn: [], k }, dir = mainDir(k.track), EX = (KC.MAIN_EXIT || {})[ad.town] || {}, OU = (KC.MAIN_OUT || {})[ad.town] || {}, nmM = label(k.track), way = dir === 'N' ? 'north' : 'south';
+      if (!c) { out.reason = 'Pick your engine first.'; return out; }
+      if (!EX[dir] || !ad.hasTrack(EX[dir])) { out.reason = `There is no ${nmM} here.`; return out; }
+      const skip = new Set(opt.skip || []), rem = ad.trainIds(c).filter(id => !skip.has(id));
+      if (!rem.some(id => ad.isLoco(id))) { out.reason = 'Pick your engine first.'; return out; }
+      const mv = k.move === 'spot' ? 'spot' : 'couple', user = mv === 'spot' && !(k.spot == null || k.spot === '' || k.spot === 'mark') ? k.spot : '';
+      const ends = [ad.leadPt(c, rem, 1), ad.leadPt(c, rem, -1)].map(mainX).filter(x => x != null), startX = ends.length ? (dir === 'N' ? Math.min(...ends) : Math.max(...ends)) : null;
+      const LNX = ((KC.MAIN_LEN || {})[ad.town] || {})[EX[dir]], X0X = ((KC.MAIN_X0 || {})[ad.town] || {})[EX[dir]], innerX = LNX == null || X0X == null ? null : (dir === 'N' ? X0X + LNX : X0X); // x of the last switch that way
+      const past = startX != null && innerX != null && (dir === 'N' ? startX < innerX - 1 : startX > innerX + 1); // the train's far end is already beyond the last switch: no 'clear of the switch' stop left to make
+      const tries = past && !user && mv === 'spot' && OU[dir] ? [] : [[EX[dir], mv === 'spot' ? (user || 'clear') : '']]; if (!user && OU[dir] && ad.hasTrack(OU[dir]) && (OU[dir] !== EX[dir] || mv === 'spot')) tries.push([OU[dir], mv === 'spot' ? 'far' : '']);
+      let best = null, first = '';
+      for (const [trk, sp] of tries) {
+        for (const s of [1, -1]) {
+          const kk = { cut: rem.slice(), track: trk, shove: true, eng: true, whole: true, dir: s, move: mv, why: k.why || 'Main move.', code: mv }; if (mv === 'spot') kk.spot = sp;
+          { const LN = ((KC.MAIN_LEN || {})[ad.town] || {})[trk], X0 = ((KC.MAIN_X0 || {})[ad.town] || {})[trk]; // the outermost piece: where its far end is (compass), so 'far' really runs to the end of the main
+            if (LN != null && X0 != null && trk === OU[dir]) { const lx = mainX(ad.leadPt(c, rem, s)); kk.farLen = LN; kk.farX = lx == null ? null : Math.abs(lx - (dir === 'N' ? X0 : X0 + LN)); } }
+          const r = checkCore(kk, c, opt); if (!r.ok) { if (!first || (/no route/i.test(first) && !/no route/i.test(r.reason))) first = r.reason; continue; }
+          const pv = r.preview || {}, xs = [mainX(pv.stopPt), mainX(pv.rearPt)].filter(x => x != null), stopX = xs.length ? (dir === 'N' ? Math.min(...xs) : Math.max(...xs)) : null;
+          if (stopX == null || (startX != null && (dir === 'N' ? startX - stopX : stopX - startX) < 1)) { if (!first) first = `The train is already as far ${way} as ${nmM} goes.`; continue; }
+          const cost = (r.back || 0) + ((r.route && r.route.t) || 0); if (!best || cost < best.cost) best = { r, cost, trk };
+        }
+        if (best) break;
+      }
+      if (!best) { out.reason = past && /^No room/.test(first) ? `The train is already as far ${way} as ${nmM} goes.` : (first || `There's no route from here to ${nmM}.`); return out; }
+      const r = best.r; r.k = k; r.main = { dir, track: best.trk }; return r;
+    }
+    function check(k, c, opt) { return k && mainDir(k.track) ? checkMain(k, c, opt) : checkCore(k, c, opt); }
+    function checkCore(k, c, opt) {
       opt = opt || {}; const out = { ok: false, reason: '', warn: [], k };
       if (!c) { out.reason = 'Pick your engine first.'; return out; }
       if (!k || !Array.isArray(k.cut) || !k.cut.length) { out.reason = 'Pick the cars to kick.'; return out; }
@@ -2486,10 +2540,11 @@ window.NII_SHARED = (() => {
       for (const id of k.cut) if (!rem.includes(id)) { out.reason = `${nm(id)} isn't on your train${skip.has(id) ? ' (an earlier kick takes it)' : ''}.`; return out; }
       const fs = new Set(rem.slice(0, n)), rs = new Set(rem.slice(rem.length - n)), inF = k.cut.every(id => fs.has(id)), inR = k.cut.every(id => rs.has(id));
       if (!inF && !inR) { out.reason = 'A kicked cut must be the cars at one end of the train, not from the middle.'; return out; }
-      const sign = inF ? 1 : -1, block = inF ? rem.slice(0, n) : rem.slice(rem.length - n), rest = inF ? rem.slice(n) : rem.slice(0, rem.length - n);
-      if (!rest.some(id => ad.isLoco(id))) { out.reason = 'Your engine has to stay behind the cut.'; return out; }
-      const FOL = kickFollowers(block, rest, ad.car, id => ad.len([id]), ad.isLoco); out.follow = FOL; out.needFt = FOL.ft; // mw186
-      const cars = block.map(ad.car), ck = canKick(cars), tk = trackKickInfo(k.track, ad.town);
+      if (k.eng && !k.whole && rem.some(id => !ad.isLoco(id))) { out.reason = 'The engine has to be alone (no cars on it) for an engine move.'; return out; } // mw59ef206
+      const sign = k.eng && k.dir ? (k.dir > 0 ? 1 : -1) : (inF ? 1 : -1), block = inF ? rem.slice(0, n) : rem.slice(rem.length - n), rest = inF ? rem.slice(n) : rem.slice(0, rem.length - n);
+      if (!k.eng && !rest.some(id => ad.isLoco(id))) { out.reason = 'Your engine has to stay behind the cut.'; return out; }
+      const FOL = k.eng ? { ids: [], ft: 0, key: '' } : kickFollowers(block, rest, ad.car, id => ad.len([id]), ad.isLoco); out.follow = FOL; out.needFt = FOL.ft; // mw186
+      const cars = block.map(ad.car), ck = k.eng ? { ok: false, reason: 'An engine alone is moved, not kicked.', code: 'eng' } : canKick(cars), tk = trackKickInfo(k.track, ad.town);
       const shove = !!k.shove; // add() sets shove when the car or track can't be kicked; a plain check of a kick still returns that reason
       if (!shove && !ck.ok) { out.reason = ck.reason; out.code = ck.code; return out; }
       if (!shove && !tk.ok) { out.reason = tk.reason; out.code = tk.code; return out; }
@@ -2497,25 +2552,26 @@ window.NII_SHARED = (() => {
       if (shove) {
         const why = (!ck.ok ? ck.reason : (!tk.ok ? tk.reason : (k.why || 'This cut has to be shoved.')));
         // mw59ef199pm: couple/spot use the same backup search kicks use, so a track behind the cut is reachable by a reverse then shove.
-        let route = ad.route(lead, k.track, 4000), back = 0;
-        if (!route) { for (let b = 20; b <= 4000; b += 20) { const r2 = ad.route(ad.back(lead, b), k.track, 4000); if (r2) { route = r2; back = b; break; } } }
+        const RD = k.whole ? (KC.MAIN_ROUTE_FT || 16000) : 4000; let route = ad.route(lead, k.track, RD), back = 0; // mw59ef206 item 4: a Main North / South move can be a long way
+        if (!route) { for (let b = 20; b <= 4000; b += 20) { const r2 = ad.route(ad.back(lead, b), k.track, RD); if (r2) { route = r2; back = b; break; } } }
         if (!route) { out.reason = `There's no route from here to ${label(k.track)}.`; return out; }
         const l0 = back ? ad.back(lead, back) : lead;
         const fouled = ad.fouledSw(route.sets, c); if (fouled) { out.reason = `Switch ${fouled} is fouled by cars, so it can't be lined for ${label(k.track)}.`; return out; }
         const claimed = ad.claimed(route); if (claimed) { out.reason = `A hired crew has ${claimed} claimed.`; return out; }
         ad.withSw(route.sets, () => {
-          const prof = ad.profile(l0, 4000, c, { virtual: opt.virtual });
+          const prof = ad.profile(l0, RD, c, { virtual: opt.virtual });
           const onTrk = o => { try { const loc = ad.locate(ad.fwd(l0, o.at)); return loc && loc.name === k.track; } catch (e) { return false; } };
           const carsA = (prof.ahead || []).filter(o => o.kind === 'car' && o.at > 1 && onTrk(o));
           const endA = (prof.ahead || []).find(o => (o.kind === 'bumper' || o.kind === 'end') && o.at > (route.t || 0))
             || (prof.ahead || []).find(o => o.kind === 'misaligned' && o.at > (route.t || 0)); // mw59ef199pm: a stub's far end may read as misaligned once the route is lined
-          const coupleTo = carsA[0], far = endA ? endA.at - (KC.EMPTY_STOP_SHORT_FT || 20) : (route.t + 80);
+          const coupleTo = carsA[0]; let far = endA ? endA.at - (KC.EMPTY_STOP_SHORT_FT || 20) : (route.t + 80);
           const clrS = (ad.clearBackFt && ad.clearBackFt(route, k.track)) || 0, deep = route.t + clrS + L + FOL.ft + 10; // mw186: leave room for same-destination cars still on the train
+          if (k.whole && !endA) { far = Math.max(far, route.t + clrS + L + 12); if (k.farLen != null) far = (route.t < 1 && k.farX != null ? k.farX : route.t + k.farLen) - (KC.EMPTY_STOP_SHORT_FT || 20); } // mw59ef206 item 4: open main beyond the switch: room for the whole train to stand clear of it; on the outermost piece the far end is the end of the main
           let dest = coupleTo ? Math.max(route.t, coupleTo.at - 0.5) : Math.max(route.t + 20, Math.min(far, Math.max(route.t + 200, FOL.ft ? deep : 0)));
           // Cassie 190 (Plan Moves): k.move 'couple' must reach standing cars; 'spot' stops the cut at k.spot ('clear' | 'mid' | 'far' | ft in) and never couples
           if (k.move === 'couple' && !coupleTo) { out.reason = `No cars stand on ${label(k.track)} to couple to. Pick Spot to leave the cut there.`; return; }
           if (k.move === 'spot') {
-            const sp = k.spot == null || k.spot === '' ? 'mark' : k.spot, gap = KC.SPOT_GAP_FT || 5, minD = route.t + clrS + L + 2, maxD = Math.min(sp === 'mark' && endA ? endA.at - 3 : far, coupleTo ? coupleTo.at - gap : Infinity); // mw59ef203: a red mark may sit right at the end of a short spur
+            const sp0 = k.spot == null || k.spot === '' ? 'mark' : k.spot, sp = k.eng && sp0 === 'mark' ? 'clear' : sp0, gap = KC.SPOT_GAP_FT || 5, minD = route.t + clrS + L + 2, maxD = Math.min(sp === 'mark' && endA ? endA.at - 3 : far, coupleTo ? coupleTo.at - gap : Infinity); // mw59ef203: a red mark may sit right at the end of a short spur
             if (maxD < minD) { out.reason = `No room to spot ${Math.round(L)} ft clear of the switch on ${label(k.track)}${coupleTo ? ' short of the standing cars. Pick Couple.' : '.'}`; return; }
             let mk = null; if (sp === 'mark') { mk = markAim(route, block, inF); if (!mk && !block.every(id => SPOT_ANY_TRACK[(ad.car(id) || {}).dest])) out.warn.push(`No red mark for ${block.length === 1 ? 'this car' : 'these cars'} on ${label(k.track)}: it spots just clear of the switch instead.`); } out.mark = mk;
             let want = sp === 'mark' ? (mk ? route.t + mk.x : minD + (FOL.ft || 0)) : sp === 'far' ? maxD : sp === 'mid' ? (minD + maxD) / 2 : sp === 'clear' ? minD + (FOL.ft || 0) : route.t + (+sp || 0);
@@ -2531,6 +2587,7 @@ window.NII_SHARED = (() => {
           out.preview = { stopAt: Math.round(dest), seg: loc.name, s: loc.s, d: loc.d, rear: { s: rloc.s, d: rloc.d }, stopPt: stop, rearPt: rearEnd, text, cls: 'ok', couple: !!coupleTo && k.move !== 'spot', shove: true, tons, len: L, rollFt: Math.round(dest), onto: k.move === 'spot' ? null : (coupleTo && coupleTo.id) };
           if (back) out.warn.push(`The crew backs up about ${back} ft first.`);
           out.good = true; out.shove = true; out.why = why; out.shoveD = dest;
+          if (k.eng && out.preview && out.preview.text) out.preview.text = out.preview.text.replace(/^Shove & (couple|spot)/, (k.whole && block.some(id => !ad.isLoco(id)) ? 'Engine and cars' : 'Engine alone') + ': $1'); // mw59ef206
           Object.assign(out, { ok: true, sign, block, rest, route, back, relD: dest, need: 0, sets: route.sets, code: (!ck.ok ? ck.code : (tk.code || 'shove')) });
         });
         return out;
@@ -2585,12 +2642,15 @@ window.NII_SHARED = (() => {
     const virt = pv => { const fixed = !!pv.couple; return [{ s: pv.s, d: pv.d, tons: pv.tons, virtual: true, fixed, id: pv.onto || null }, { s: pv.rear.s, d: pv.rear.d, tons: pv.tons, virtual: true, fixed }]; };
     function previewAll() { // every planned kick in order: later kicks see the earlier cuts gone from the train and resting where predicted
       const c = ad.engine(), P = kp(), skip = [], virtual = []; KPREV = [];
-      P.kicks.forEach((k, i) => { const r = check(k, c, { skip: skip.slice(), virtual: virtual.slice() }); KPREV.push({ i, r }); if (r.ok && r.preview) virtual.push(...virt(r.preview)); for (const id of k.cut) skip.push(id); });
+      P.kicks.forEach((k, i) => { const r = check(k, c, { skip: skip.slice(), virtual: virtual.slice() }); KPREV.push({ i, r }); if (r.ok && r.preview && !k.whole) virtual.push(...virt(r.preview)); if (!k.eng) for (const id of k.cut) skip.push(id); });
       return KPREV;
     }
     function cutOptions(c) { // the cars at each end of the train, after the planned kicks take theirs
-      if (!c) return []; const P = kp(), taken = new Set(P.kicks.flatMap(k => k.cut)), rem = ad.trainIds(c).filter(id => !taken.has(id)), L = rem.findIndex(id => ad.isLoco(id)), Lr = rem.length - 1 - rem.slice().reverse().findIndex(id => ad.isLoco(id)), out = [];
+      if (!c) return []; const P = kp(), taken = new Set(P.kicks.filter(k => !k.eng).flatMap(k => k.cut)), rem = ad.trainIds(c).filter(id => !taken.has(id)), L = rem.findIndex(id => ad.isLoco(id)), Lr = rem.length - 1 - rem.slice().reverse().findIndex(id => ad.isLoco(id)), out = [];
       if (L < 0) return out;
+      if (rem.length && rem.every(id => ad.isLoco(id))) { // mw59ef206: nothing left behind the engine to move: the engine alone can be planned (going out either end)
+        out.push({ key: 'EF', ids: rem.slice(), end: ad.endLabel(1), eng: true, dir: 1 }); out.push({ key: 'ER', ids: rem.slice(), end: ad.endLabel(-1), eng: true, dir: -1 }); return out;
+      }
       for (let n = 1; n <= L; n++) out.push({ key: 'F' + n, ids: rem.slice(0, n), end: ad.endLabel(1) });
       for (let n = 1; n <= rem.length - 1 - Lr; n++) out.push({ key: 'R' + n, ids: rem.slice(rem.length - n).reverse(), end: ad.endLabel(-1) });
       return out;
@@ -2601,9 +2661,9 @@ window.NII_SHARED = (() => {
       const carTxt = id => { const d = destOf(id); return d ? `${nm(id)}, to ${d}` : nm(id); };
       const ck = (i, r) => r.ok ? `<div class="kprev" style="font-size:12px;color:#1c5a2f">Preview: ${esc(r.preview.text)}</div>${r.warn.map(w => `<div style="font-size:12px;color:#a35c00">${esc(w)}</div>`).join('')}` : `<div style="font-size:12px;color:#b3261e"><b>Blocked:</b> ${esc(r.reason)}</div>`;
       const rows = P.kicks.map((k, i) => { const r = (KPREV[i] || {}).r || { ok: false, reason: '', warn: [] };
-        return `<li>${k.cut.length} car${k.cut.length === 1 ? '' : 's'} (${k.cut.map(id => esc(carTxt(id))).join('; ')}) → <b>${esc(label(k.track))}</b>
+        return `<li>${k.whole ? (k.cut.some(id => !ad.isLoco(id)) ? 'The engine and its cars' : 'The engine alone') : k.eng ? 'The engine alone' : `${k.cut.length} car${k.cut.length === 1 ? '' : 's'} (${k.cut.map(id => esc(carTxt(id))).join('; ')})`} → <b>${esc(label(k.track))}</b>
           <span style="white-space:nowrap">${k.move === 'spot' ? '<i>spot, ' + esc(spotName(k.spot)) + '</i>' : k.shove ? '<i>shove &amp; couple</i>' : 'kick at ' + (+k.mph).toFixed(1) + ' mph'} <button class="alt" data-kk="up" data-i="${i}" ${i ? '' : 'disabled'} aria-label="Move up">↑</button><button class="alt" data-kk="down" data-i="${i}" ${i < P.kicks.length - 1 ? '' : 'disabled'} aria-label="Move down">↓</button><button class="alt" data-kk="del" data-i="${i}" aria-label="Delete">✕</button></span>${ck(i, r)}</li>`; }).join('');
-      const opts = cutOptions(c), mphs = []; for (let m = KC.MPH_MIN; m <= KC.MPH_MAX + 1e-9; m += 0.5) mphs.push(m);
+      const opts = cutOptions(c), mphs = []; if (opts.length && opts.every(o => o.eng) && KLAST.move === 'kick') KLAST.move = 'spot'; for (let m = KC.MPH_MIN; m <= KC.MPH_MAX + 1e-9; m += 0.5) mphs.push(m);
       const run = P.run ? `<p class="krun"><b>Running move ${P.run.i + 1} of ${P.kicks.length}.</b> <button class="red" data-kk="stop">Stop the moves</button></p>` : '';
       let est = ''; try { const CR = typeof window !== 'undefined' && window.NII_CREWS; if (CR && CR.planMovesMinutes && P.kicks.length) { const m = CR.planMovesMinutes(P.kicks); est = `<p class="kest" style="font-size:12px;color:#444">Crew time about ${Math.round(m.total)} min (kicks ${Math.round(m.kick)}, couples ${Math.round(m.couple)}, spots ${Math.round(m.spot)}).</p>`; } } catch (e) { }
       ad.showModal(`<h2>Plan Moves</h2><p class="kintro kintro-long" style="font-size:13px">Pick a move for each cut. <b>Kick</b>: the crew pulls the pin at the kick speed ${KC.RELEASE_FT} ft before the switch and lets the cars roll. <b>Couple</b>: the crew shoves the cut onto the cars standing on the track and couples. <b>Spot</b>: the crew shoves the cut to the place you pick on the track and stops there without coupling. They line the switches. Moves run in this order. Kick rules: no loaded flats or gondolas, no loaded hazmat tank cars (empties are fine), no kicking onto customer tracks.</p><p class="kintro kintro-short">Kick lets the cars roll; Couple shoves onto standing cars; Spot shoves to a place and stops. No kicking loaded flats, gondolas, loaded hazmat, or onto customer tracks.</p>${run}
@@ -2611,15 +2671,23 @@ window.NII_SHARED = (() => {
         ${note ? `<p class="knote" style="color:#1c5a2f;font-size:13px">${esc(note)}</p>` : ''}
         ${KMSG ? `<p class="kmsg" style="color:#b3261e;font-size:13px"><b>${esc(KMSG)}</b></p>` : ''}
         ${c ? `<div class="kadd"><b>Add:</b>
-          <select id="kCut" aria-label="Cars to kick">${opts.map(o => `<option value="${o.key}">${o.ids.length} car${o.ids.length === 1 ? '' : 's'} at the ${o.end}: ${o.ids.map(id => esc(carTxt(id))).join('; ')}</option>`).join('') || '<option value="">No cars left to kick</option>'}</select>
+          <select id="kCut" aria-label="Cars to kick">${opts.map(o => o.eng ? `<option value="${o.key}">The engine alone, heading out the ${o.end}</option>` : `<option value="${o.key}">${o.ids.length} car${o.ids.length === 1 ? '' : 's'} at the ${o.end}: ${o.ids.map(id => esc(carTxt(id))).join('; ')}</option>`).join('') || '<option value="">No cars left to kick</option>'}</select>
           <select id="kMove" aria-label="Move">${['kick', 'couple', 'spot'].map(v => `<option value="${v}"${v === KLAST.move ? ' selected' : ''}>${MOVE_NAMES[v]}</option>`).join('')}</select>
-          <select id="kTrk" aria-label="Track">${[...new Map(targets().map(n => [label(n), n])).values()].map(n => { const w = kickWhy(n); return `<option value="${n}"${w ? ` title="${esc('No kicking: ' + w)}" data-nk="1"${KLAST.move === 'kick' ? ' disabled' : ''}` : ''}>${esc(label(n))}${w ? esc(` (couple/spot only: ${w})`) : ''}</option>`; }).join('')}</select>
+          <select id="kTrk" aria-label="Track">${[...new Map(targets().map(n => [label(n), n])).values()].map(n => { const mn = !!mainDir(n), w = mn ? '' : kickWhy(n); return `<option value="${n}"${w || mn ? ` title="${esc(mn ? 'Moves the engine and any cars coupled to it. Couple or Spot only.' : 'No kicking: ' + w)}" data-nk="1"${KLAST.move === 'kick' ? ' disabled' : ''}` : ''}>${esc(label(n))}${w ? esc(` (couple/spot only: ${w})`) : ''}</option>`; }).join('')}</select>
           <select id="kMph" aria-label="Kick speed (kick only)" style="${KLAST.move === 'kick' ? '' : 'display:none'}"><option value="auto" selected>Auto speed</option>${mphs.map(m => `<option value="${m}">${m.toFixed(1)} mph</option>`).join('')}</select>
           <select id="kSpot" aria-label="Where to stop (spot only)" style="${KLAST.move === 'spot' ? '' : 'display:none'}">${['mark', 'clear', 'mid', 'far'].map(v => `<option value="${v}"${v === KLAST.spot ? ' selected' : ''}>Spot: ${esc(SPOT_NAMES[v])}</option>`).join('')}${[100, 200, 300, 500, 800].map(f => `<option value="${f}"${String(f) === String(KLAST.spot) ? ' selected' : ''}>Spot: ${f} ft in</option>`).join('')}</select>
           <button data-kk="add">Add move</button></div><p class="khint" id="kHint" style="font-size:12px;color:#666">${esc(KHINT[KLAST.move] || '')}</p>` : '<p>Pick your engine first.</p>'}
         <div class="btns"><button data-kk="run" ${P.kicks.length && !P.run ? '' : 'disabled'}>Run moves</button><button class="alt" data-kk="clear" ${P.kicks.length && !P.run ? '' : 'disabled'}>Clear</button><button class="alt" data-kk="close">Close</button></div>`);
     }
-    function add(key, track, mph, move, spot) { // Cassie 190: move 'kick' (default) | 'couple' | 'spot'; spot: 'clear' | 'mid' | 'far' | ft in. -> '' or the reason it was blocked. mph 'auto': aim to couple to standing cars at ~3 mph (ok-class), or stop near the far end if the track is empty. A cut that can't be kicked (loaded flat/gon/hazmat, customer/steep track) is added as a shove.
+    function addMain(track, move, spot) { // mw59ef206 item 4: Main North / South: the whole train (the engine, with or without cars), whichever cut is picked
+      const c = ad.engine(); if (!c) return 'Pick your engine first.';
+      if (move !== 'couple' && move !== 'spot') return `${label(track)} is for the engine and its cars: pick Couple or Spot.`;
+      const P = kp(), skip = P.kicks.filter(x => !x.eng).flatMap(x => x.cut), virtual = []; previewAll(); for (const x of KPREV) if (x.r.ok && x.r.preview && !(P.kicks[x.i] || {}).whole) virtual.push(...virt(x.r.preview));
+      const k = { cut: ad.trainIds(c).filter(id => !skip.includes(id)), track, shove: true, eng: true, whole: true, move, why: move === 'couple' ? 'Main move: couple.' : 'Main move: spot.', code: move }; if (move === 'spot') k.spot = spot == null || spot === '' ? 'mark' : spot;
+      const r = check(k, c, { skip, virtual }); if (!r.ok) return r.reason; P.kicks.push(k); ad.save(); return '';
+    }
+    function add(key, track, mph, move, spot) {
+      if (mainDir(track)) return addMain(track, move, spot); // Cassie 190: move 'kick' (default) | 'couple' | 'spot'; spot: 'clear' | 'mid' | 'far' | ft in. -> '' or the reason it was blocked. mph 'auto': aim to couple to standing cars at ~3 mph (ok-class), or stop near the far end if the track is empty. A cut that can't be kicked (loaded flat/gon/hazmat, customer/steep track) is added as a shove.
       const c = ad.engine(), o = cutOptions(c).find(x => x.key === key); if (!o) return 'Pick the cars to kick.';
       // mw166: same-label kick targets (Runner segments) try each until a route exists
       const _addTrack = track;
@@ -2635,11 +2703,13 @@ window.NII_SHARED = (() => {
           for (const t of _alts) { const msg = add(key, t, mph, move, spot); if (!msg) return ''; if (!first) first = msg; } return first; }
         finally { add._depth = 0; }
       }
-      const P = kp(), skip = P.kicks.flatMap(x => x.cut), virtual = []; previewAll(); for (const x of KPREV) if (x.r.ok && x.r.preview) virtual.push(...virt(x.r.preview));
-      const ck = canKick(o.ids.map(ad.car)), tk = trackKickInfo(track, ad.town);
+      const P = kp(), skip = P.kicks.filter(x => !x.eng).flatMap(x => x.cut), virtual = []; previewAll(); for (const x of KPREV) if (x.r.ok && x.r.preview) virtual.push(...virt(x.r.preview));
+      if (o.eng && move !== 'couple' && move !== 'spot') return "An engine alone can't be kicked. Pick Couple or Spot."; // mw59ef206
+      const ck = o.eng ? { ok: false, reason: '', code: 'eng' } : canKick(o.ids.map(ad.car)), tk = trackKickInfo(track, ad.town);
       if (move === 'couple' || move === 'spot') { // Cassie 190: shoved moves, allowed on any destination including no-kick tracks and mains
         const k = { cut: o.ids.slice(), track, shove: true, move, why: move === 'couple' ? 'Shove & couple.' : 'Shove & spot.', code: move };
         if (move === 'spot') k.spot = spot == null || spot === '' ? 'mark' : spot;
+        if (o.eng) { k.eng = true; k.dir = o.dir; k.why = move === 'couple' ? 'Engine alone: couple.' : 'Engine alone: spot.'; } // mw59ef206
         const r = check(k, c, { skip, virtual }); if (!r.ok) return r.reason; P.kicks.push(k); ad.save(); return ''; }
       if (!tk.ok) return `Can't kick onto ${label(track)}: ${kickWhy(track) || tk.reason}. Pick Couple or Spot for this track.`; // Cassie 190: no-kick tracks are couple / spot only
       const mustShove = (!ck.ok && (ck.code === 'flatgon' || ck.code === 'hazmat')) || (!tk.ok && (tk.code === 'customer' || tk.code === 'grade'));
@@ -2706,27 +2776,28 @@ window.NII_SHARED = (() => {
     //  - track speed where the leading end is (25 main / 10 other), never above a bad-order restriction on the train;
     //  - the braking curve: braking at the Tap STOP rate (STOP_DEC) must bring it down to SHOVE_MPH (4) by TRANSIT_MARGIN_FT before the final 30 ft.
     // Inside the final zone the caller uses the old profile, so couplings and spot stops land as before.
-    function transitCap(c, R, left) {
+    function transitCap(c, R, left, back) { // mw59ef206: back = true for the back-up / pull-back phases (they travel against R.sign)
       try {
         const T = KC.TRANSIT_TRACK_MPH || { main: 25, other: 10 }, rx = KC.TRANSIT_MAIN_RX || /^M/;
         const ids = ad.trainIds(c) || [];
         const nm = (p) => { try { const l = p && ad.locate(p); return l ? String(l.name || '') : ''; } catch (e) { return ''; } };
-        const lead = ad.leadPt(c, ids, R.sign), tail = ad.leadPt(c, ids, -R.sign);
+        const dir = back ? -R.sign : R.sign, lead = ad.leadPt(c, ids, dir), tail = ad.leadPt(c, ids, -dir);
         const main = rx.test(nm(lead)) && rx.test(nm(tail)); // main speed only while the whole train is on the main
         let mph = main ? T.main : T.other;
         try { if (NII_SHARED.maint && NII_SHARED.maint.capMph) { const bo = NII_SHARED.maint.capMph(ids.map(id => ad.car(id)).filter(Boolean), ad.town); if (bo < mph) mph = bo; } } catch (e) { }
         const vApp = (KC.SHOVE_MPH || 4) * FT;
         // mw205b: distance to whatever ends the shove: the planned end, or a car / bumper ahead if that comes first
-        let rem = left;
+        let rem = left, objHit = false;
         try {
           if (ad.profile) {
             const prof = ad.profile(lead, Math.max(50, left + 200), c);
             for (const o of (prof && prof.ahead) || []) {
-              if (o && (o.kind === 'car' || o.kind === 'bumper' || o.kind === 'end') && o.at > 0.05 && o.at < rem) rem = o.at;
+              if (o && (o.kind === 'car' || o.kind === 'bumper' || o.kind === 'end') && o.at > 0.05 && o.at < rem) { rem = o.at; objHit = true; }
             }
           }
         } catch (e) { }
         const zone = (KC.TRANSIT_FINAL_FT || 30) + (KC.TRANSIT_MARGIN_FT || 15);
+        if (back && !objHit) return mph * FT; // mw59ef206: nothing in the way: track speed; the caller's stop curve ends the move exactly at its distance
         if (rem < zone) return 0;
         const d = rem - zone;
         const vBrake = Math.sqrt(vApp * vApp + 2 * STOP_DEC * Math.max(0, d));
@@ -2754,11 +2825,12 @@ window.NII_SHARED = (() => {
         ad.trainIds(c).filter(id => ad.isLoco(id)).forEach(id => R.keep.add(id));
         // mw59ef199pm: a couple/spot with r.back uses the existing back phase first, then start again and shove.
         if (r.back) { R.phase = 'back'; R.left = r.back; ad.lineBack(c, -R.sign, r.back); return true; }
-        if (k.shove) { ad.lineSets(r.sets); R.phase = 'shove'; R.left = r.shoveD || r.relD; R.mph = KC.SHOVE_MPH; return true; }
+        if (k.shove) { ad.lineSets(r.sets); R.phase = 'shove'; R.left = r.shoveD || r.relD; R.mph = KC.SHOVE_MPH; R.nudged = false; return true; }
         ad.lineSets(r.sets); R.phase = 'accel'; R.left = r.relD; R.mph = +k.mph; return true;
       }
       if (R.phase === 'back') { // reverse away from the track, then start again
-        const sp = Math.min(4 * FT, ad.speed(c) + KC.ACCEL_FTS2 * dt, Math.sqrt(2 * STOP_DEC * Math.max(0, R.left))), ds = Math.min(sp * dt, R.left);
+        const bcap = KC.TRANSIT_BACK === false ? 4 * FT : Math.max(4 * FT, transitCap(c, R, R.left, true)); // mw59ef206: track speed, same stop curve
+        const sp = Math.min(bcap, ad.speed(c) + KC.ACCEL_FTS2 * dt, Math.sqrt(2 * STOP_DEC * Math.max(0, R.left))), ds = Math.min(sp * dt, R.left);
         ad.setSpeed(c, -R.sign * sp); ad.move(c, -R.sign, ds); R.left -= ds;
         if (ad.count(c) !== R.n0) { runEnd('Kicking stopped: the engine coupled to something while backing up.', true); return true; }
         if (R.left <= 0.05 || !ad.speed(c)) { ad.setSpeed(c, 0); R.phase = 'start'; } return true;
@@ -2780,8 +2852,13 @@ window.NII_SHARED = (() => {
         const ds = Math.min(sp * dt, Math.max(0, left));
         ad.setSpeed(c, R.sign * sp); if (ds) ad.move(c, R.sign, ds); R.left -= ds;
         const coupled = ad.count(c) > R.n0;
+        { const kn = P.kicks[R.i]; if (!coupled && kn && kn.move === 'couple' && !R.nudged && (R.left <= 0.3 || (ds < 1e-4 && left < 8))) { R.nudged = true; R.left = Math.max(0, R.left) + (KC.COUPLE_CREEP_FT || 2); return true; } } // mw59ef206: a Couple that stopped a hair short creeps on until the coupler closes
         if (coupled || R.left <= 0.3 || (ds < 1e-4 && left < 8)) {
           ad.setSpeed(c, 0);
+          { const kk = P.kicks[R.i]; // mw59ef206
+            if (kk && kk.eng) { R.i++; R.phase = 'start'; return true; } // the engine alone: nothing to cut off
+            if (coupled && kk && kk.move !== 'spot' && R.i >= P.kicks.length - 1) { R.i++; R.phase = 'start'; return true; } // the last move is a Couple: stay coupled, no cut-off and no pull-away
+          }
           const ids = ad.trainIds(c); let drop;
           if (R.sign > 0) { const i = ids.findIndex(id => R.keep.has(id) || ad.isLoco(id)); drop = i >= 0 ? ids.slice(0, i) : ids.filter(id => !R.keep.has(id)); }
           else { const ri = [...ids].reverse().findIndex(id => R.keep.has(id) || ad.isLoco(id)); drop = ri >= 0 ? ids.slice(ids.length - ri) : ids.filter(id => !R.keep.has(id)); }
@@ -2794,7 +2871,8 @@ window.NII_SHARED = (() => {
         return true;
       }
       if (R.phase === 'shoveBack') {
-        const sp = Math.min(4 * FT, ad.speed(c) + KC.ACCEL_FTS2 * dt, Math.sqrt(2 * STOP_DEC * Math.max(0, R.left))), ds = Math.min(sp * dt, R.left);
+        const bcap = KC.TRANSIT_BACK === false ? 4 * FT : Math.max(4 * FT, transitCap(c, R, R.left, true)); // mw59ef206: pull-back after a cut-off at track speed, same stop curve
+        const sp = Math.min(bcap, ad.speed(c) + KC.ACCEL_FTS2 * dt, Math.sqrt(2 * STOP_DEC * Math.max(0, R.left))), ds = Math.min(sp * dt, R.left);
         ad.setSpeed(c, -R.sign * sp); if (ds) ad.move(c, -R.sign, ds); R.left -= ds;
         if (R.left <= 0.05 || !ad.speed(c)) { ad.setSpeed(c, 0); R.i++; R.phase = 'start'; } return true;
       }
@@ -2817,6 +2895,7 @@ window.NII_SHARED = (() => {
         g.save(); g.font = '700 12px -apple-system,Segoe UI,Roboto,Arial'; g.textAlign = 'center'; const w = g.measureText(t).width + 10; g.fillStyle = 'rgba(28,43,80,.85)'; g.fillRect(p[0] - w / 2, p[1] - 44, w, 18); g.fillStyle = '#fff'; g.fillText(t, p[0], p[1] - 31); g.restore(); }
     }
     function change(el) { // mw59ef203: pick Kick / Couple / Spot and only that action's options show
+      if (el && el.id === 'kTrk') { const kc = document.getElementById('kCut'); if (kc) kc.disabled = !!mainDir(el.value); return; } // mw59ef206 item 4: Main North / South moves the whole train, so the cut picker does not apply
       if (!el || el.id !== 'kMove') return; const mv = el.value; KLAST.move = mv;
       const q = id => document.getElementById(id), show = (e, on) => { if (e) e.style.display = on ? '' : 'none'; };
       show(q('kMph'), mv === 'kick'); show(q('kSpot'), mv === 'spot'); const hn = q('kHint'); if (hn) hn.textContent = KHINT[mv] || '';
