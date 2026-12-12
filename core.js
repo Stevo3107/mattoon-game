@@ -2198,6 +2198,13 @@ window.NII_SHARED = (() => {
       effingham: { MN0: -2400, MN1: -1400, M0: -1100, M1: 50, M2: 1780, M3: 1790, M4: 2340, M5: 2520, M6: 8400, M7: 8520, M8: 9800, M9: 10000, M10: 12974 }
     },
     MAIN_LEN: { mattoon: { MN6: 1775, MN4: 510, MS2: 400 }, neoga: { M1: 1000, M6: 643 }, effingham: { MN0: 1000, M10: 1426 } }, // length of each OUT piece (the open far end of a main is not a bumper the profile can see) and of each EXIT piece (its inner end is the last switch)
+    REVERSE_VIA: {           // mw59ef207: tracks a train can pull out onto to reverse (then come back to the target), tried cheapest first. Data only; the planner is the same code everywhere.
+      mattoon: ['MW', 'MNC', 'MM', 'ME2', 'MS', 'MS2', 'MN1', 'MN3', 'MN4', 'MN5', 'MN6'],
+      neoga: ['M1', 'M3', 'M4', 'M5', 'M6'],
+      effingham: ['M0', 'M1', 'M3', 'M4', 'M5', 'M6', 'M7', 'M8', 'M9', 'M10', 'MN0', 'MN1', 'YLTAIL', 'IL1', 'IL3']
+    },
+    REVERSE_MARGIN_FT: 30,   // how far past the stand track's entry a pull-out may still be tried
+    REVERSE_STEP_FT: 20,     // a pull-out is tried at every step this long
     MAIN_ROUTE_FT: 16000,    // a Main North / South move may be a long way from the yard
     END_NAMES: { mattoon: ['north', 'south'], neoga: ['north', 'south'], effingham: ['left', 'right'] }, // names for the lower-x / higher-x end of the train in the planner
     NO_KICK: {               // customer spurs (and their leads) per town
@@ -2503,6 +2510,50 @@ window.NII_SHARED = (() => {
     const mainX = pt => { try { const o = (KC.MAIN_X0 || {})[ad.town] || {}, l = pt && ad.locate(pt); return l && o[l.name] != null && typeof l.d === 'number' ? o[l.name] + l.d : null; } catch (e) { return null; } }; // compass x of a point on a main (null off the mains)
     // mw59ef206 item 4: Main North / Main South moves the whole train (the engine, with or without cars) toward that end of the main. It stops just clear of the last switch that way
     // (MAIN_EXIT piece, spot 'clear'); a train already at / past that point runs on to the far end of the main instead (MAIN_OUT piece, spot 'far'). Either way it must really end up farther north / south than it started.
+    const flipPt = p => ({ ...p, dir: -p.dir }); // the same spot facing the other way
+    // mw59ef207: tap mode finds routes that reverse; the planner only ever went forward (plus a straight back-up). When the heading has no route, try pulling the whole train out the other way:
+    // leg 1 = the train goes out the opposite end along the way to a stand track X (a main; its prefix is the ladder and leads), and we ask at every REVERSE_STEP_FT of that pull-out
+    // "if the train stood here, could it come back the way the cut faces and reach the target?" (leg 2, measured from the train's other end turned around). The shortest pull-out + return wins.
+    // Returns the second leg's route and lead (so everything after is measured as if the train already stood there) plus the pull-out (switches to line, feet to travel).
+    function reverseVia(c, rem, sign, k, RD, opt) {
+      const stands = (KC.REVERSE_VIA || {})[ad.town] || []; if (!stands.length || opt.noRev) return null;
+      RD = Math.max(RD, KC.MAIN_ROUTE_FT || 16000); // the stand and the way back can be a long way from the yard
+      const dbg = m => { if (typeof window !== 'undefined' && window.__rvDebug) window.__rvDebug.push(m); }; // test hook only
+      let best = null; const Lt = ad.len(rem), O = ad.leadPt(c, rem, -sign), STEP = KC.REVERSE_STEP_FT || 20; if (!O || O.dir == null) return null;
+      for (const X of stands) {
+        try {
+          if (X === k.track || !ad.hasTrack(X)) continue;
+          let O1 = O, esc = 0, r1 = ad.route(O, X, RD);
+          if (!r1) { for (let bb = STEP; bb <= (KC.ESCAPE_MAX_FT || 1200); bb += STEP) { const q = ad.back(O, bb), rr = ad.route(q, X, RD); if (rr) { O1 = q; esc = bb; r1 = rr; break; } } } // mw59ef207: the other end may face into a stub (house track side of the switch): back off it first, the other way
+          if (!r1 || ad.fouledSw(r1.sets, c) || ad.claimed(r1)) { dbg(X + ' leg1 ' + (r1 ? 'fouled/claimed' : 'no route')); continue; }
+          const clr = (ad.clearBackFt && ad.clearBackFt(r1, X)) || 0, need = r1.t + clr + Lt + (KC.REVERSE_MARGIN_FT || 30); let found = null;
+          ad.withSw(r1.sets, () => {
+            const ahead = ((ad.profile(O1, need + 80, c, { virtual: opt.virtual }) || {}).ahead || []).filter(o => (o.kind === 'car' || o.kind === 'bumper' || o.kind === 'end') && o.at > 1);
+            for (let dist = STEP; dist <= need; dist += STEP) {
+              if (best && dist + 10 + esc >= best.cost) break;
+              if (ahead.some(o => o.at < dist + 15)) { dbg(X + ' blocked at ' + dist); break; }
+              const stop = ad.fwd(O1, dist), rear = ad.back(stop, Lt), stand = flipPt(rear), r2 = ad.route(stand, k.track, RD);
+              if (r2 && (ad.locate(rear).name !== k.track)) { found = { dist, stand, r2 }; break; }
+            }
+          });
+          if (!found) { dbg(X + ' no stand'); continue; }
+          const cost = found.dist + found.r2.t + esc; if (!best || cost < best.cost) best = { cost, route: found.r2, lead: found.stand, pull: { sets: r1.sets, dist: found.dist + 10, track: X, escape: esc } };
+        } catch (e) { if (typeof window !== 'undefined' && window.__rvDebug) window.__rvDebug.push(String(e && e.stack || e).slice(0, 300)); }
+      }
+      return best;
+    }
+    // mw59ef207: the cut is on the far side of the engine from where it faces, and the target is on the engine's side: the engine pulls the cut there (tap mode does the same).
+    function pullIn(c, rem, sign, k, RD, opt) {
+      if (k.eng || k.whole) return null;
+      RD = Math.max(RD, KC.MAIN_ROUTE_FT || 16000);
+      const Lt = ad.len(rem), O = ad.leadPt(c, rem, -sign); if (!O || O.dir == null) return null;
+      let r = ad.route(O, k.track, RD), esc = 0, O1 = O;
+      if (r && ad.locate(O).name === k.track) return null;
+      if (!r) { for (let bb = 20; bb <= (KC.ESCAPE_MAX_FT || 1200); bb += 20) { const q = ad.back(O, bb), rr = ad.route(q, k.track, RD); if (rr) { O1 = q; esc = bb; r = rr; break; } } }
+      if (!r || ad.fouledSw(r.sets, c) || ad.claimed(r)) return null;
+      const clr = (ad.clearBackFt && ad.clearBackFt(r, k.track)) || 0;
+      return { route: r, lead: O1, escape: esc, pullTo: { sets: r.sets, dist: r.t + clr + Lt + 15, track: k.track } };
+    }
     function checkMain(k, c, opt) {
       opt = opt || {}; const out = { ok: false, reason: '', warn: [], k }, dir = mainDir(k.track), EX = (KC.MAIN_EXIT || {})[ad.town] || {}, OU = (KC.MAIN_OUT || {})[ad.town] || {}, nmM = label(k.track), way = dir === 'N' ? 'north' : 'south';
       if (!c) { out.reason = 'Pick your engine first.'; return out; }
@@ -2523,14 +2574,22 @@ window.NII_SHARED = (() => {
           const r = checkCore(kk, c, opt); if (!r.ok) { if (!first || (/no route/i.test(first) && !/no route/i.test(r.reason))) first = r.reason; continue; }
           const pv = r.preview || {}, xs = [mainX(pv.stopPt), mainX(pv.rearPt)].filter(x => x != null), stopX = xs.length ? (dir === 'N' ? Math.min(...xs) : Math.max(...xs)) : null;
           if (stopX == null || (startX != null && (dir === 'N' ? startX - stopX : stopX - startX) < 1)) { if (!first) first = `The train is already as far ${way} as ${nmM} goes.`; continue; }
-          const cost = (r.back || 0) + ((r.route && r.route.t) || 0); if (!best || cost < best.cost) best = { r, cost, trk };
+          const cost = (r.back || 0) + (r.pull ? r.pull.dist : 0) + ((r.route && r.route.t) || 0); if (!best || cost < best.cost) best = { r, cost, trk };
         }
         if (best) break;
       }
       if (!best) { out.reason = past && /^No room/.test(first) ? `The train is already as far ${way} as ${nmM} goes.` : (first || `There's no route from here to ${nmM}.`); return out; }
       const r = best.r; r.k = k; r.main = { dir, track: best.trk }; return r;
     }
-    function check(k, c, opt) { return k && mainDir(k.track) ? checkMain(k, c, opt) : checkCore(k, c, opt); }
+    function check(k, c, opt) {
+      if (k && mainDir(k.track)) return checkMain(k, c, opt);
+      const r = checkCore(k, c, opt);
+      if (!r.ok && k && k.eng && !k.whole && k.dir && /^There's no route/.test(r.reason || '')) { // mw59ef207: light engine: try its other end, like tap mode
+        const r2 = checkCore(Object.assign({}, k, { dir: -k.dir }), c, opt);
+        if (r2.ok) { r2.k = k; r2.warn.unshift('The engine leaves by its other end: that is the only way to reach ' + label(k.track) + '.'); return r2; }
+      }
+      return r;
+    }
     function checkCore(k, c, opt) {
       opt = opt || {}; const out = { ok: false, reason: '', warn: [], k };
       if (!c) { out.reason = 'Pick your engine first.'; return out; }
@@ -2548,13 +2607,21 @@ window.NII_SHARED = (() => {
       const shove = !!k.shove; // add() sets shove when the car or track can't be kicked; a plain check of a kick still returns that reason
       if (!shove && !ck.ok) { out.reason = ck.reason; out.code = ck.code; return out; }
       if (!shove && !tk.ok) { out.reason = tk.reason; out.code = tk.code; return out; }
-      const lead = ad.leadPt(c, block, sign), L = ad.len(block), tons = ad.tons(block);
+      let lead = ad.leadPt(c, block, sign); const L = ad.len(block), tons = ad.tons(block); // mw59ef207: lead may become the turned-around lead after a pull-out
       if (shove) {
         const why = (!ck.ok ? ck.reason : (!tk.ok ? tk.reason : (k.why || 'This cut has to be shoved.')));
         // mw59ef199pm: couple/spot use the same backup search kicks use, so a track behind the cut is reachable by a reverse then shove.
-        const RD = k.whole ? (KC.MAIN_ROUTE_FT || 16000) : 4000; let route = ad.route(lead, k.track, RD), back = 0; // mw59ef206 item 4: a Main North / South move can be a long way
+        const RD = k.whole || k.eng || opt.noRev ? (KC.MAIN_ROUTE_FT || 16000) : 4000; /* mw59ef207: a move that follows a pull-out can be a long way too */ let route = ad.route(lead, k.track, RD), back = 0; // mw59ef206 item 4: a Main North / South move can be a long way
         if (!route) { for (let b = 20; b <= 4000; b += 20) { const r2 = ad.route(ad.back(lead, b), k.track, RD); if (r2) { route = r2; back = b; break; } } }
-        if (!route) { out.reason = `There's no route from here to ${label(k.track)}.`; return out; }
+        let pullTo = null; // mw59ef207: the engine pulls the cut onto the target (cut on the far side of the engine)
+        if (!route && !opt.noRev && !k.eng && !k.whole) { const pi = pullIn(c, rem, sign, k, RD, opt); if (pi) { route = pi.route; lead = pi.lead; pullTo = pi.pullTo; pullTo.escape = pi.escape; back = 0; } }
+        let pull = null; // mw59ef207: no route in this heading even after backing up: pull the whole train out onto a main, then come back (the second leg is measured from where the train will stand)
+        if (!route && !opt.noRev) { const rv2 = reverseVia(c, rem, sign, k, RD, opt); if (rv2) { route = rv2.route; lead = rv2.lead; pull = rv2.pull; back = 0; } }
+        if (!route) {
+          out.reason = `There's no route from here to ${label(k.track)}.`;
+          if (!k.eng && !k.whole && (KC.REVERSE_VIA || {})[ad.town]) out.reason += ' The cars face the wrong way for it: send the whole train out to a main first, or run the engine around them.'; // mw59ef207: say what to do
+          return out;
+        }
         const l0 = back ? ad.back(lead, back) : lead;
         const fouled = ad.fouledSw(route.sets, c); if (fouled) { out.reason = `Switch ${fouled} is fouled by cars, so it can't be lined for ${label(k.track)}.`; return out; }
         const claimed = ad.claimed(route); if (claimed) { out.reason = `A hired crew has ${claimed} claimed.`; return out; }
@@ -2586,9 +2653,13 @@ window.NII_SHARED = (() => {
           const text = k.move === 'spot' ? spotTxt + (k.why ? '' : ` ${whyTxt}`) : who ? `Shove & couple to ${who} on ${label(k.track)}. ${whyTxt}` : `Shove & spot on ${label(k.track)}. ${whyTxt}`;
           out.preview = { stopAt: Math.round(dest), seg: loc.name, s: loc.s, d: loc.d, rear: { s: rloc.s, d: rloc.d }, stopPt: stop, rearPt: rearEnd, text, cls: 'ok', couple: !!coupleTo && k.move !== 'spot', shove: true, tons, len: L, rollFt: Math.round(dest), onto: k.move === 'spot' ? null : (coupleTo && coupleTo.id) };
           if (back) out.warn.push(`The crew backs up about ${back} ft first.`);
+          if (pullTo) out.warn.push(`The engine pulls the cut onto ${label(k.track)}${pullTo.escape ? ' (backing off the switch first)' : ''}.`); // mw59ef207
+          if (pull && pull.escape) out.warn.push(`The crew backs off the switch about ${Math.round(pull.escape)} ft first.`);
+          if (pull) out.warn.push(`The crew pulls out about ${Math.round(pull.dist)} ft onto ${label(pull.track)} first, then comes back.`); // mw59ef207
           out.good = true; out.shove = true; out.why = why; out.shoveD = dest;
           if (k.eng && out.preview && out.preview.text) out.preview.text = out.preview.text.replace(/^Shove & (couple|spot)/, (k.whole && block.some(id => !ad.isLoco(id)) ? 'Engine and cars' : 'Engine alone') + ': $1'); // mw59ef206
-          Object.assign(out, { ok: true, sign, block, rest, route, back, relD: dest, need: 0, sets: route.sets, code: (!ck.ok ? ck.code : (tk.code || 'shove')) });
+          if (pullTo) pullTo.dist = Math.max(1, dest + ad.len(rem) - L / 2 + (pullTo.escape || 0)); // mw59ef207: dest is where the cut's leading end stops; the engine leads, so it travels the vehicles ahead of the cut as well (and the escape shift, which moved the other way)
+          Object.assign(out, { ok: true, sign, block, rest, route, back, pull, pullTo, relD: dest, need: 0, sets: route.sets, code: (!ck.ok ? ck.code : (tk.code || 'shove')) });
         });
         return out;
       }
@@ -2820,13 +2891,48 @@ window.NII_SHARED = (() => {
       ad.clearAutoOnly();
       if (R.phase === 'start') {
         const k = P.kicks[R.i]; if (!k) { P.kicks.splice(0, R.i); runEnd(`Kicks done (${R.i}).`); return false; }
-        const r = check(k, c); if (!r.ok) { P.kicks.splice(0, R.i); runEnd(`Kick ${R.i + 1} stopped: ${r.reason}`, true); return false; }
+        const r = check(k, c, R.pulled === R.i ? { noRev: true } : undefined); if (!r.ok) { P.kicks.splice(0, R.i); runEnd(`Kick ${R.i + 1} stopped: ${r.reason}`, true); return false; }
         R.sign = r.sign; R.n0 = ad.count(c); R.keep = new Set(r.rest || []);
         ad.trainIds(c).filter(id => ad.isLoco(id)).forEach(id => R.keep.add(id));
         // mw59ef199pm: a couple/spot with r.back uses the existing back phase first, then start again and shove.
+        if (r.pull && r.pull.escape) { R.esc = r.pull; R.phase = 'shift'; R.left = r.pull.escape; return true; } // mw59ef207: back off the switch first, then the pull-out
+        if (r.pull) { R.pulled = R.i; ad.lineSets(r.pull.sets); R.phase = 'back'; R.left = r.pull.dist; return true; } // mw59ef207: pull out onto a main the other way, then start again and come back
+        if (r.pullTo) { R.pt = r.pullTo; if (r.pullTo.escape) { R.phase = 'shift'; R.left = r.pullTo.escape; return true; } ad.lineSets(r.pullTo.sets); R.phase = 'pullTo'; R.left = r.pullTo.dist; return true; } // mw59ef207: the engine pulls the cut onto the target
         if (r.back) { R.phase = 'back'; R.left = r.back; ad.lineBack(c, -R.sign, r.back); return true; }
         if (k.shove) { ad.lineSets(r.sets); R.phase = 'shove'; R.left = r.shoveD || r.relD; R.mph = KC.SHOVE_MPH; R.nudged = false; return true; }
         ad.lineSets(r.sets); R.phase = 'accel'; R.left = r.relD; R.mph = +k.mph; return true;
+      }
+      if (R.phase === 'shift') { // mw59ef207: back off the switch in the cut's own direction, no cut-off, then carry on with the plan
+        const scap = Math.max(4 * FT, transitCap(c, R, R.left, true));
+        const sp = Math.min(scap, ad.speed(c) + KC.ACCEL_FTS2 * dt, Math.sqrt(2 * STOP_DEC * Math.max(0, R.left))), ds = Math.min(sp * dt, R.left);
+        ad.setSpeed(c, R.sign * sp); if (ds) ad.move(c, R.sign, ds); R.left -= ds;
+        if (R.left <= 0.05 || !ad.speed(c)) { ad.setSpeed(c, 0); if (R.pt) { ad.lineSets(R.pt.sets); R.phase = 'pullTo'; R.left = R.pt.dist; } else if (R.esc) { R.pulled = R.i; ad.lineSets(R.esc.sets); R.phase = 'back'; R.left = R.esc.dist; R.esc = null; } else R.phase = 'start'; }
+        return true;
+      }
+      if (R.phase === 'pullTo') { // mw59ef207: the engine pulls the cut onto the target (moves opposite the cut's facing), then the move ends like a shove
+        const left = R.left, cap = ((left < 30 ? (KC.COUPLE_MIN_MPH || 2) : (KC.SHOVE_MPH || 4)) * FT);
+        const tcap = left >= (KC.TRANSIT_FINAL_FT || 30) + (KC.TRANSIT_MARGIN_FT || 15) ? transitCap(c, R, left) : 0;
+        const sp = Math.min(Math.max(cap, tcap), ad.speed(c) + KC.ACCEL_FTS2 * dt, Math.sqrt(2 * STOP_DEC * Math.max(0.5, left)));
+        const ds = Math.min(sp * dt, Math.max(0, left));
+        ad.setSpeed(c, -R.sign * sp); if (ds) ad.move(c, -R.sign, ds); R.left -= ds;
+        const coupled = ad.count(c) > R.n0;
+        if (coupled || R.left <= 0.3 || (ds < 1e-4 && left < 8)) {
+          ad.setSpeed(c, 0); R.pt = null;
+          const ids = ad.trainIds(c); let drop;
+          if (R.sign > 0) { const i = ids.findIndex(id => R.keep.has(id) || ad.isLoco(id)); drop = i >= 0 ? ids.slice(0, i) : ids.filter(id => !R.keep.has(id)); }
+          else { const ri = [...ids].reverse().findIndex(id => R.keep.has(id) || ad.isLoco(id)); drop = ri >= 0 ? ids.slice(ids.length - ri) : ids.filter(id => !R.keep.has(id)); }
+          if (!drop.length) drop = ((P.kicks[R.i] && P.kicks[R.i].cut) || []).slice();
+          let kc = null; DROPPING = true; try { kc = ad.pin(c, drop, R.sign, { drop: true }); } finally { DROPPING = false; }
+          if (!kc) { runEnd(`Shove ${R.i + 1} stopped: couldn't cut off.`, true); return true; }
+          try { if (kc.kick) delete kc.kick; } catch (e) { }
+          R.phase = 'pullAway'; R.left = 40; return true;
+        }
+        return true;
+      }
+      if (R.phase === 'pullAway') { // mw59ef207: after a pull-in the engine draws away in the cut's facing direction
+        const sp = Math.min(4 * FT, ad.speed(c) + KC.ACCEL_FTS2 * dt, Math.sqrt(2 * STOP_DEC * Math.max(0, R.left))), ds = Math.min(sp * dt, R.left);
+        ad.setSpeed(c, R.sign * sp); if (ds) ad.move(c, R.sign, ds); R.left -= ds;
+        if (R.left <= 0.05 || !ad.speed(c)) { ad.setSpeed(c, 0); R.i++; R.phase = 'start'; } return true;
       }
       if (R.phase === 'back') { // reverse away from the track, then start again
         const bcap = KC.TRANSIT_BACK === false ? 4 * FT : Math.max(4 * FT, transitCap(c, R, R.left, true)); // mw59ef206: track speed, same stop curve
